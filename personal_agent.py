@@ -395,15 +395,15 @@ def get_daily_tarot(day=None):
 
 
 def draw_daily_tarot(day=None):
-    """Draw once per local day; AI interprets symbols without receiving calendar data."""
+    """Draw a new card and keep the latest local reading for the day."""
     day = day or now().date()
     if isinstance(day, str): day = dt.date.fromisoformat(day)
     with TAROT_LOCK:
-        existing = get_daily_tarot(day)
-        if existing: return existing
         if not os.environ.get("OPENAI_API_KEY"):
             raise RuntimeError("Set a newly rotated OPENAI_API_KEY to draw today's card.")
-        card = secrets.choice(TAROT_CARDS)
+        existing = get_daily_tarot(day)
+        choices = [card for card in TAROT_CARDS if not existing or card[0] != existing["card"][0]]
+        card = secrets.choice(choices)
         payload = {
             "model": os.environ.get("OPENAI_MODEL", "gpt-6.2-sol"),
             "instructions": ("You write a playful Chinese daily tarot reading for entertainment and reflection. "
@@ -425,7 +425,7 @@ def draw_daily_tarot(day=None):
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             raise RuntimeError("AI interpretation is unavailable. Check your API key and network, then try again.") from exc
         con = db()
-        con.execute("insert into tarot_readings values(?,?,?,?)", (day.isoformat(), card[0], json.dumps(reading, ensure_ascii=False), now().isoformat()))
+        con.execute("insert or replace into tarot_readings values(?,?,?,?)", (day.isoformat(), card[0], json.dumps(reading, ensure_ascii=False), now().isoformat()))
         con.commit(); con.close()
         return {"card": card, "reading": reading, "day": day.isoformat()}
 
@@ -485,11 +485,20 @@ STYLE = """
 .tarot-shuffling .tarot-ghost-two{animation:tarot-shuffle-right 1.5s ease-in-out infinite}
 .tarot-revealing .tarot-back{pointer-events:none;animation:tarot-turn-away .42s cubic-bezier(.65,.05,.35,1) both}
 .tarot-revealing .tarot-ghost{opacity:0;transition:opacity .18s}
+.tarot-redraw-form{width:178px}
+.tarot-redraw-form .tarot-front{cursor:pointer;transition:box-shadow .3s,transform .3s}
+.tarot-redraw-form .tarot-front:hover{transform:translateY(-7px);box-shadow:0 22px 42px #0f102275,0 0 0 5px #d4b77d28}
+.tarot-redraw-form .tarot-front:focus-visible{outline:3px solid #f1d591;outline-offset:5px}
+.tarot-redraw-form .tarot-redraw-back{position:absolute;top:0;left:0;opacity:0;pointer-events:none;transition:opacity .25s .18s}
+.tarot-shuffling .tarot-redraw-form .tarot-front{pointer-events:none;animation:tarot-turn-away .35s ease-in both}
+.tarot-shuffling .tarot-redraw-form .tarot-redraw-back{opacity:1}
+.tarot-revealing .tarot-redraw-form .tarot-front{opacity:0;pointer-events:none}
+.tarot-revealing .tarot-redraw-form .tarot-redraw-back{opacity:1;animation:tarot-turn-away .42s cubic-bezier(.65,.05,.35,1) both}
 @keyframes tarot-center-shuffle{0%,100%{transform:rotate(-6deg) translateY(0)}50%{transform:rotate(0) translateY(-13px);box-shadow:0 24px 44px #0b092477,0 0 0 7px #d4b77d24}}
 @keyframes tarot-shuffle-left{0%,100%{opacity:0;transform:translate(0,0) rotate(-6deg)}18%,74%{opacity:.75}48%{opacity:.95;transform:translate(-38px,8px) rotate(-17deg)}}
 @keyframes tarot-shuffle-right{0%,100%{opacity:0;transform:translate(0,0) rotate(-6deg)}18%,74%{opacity:.75}48%{opacity:.95;transform:translate(39px,7px) rotate(12deg)}}
 @keyframes tarot-turn-away{from{opacity:1;transform:rotate(0) rotateY(0) translateY(-8px)}to{opacity:0;transform:rotateY(88deg) translateY(-8px) scale(.94)}}
-@media(prefers-reduced-motion:reduce){.tarot-shuffling .tarot-back,.tarot-shuffling .tarot-ghost,.tarot-revealing .tarot-back{animation:none!important}.tarot-shuffling .tarot-ghost{opacity:0}}
+@media(prefers-reduced-motion:reduce){.tarot-shuffling .tarot-back,.tarot-shuffling .tarot-ghost,.tarot-revealing .tarot-back,.tarot-shuffling .tarot-redraw-form .tarot-front{animation:none!important}.tarot-shuffling .tarot-ghost{opacity:0}.tarot-shuffling .tarot-redraw-form .tarot-front{opacity:0}}
 
 """
 
@@ -506,9 +515,15 @@ def tarot_panel(day):
     if saved:
         number, english, chinese, _, symbol = saved["card"]
         reading = saved["reading"]
-        body = (f"<div class='tarot-stage tarot-reading-card'><div class='tarot-card tarot-front' role='img' aria-label='{esc(chinese)} tarot card'>"
+        body = ("<div class='tarot-stage tarot-reading-card'><form class='tarot-form tarot-redraw-form' method='post' action='/draw-tarot'>"
+                f"<input type='hidden' name='csrf' value='{CSRF}'><input type='hidden' name='page' value='/calendar'>"
+                "<span class='tarot-ghost tarot-ghost-one' aria-hidden='true'></span><span class='tarot-ghost tarot-ghost-two' aria-hidden='true'></span>"
+                f"<button class='tarot-card tarot-front' type='submit' aria-label='重新抽取今日塔罗牌；当前是{esc(chinese, quote=True)}'>"
                 f"<span class='tarot-number'>{number}</span><span class='tarot-symbol' aria-hidden='true'>{esc(symbol)}</span>"
-                f"<span class='tarot-card-name'>{esc(english)}</span><span class='tarot-card-zh'>{esc(chinese)}</span></div>"
+                f"<span class='tarot-card-name'>{esc(english)}</span><span class='tarot-card-zh'>{esc(chinese)}</span></button>"
+                "<span class='tarot-card tarot-back tarot-redraw-back' aria-hidden='true'><span class='tarot-seal'>✦</span>"
+                "<small>PERSONAL AGENT</small></span><span class='tarot-form-caption'>✧ &nbsp; 点击牌面再抽一张</span>"
+                "<span class='tarot-loading-label' role='status' aria-live='polite'></span></form>"
                 f"<div class='tarot-reading'><span class='tarot-kicker'>TODAY'S CARD · {esc(day.isoformat())}</span>"
                 f"<h3>{esc(chinese)} · 今日运势</h3><p class='tarot-overview'>{esc(reading['energy'])}</p>"
                 f"<div class='tarot-reading-grid'><div><strong>学业与工作</strong><p>{esc(reading['study'])}</p></div>"
@@ -519,7 +534,7 @@ def tarot_panel(day):
         setup = "<div class='tarot-setup'>需配置新的 OPENAI_API_KEY，AI 才能生成解读。</div>" if not os.environ.get("OPENAI_API_KEY") else ""
         body = ("<div class='tarot-stage'><div class='tarot-copy'><span class='tarot-kicker'>THE CARD AWAITS</span>"
                 "<h3>抽一张，看看今天的宇宙暗示。</h3><p>轻点牌背，抽取属于今天的塔罗牌。AI 会根据牌意，为你写一段温柔的今日运势与反思提示。</p>"
-                "<span class='tarot-meta'>每日一张 · 结果仅保存在本机</span>" + setup + "</div>"
+                "<span class='tarot-meta'>可重复抽取 · 每次调用 AI · 仅保留最新结果</span>" + setup + "</div>"
                 "<form class='tarot-form' method='post' action='/draw-tarot'>"
                 f"<input type='hidden' name='csrf' value='{CSRF}'><input type='hidden' name='page' value='/calendar'>"
                 "<span class='tarot-ghost tarot-ghost-one' aria-hidden='true'></span><span class='tarot-ghost tarot-ghost-two' aria-hidden='true'></span>"
@@ -598,6 +613,19 @@ TAROT_SCRIPT = """<script>
       const documentNext = new DOMParser().parseFromString(await response.text(), 'text/html');
       const next = documentNext.querySelector('.tarot-section');
       if (!next) throw new Error('Reading missing');
+      const noticeNext = documentNext.querySelector('.notice');
+      const notice = document.querySelector('.notice');
+      if (notice && noticeNext) {
+        notice.className = noticeNext.className;
+        notice.textContent = noticeNext.textContent;
+      }
+      if (noticeNext && noticeNext.classList.contains('error')) {
+        section.classList.remove('tarot-shuffling');
+        form.dataset.busy = 'false';
+        button.disabled = false;
+        status.textContent = '';
+        return;
+      }
       const success = Boolean(next.querySelector('.tarot-front'));
       if (success) {
         status.textContent = '正在翻开你的今日牌…';
@@ -605,12 +633,6 @@ TAROT_SCRIPT = """<script>
         section.classList.remove('tarot-shuffling');
         section.classList.add('tarot-revealing');
         if (!reduced) await pause(420);
-      }
-      const noticeNext = documentNext.querySelector('.notice');
-      const notice = document.querySelector('.notice');
-      if (notice && noticeNext) {
-        notice.className = noticeNext.className;
-        notice.textContent = noticeNext.textContent;
       }
       section.replaceWith(document.importNode(next, true));
       if (success) {
