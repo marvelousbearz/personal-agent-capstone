@@ -1,5 +1,6 @@
 import datetime as dt
 import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -51,6 +52,31 @@ class CoreTests(unittest.TestCase):
                 self.assertIn("1 Apple Calendar events", agent.sync_apple_calendar())
                 brief = agent.build_brief(dt.date(2026, 12, 4))
                 self.assertEqual([e["title"] for e in brief["events"]], ["Midnight meeting"])
+
+    def test_agent_priority_must_match_source_item(self):
+        brief = {"day": "2026-12-04", "events": [{"id": "event-1", "title": "Project meeting", "start": "2026-12-04T10:00:00+08:00", "source": "Apple Calendar"}], "due": [], "plan": []}
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}):
+            with patch.object(agent, "openai_text", return_value='{"priority_id":"event:event-1","reason":"It is today","next_step":"Review the agenda"}'):
+                result = agent.agent_recommendation(brief)
+            self.assertEqual(result["priority_title"], "Project meeting")
+            with patch.object(agent, "openai_text", return_value='{"priority_id":"invented-event","reason":"Unknown","next_step":"Act"}'):
+                with self.assertRaises(ValueError):
+                    agent.agent_recommendation(brief)
+
+    def test_agent_result_is_cached_for_unchanged_evidence(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"):
+                con = agent.db()
+                con.execute("insert into events values(?,?,?,?,?)", ("event-1", "Project meeting", "2026-12-04T10:00:00+08:00", "2026-12-04T11:00:00+08:00", "Apple Calendar"))
+                con.commit(); con.close()
+                recommendation = {"status": "ready", "priority_title": "Project meeting", "source": "Apple Calendar", "reason": "Today", "next_step": "Review the agenda"}
+                with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(agent, "agent_recommendation", return_value=recommendation) as model:
+                    first = agent.build_brief(dt.date(2026, 12, 4), use_ai=True)
+                    second = agent.build_brief(dt.date(2026, 12, 4))
+                self.assertEqual(model.call_count, 1)
+                self.assertEqual(second["agent"], first["agent"])
+                self.assertIn("Agent priority:", agent.render(second))
 
 
 if __name__ == "__main__":
