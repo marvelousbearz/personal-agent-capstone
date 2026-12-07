@@ -32,13 +32,12 @@ DATA = ROOT / "data"
 DB = DATA / "agent.sqlite3"
 TOKEN = DATA / "google_token.json"
 CONFIG = DATA / "config.json"
+KEY_FILE = ROOT / "API.txt"
 CSRF = secrets.token_urlsafe(32)
 FLASH = {}
 FLASH_LOCK = threading.Lock()
 TAROT_LOCK = threading.Lock()
 SCOPES = "https://www.googleapis.com/auth/gmail.readonly"
-KEYCHAIN_SERVICE = "personal-agent-capstone-openai"
-KEYCHAIN_ACCOUNT = "openai-api-key"
 DATE_RE = re.compile(r"\b(20\d{2}[-/](?:0?[1-9]|1[0-2])[-/](?:[0-2]?\d|3[01]))\b")
 KEYWORDS = ("deadline", "due", "submit", "payment", "renew", "expiry", "expire", "appointment", "截止", "到期", "缴费", "提交")
 TAROT_CARDS = (
@@ -75,39 +74,14 @@ def config():
 
 
 def load_openai_key():
-    """Load a saved macOS Keychain key without printing or writing it to disk."""
-    if os.environ.get("OPENAI_API_KEY"):
+    """Use API.txt beside this script, overriding stale shell settings."""
+    if KEY_FILE.exists():
+        key = KEY_FILE.read_text().strip()
+        if not key.startswith("sk-") or any(char.isspace() for char in key):
+            raise ValueError("API.txt must contain only one complete OpenAI API key.")
+        os.environ["OPENAI_API_KEY"] = key
         return True
-    if sys.platform != "darwin":
-        return False
-    try:
-        result = subprocess.run(
-            ["security", "find-generic-password", "-a", KEYCHAIN_ACCOUNT,
-             "-s", KEYCHAIN_SERVICE, "-w"],
-            capture_output=True, text=True, timeout=30,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    if result.returncode or not result.stdout.strip():
-        return False
-    os.environ["OPENAI_API_KEY"] = result.stdout.strip()
-    return True
-
-
-def configure_api_key():
-    """Ask Keychain to prompt for a key, so the secret never appears in argv."""
-    if sys.platform != "darwin":
-        raise RuntimeError("Keychain setup requires macOS; set OPENAI_API_KEY on this system.")
-    if not sys.stdin.isatty():
-        raise RuntimeError("Run configure-api-key in an interactive terminal.")
-    result = subprocess.run(
-        ["security", "add-generic-password", "-a", KEYCHAIN_ACCOUNT,
-         "-s", KEYCHAIN_SERVICE, "-l", "Personal Agent OpenAI API key", "-U", "-w"],
-        check=False,
-    )
-    if result.returncode:
-        raise RuntimeError("Could not save the key to macOS Keychain.")
-    print("API key saved in macOS Keychain. Restart the server to use it.")
+    return bool(os.environ.get("OPENAI_API_KEY"))
 
 
 def db():
@@ -428,8 +402,7 @@ def openai_error_message(error):
     except (OSError, ValueError, TypeError, AttributeError):
         code = None
     if error.code == 401 or code == "invalid_api_key":
-        return ("OpenAI API key 无效。请创建新密钥，运行 configure-api-key 保存后重启服务；"
-                "如果设置过 OPENAI_API_KEY，请先在启动服务的终端执行 unset OPENAI_API_KEY。")
+        return "OpenAI API key 无效。请检查项目目录中的 API.txt 是否包含完整密钥，然后重启服务。"
     if code == "insufficient_quota":
         return "OpenAI API 额度不足。请检查项目余额或用量限制。"
     if error.code == 429:
@@ -460,7 +433,7 @@ def draw_daily_tarot(day=None):
     if isinstance(day, str): day = dt.date.fromisoformat(day)
     with TAROT_LOCK:
         if not os.environ.get("OPENAI_API_KEY"):
-            raise RuntimeError("Configure an API key once with 'uv run python personal_agent.py configure-api-key', then restart the server, or set OPENAI_API_KEY.")
+            raise RuntimeError("Place the complete API key in API.txt beside personal_agent.py, then restart the server.")
         existing = get_daily_tarot(day)
         choices = [card for card in TAROT_CARDS if not existing or card[0] != existing["card"][0]]
         card = secrets.choice(choices)
@@ -522,7 +495,7 @@ def agent_recommendation(brief):
 
 def suggest_reply(subject, body):
     key = os.environ.get("OPENAI_API_KEY")
-    if not key: return "Configure an API key with configure-api-key or OPENAI_API_KEY to enable a draft reply."
+    if not key: return "Add an API.txt file beside personal_agent.py to enable a draft reply."
     payload = {"model":os.environ.get("OPENAI_MODEL","gpt-6.2-sol"),"instructions":f"Draft an email reply in this voice: {config().get('reply_voice','concise and polite')}. Do not invent facts, dates or commitments. Return only the draft. This is a proposal; the app never sends mail.","input":f"Subject: {subject}\nMessage: {body[:4000]}"}
     return openai_text(payload)
 
@@ -593,7 +566,7 @@ def tarot_panel(day):
                 f"<div><strong>今日提问</strong><p>{esc(reading['reflection'])}</p></div>"
                 f"<div><strong>牌面关键词</strong><p>{esc(saved['card'][3])}</p></div></div></div></div>")
     else:
-        setup = "<div class='tarot-setup'>首次使用请在终端运行 configure-api-key 保存新密钥，再重启服务。</div>" if not os.environ.get("OPENAI_API_KEY") else ""
+        setup = "<div class='tarot-setup'>请把完整密钥放在项目目录的 API.txt 中，再重启服务。</div>" if not os.environ.get("OPENAI_API_KEY") else ""
         body = ("<div class='tarot-stage'><div class='tarot-copy'><span class='tarot-kicker'>THE CARD AWAITS</span>"
                 "<h3>抽一张，看看今天的宇宙暗示。</h3><p>轻点牌背，抽取属于今天的塔罗牌。AI 会根据牌意，为你写一段温柔的今日运势与反思提示。</p>"
                 "<span class='tarot-meta'>可重复抽取 · 每次调用 AI · 仅保留最新结果</span>" + setup + "</div>"
@@ -742,7 +715,7 @@ def render(brief, notice="", page="/"):
                       f"<p class='priority-meta'>Based on <strong>{esc(agent['source'])}</strong> · A suggestion for you to review</p>")
     else:
         messages = {"needs_update": "Click Update to review today's calendar and get a priority recommendation.",
-                    "not_configured": "AI priority is off. Run configure-api-key once or set OPENAI_API_KEY.",
+                    "not_configured": "AI priority is off. Add API.txt beside personal_agent.py.",
                     "no_data": "No calendar or deadline item is available for the AI to rank.",
                     "unavailable": "AI priority is temporarily unavailable; your source data is still below."}
         agent_html = f"<h2>Your day, in focus.</h2><p class='hero-empty'>{esc(messages.get(agent.get('status'), messages['needs_update']))}</p>"
@@ -946,16 +919,13 @@ def seed_demo():
 
 def main():
     parser=argparse.ArgumentParser(); sub=parser.add_subparsers(dest="command",required=True)
-    sub.add_parser("connect-gmail"); sub.add_parser("sync-gmail"); sub.add_parser("sync-apple-calendar"); sub.add_parser("refresh"); sub.add_parser("schedule"); sub.add_parser("seed-demo"); sub.add_parser("configure-api-key")
+    sub.add_parser("connect-gmail"); sub.add_parser("sync-gmail"); sub.add_parser("sync-apple-calendar"); sub.add_parser("refresh"); sub.add_parser("schedule"); sub.add_parser("seed-demo")
     b=sub.add_parser("brief"); b.add_argument("--ai", action="store_true", help="Generate a grounded AI priority when OPENAI_API_KEY is configured")
     s=sub.add_parser("serve"); s.add_argument("--port",type=int,default=8765)
     p=sub.add_parser("import-ics"); p.add_argument("path")
     p=sub.add_parser("import-eml"); p.add_argument("path")
     p=sub.add_parser("draft-email"); p.add_argument("mail_id")
     args=parser.parse_args()
-    if args.command == "configure-api-key":
-        configure_api_key()
-        return
     if args.command in ("serve", "schedule", "brief", "draft-email", "sync-apple-calendar"):
         load_openai_key()
     if args.command=="connect-gmail": connect_gmail()

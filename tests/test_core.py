@@ -4,7 +4,6 @@ import io
 import json
 import os
 import subprocess
-import types
 import urllib.error
 import tempfile
 import unittest
@@ -16,23 +15,22 @@ import personal_agent as agent
 
 
 class CoreTests(unittest.TestCase):
-    def test_keychain_key_loads_only_when_environment_is_empty(self):
-        found = subprocess.CompletedProcess([], 0, "saved-test-key\n", "")
-        with patch.object(agent.sys, "platform", "darwin"), patch.dict(os.environ, {"OPENAI_API_KEY": ""}):
-            with patch.object(agent.subprocess, "run", return_value=found) as lookup:
+    def test_api_txt_loads_full_key_and_overrides_stale_environment(self):
+        key = "sk-" + "x" * 161
+        with tempfile.TemporaryDirectory() as temp:
+            key_file = Path(temp) / "API.txt"
+            key_file.write_text(key + "\n")
+            with patch.object(agent, "KEY_FILE", key_file), patch.dict(os.environ, {"OPENAI_API_KEY": "stale-key"}):
                 self.assertTrue(agent.load_openai_key())
-                self.assertEqual(os.environ["OPENAI_API_KEY"], "saved-test-key")
-                self.assertEqual(lookup.call_args.args[0][-1], "-w")
-                self.assertTrue(agent.load_openai_key())
-                self.assertEqual(lookup.call_count, 1)
+                self.assertEqual(os.environ["OPENAI_API_KEY"], key)
 
-    def test_keychain_setup_uses_interactive_prompt_without_key_argument(self):
-        result = subprocess.CompletedProcess([], 0)
-        with patch.object(agent.sys, "platform", "darwin"), patch.object(agent.sys, "stdin", types.SimpleNamespace(isatty=lambda: True)):
-            with patch.object(agent.subprocess, "run", return_value=result) as save:
-                agent.configure_api_key()
-        self.assertEqual(save.call_args.args[0][-1], "-w")
-        self.assertNotIn("saved-test-key", save.call_args.args[0])
+    def test_api_txt_rejects_extra_text(self):
+        with tempfile.TemporaryDirectory() as temp:
+            key_file = Path(temp) / "API.txt"
+            key_file.write_text("sk-test-key\nextra text\n")
+            with patch.object(agent, "KEY_FILE", key_file):
+                with self.assertRaisesRegex(ValueError, "API.txt"):
+                    agent.load_openai_key()
 
     def test_server_loads_saved_key_before_starting(self):
         with patch.object(agent.sys, "argv", ["personal_agent.py", "serve", "--port", "8766"]):
@@ -167,10 +165,10 @@ class CoreTests(unittest.TestCase):
             root = Path(temp)
             with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"), patch.dict(os.environ, {"OPENAI_API_KEY": ""}):
                 day = dt.date(2026, 12, 7)
-                with self.assertRaisesRegex(RuntimeError, "OPENAI_API_KEY"):
+                with self.assertRaisesRegex(RuntimeError, "API.txt"):
                     agent.draw_daily_tarot(day)
                 self.assertIsNone(agent.get_daily_tarot(day))
-                self.assertIn("configure-api-key", agent.tarot_panel(day))
+                self.assertIn("API.txt", agent.tarot_panel(day))
 
     def test_invalid_api_key_error_is_actionable_and_redacted(self):
         body = json.dumps({"error": {"code": "invalid_api_key", "message": "Incorrect API key: sk-secret-value"}}).encode()

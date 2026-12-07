@@ -3,6 +3,7 @@ data/
 *.log
 __pycache__/
 .env
+API.txt
 client_secret*.json
 credentials*.json
 token*.json
