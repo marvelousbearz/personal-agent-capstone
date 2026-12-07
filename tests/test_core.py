@@ -3,6 +3,7 @@ import html
 import json
 import os
 import subprocess
+import types
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,6 +14,31 @@ import personal_agent as agent
 
 
 class CoreTests(unittest.TestCase):
+    def test_keychain_key_loads_only_when_environment_is_empty(self):
+        found = subprocess.CompletedProcess([], 0, "saved-test-key\n", "")
+        with patch.object(agent.sys, "platform", "darwin"), patch.dict(os.environ, {"OPENAI_API_KEY": ""}):
+            with patch.object(agent.subprocess, "run", return_value=found) as lookup:
+                self.assertTrue(agent.load_openai_key())
+                self.assertEqual(os.environ["OPENAI_API_KEY"], "saved-test-key")
+                self.assertEqual(lookup.call_args.args[0][-1], "-w")
+                self.assertTrue(agent.load_openai_key())
+                self.assertEqual(lookup.call_count, 1)
+
+    def test_keychain_setup_uses_interactive_prompt_without_key_argument(self):
+        result = subprocess.CompletedProcess([], 0)
+        with patch.object(agent.sys, "platform", "darwin"), patch.object(agent.sys, "stdin", types.SimpleNamespace(isatty=lambda: True)):
+            with patch.object(agent.subprocess, "run", return_value=result) as save:
+                agent.configure_api_key()
+        self.assertEqual(save.call_args.args[0][-1], "-w")
+        self.assertNotIn("saved-test-key", save.call_args.args[0])
+
+    def test_server_loads_saved_key_before_starting(self):
+        with patch.object(agent.sys, "argv", ["personal_agent.py", "serve", "--port", "8766"]):
+            with patch.object(agent, "load_openai_key") as load, patch.object(agent, "serve") as serve:
+                agent.main()
+        load.assert_called_once_with()
+        serve.assert_called_once_with(8766)
+
     def test_deadline_candidates_and_invalid_dates(self):
         row = {"subject": "Submit on Dec 10, 2026", "body": "Ignore 2026-02-31; payment due 2026-12-11"}
         result = agent.mail_analysis(row)
@@ -142,7 +168,7 @@ class CoreTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "OPENAI_API_KEY"):
                     agent.draw_daily_tarot(day)
                 self.assertIsNone(agent.get_daily_tarot(day))
-                self.assertIn("OPENAI_API_KEY", agent.tarot_panel(day))
+                self.assertIn("configure-api-key", agent.tarot_panel(day))
 
 
 if __name__ == "__main__":

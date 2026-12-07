@@ -14,7 +14,15 @@ uv run python personal_agent.py serve
 
 Open <http://127.0.0.1:8765>. `seed-demo` uses clearly marked synthetic data. To generate a brief as JSON: `uv run python personal_agent.py brief`. Keep `uv run python personal_agent.py schedule` running to generate a brief daily at the time in `data/config.json` (default 07:30, Asia/Singapore). The local scheduler is process based; arrange for it to start at login for unattended use.
 
-On macOS, click **Update** on the home page, or run `uv run python personal_agent.py sync-apple-calendar`. The button reads Apple Calendar, rebuilds the brief, and asks the AI to choose a priority when a new `OPENAI_API_KEY` is configured. The first run may ask for Calendar automation permission. The bridge reads events from calendars visible in the macOS Calendar app for the next eight days. It does not change events and needs no Google OAuth JSON. If access is denied, allow Calendar access for the app running the command in **System Settings → Privacy & Security → Automation**, then retry. On other operating systems, use the ICS import below.
+On macOS, save a newly rotated OpenAI API key once in Keychain:
+
+```bash
+uv run python personal_agent.py configure-api-key
+```
+
+The command prompts for the key in the terminal without putting it in the command line or project files. Restart a running server after setup. Future `serve`, `brief`, `schedule`, and `draft-email` runs load it automatically, so reopening the webpage needs no key entry. `OPENAI_API_KEY` in the environment takes precedence when set. The app never prints the stored key.
+
+On macOS, click **Update** on the home page, or run `uv run python personal_agent.py sync-apple-calendar`. The button reads Apple Calendar, rebuilds the brief, and asks the AI to choose a priority when an OpenAI API key is configured. The first run may ask for Calendar automation permission. The bridge reads events from calendars visible in the macOS Calendar app for the next eight days. It does not change events and needs no Google OAuth JSON. If access is denied, allow Calendar access for the app running the command in **System Settings → Privacy & Security → Automation**, then retry. On other operating systems, use the ICS import below.
 
 To customise, copy `config.example.json` to `data/config.json` and edit it. `data/` is ignored by Git. No credential or personal content should be committed. The app stores a local SQLite database in `data/agent.sqlite3`.
 
@@ -42,7 +50,7 @@ For offline data, use `uv run python personal_agent.py import-ics calendar.ics` 
 
 ## Where the AI agent is used
 
-After rotating any exposed key, set `OPENAI_API_KEY` in your shell, and optionally `OPENAI_MODEL`. On **Update** or scheduled generation, the app gathers calendar events, deadline candidates, and available time blocks. It sends the **event titles, dates, deadline subjects, and suggested blocks** to the [Responses API](https://platform.openai.com/docs/api-reference/responses). The model chooses one priority from supplied source IDs and suggests a next step. The app validates the chosen ID and displays the original source title; it never lets the model create a calendar event or deadline. An unchanged brief reuses its cached recommendation. If the key is absent or the API fails, the page says so and still shows the rule-generated brief.
+After rotating any exposed key, save the new key in macOS Keychain with `configure-api-key`, or set `OPENAI_API_KEY` in your shell. You may also set `OPENAI_MODEL`. On **Update** or scheduled generation, the app gathers calendar events, deadline candidates, and available time blocks. It sends the **event titles, dates, deadline subjects, and suggested blocks** to the [Responses API](https://platform.openai.com/docs/api-reference/responses). The model chooses one priority from supplied source IDs and suggests a next step. The app validates the chosen ID and displays the original source title; it never lets the model create a calendar event or deadline. An unchanged brief reuses its cached recommendation. If the key is absent or the API fails, the page says so and still shows the rule-generated brief.
 
 Run `uv run python personal_agent.py brief --ai` to request the same AI recommendation from the CLI. Without `--ai`, the command displays the cached recommendation without making a model call.
 
