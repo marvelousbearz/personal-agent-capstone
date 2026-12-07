@@ -14,7 +14,7 @@ uv run python personal_agent.py serve
 
 Open <http://127.0.0.1:8765>. `seed-demo` uses clearly marked synthetic data. To generate a brief as JSON: `uv run python personal_agent.py brief`. Keep `uv run python personal_agent.py schedule` running to generate a brief daily at the time in `data/config.json` (default 07:30, Asia/Singapore). The local scheduler is process based; arrange for it to start at login for unattended use.
 
-On macOS, click **Update** on the home page, or run `uv run python personal_agent.py sync-apple-calendar`. The button reads Apple Calendar and rebuilds the brief before showing the result. The first run may ask for Calendar automation permission. The bridge reads events from calendars visible in the macOS Calendar app for the next eight days. It does not change events and needs no Google OAuth JSON. If access is denied, allow Calendar access for the app running the command in **System Settings → Privacy & Security → Automation**, then retry. On other operating systems, use the ICS import below.
+On macOS, click **Update** on the home page, or run `uv run python personal_agent.py sync-apple-calendar`. The button reads Apple Calendar, rebuilds the brief, and asks the AI to choose a priority when a new `OPENAI_API_KEY` is configured. The first run may ask for Calendar automation permission. The bridge reads events from calendars visible in the macOS Calendar app for the next eight days. It does not change events and needs no Google OAuth JSON. If access is denied, allow Calendar access for the app running the command in **System Settings → Privacy & Security → Automation**, then retry. On other operating systems, use the ICS import below.
 
 To customise, copy `config.example.json` to `data/config.json` and edit it. `data/` is ignored by Git. No credential or personal content should be committed. The app stores a local SQLite database in `data/agent.sqlite3`.
 
@@ -32,9 +32,13 @@ The browser consent flow uses a temporary localhost callback and PKCE. The token
 
 For offline data, use `uv run python personal_agent.py import-ics calendar.ics` and `uv run python personal_agent.py import-eml path/to/eml-dir`.
 
-## OpenAI draft replies
+## Where the AI agent is used
 
-After rotating any exposed key, set `OPENAI_API_KEY` in your shell, and optionally `OPENAI_MODEL`. The app uses the [Responses API](https://platform.openai.com/docs/api-reference/responses) to propose a reply. Find an email ID in `data/agent.sqlite3` and run:
+After rotating any exposed key, set `OPENAI_API_KEY` in your shell, and optionally `OPENAI_MODEL`. On **Update** or scheduled generation, the app gathers calendar events, deadline candidates, and available time blocks. It sends the **event titles, dates, deadline subjects, and suggested blocks** to the [Responses API](https://platform.openai.com/docs/api-reference/responses). The model chooses one priority from supplied source IDs and suggests a next step. The app validates the chosen ID and displays the original source title; it never lets the model create a calendar event or deadline. An unchanged brief reuses its cached recommendation. If the key is absent or the API fails, the page says so and still shows the rule-generated brief.
+
+Run `uv run python personal_agent.py brief --ai` to request the same AI recommendation from the CLI. Without `--ai`, the command displays the cached recommendation without making a model call.
+
+The model also proposes a reply for a selected email. Find an email ID in `data/agent.sqlite3` and run:
 
 ```bash
 uv run python personal_agent.py draft-email 'message-id'
@@ -46,7 +50,7 @@ It prints a draft for review; no send endpoint exists. The model is instructed n
 
 | Requirement | Current implementation | Important gap |
 |---|---|---|
-| Scheduled, short-first brief | Local scheduler, glance card, detail sections | Process must remain running; no push delivery |
+| Scheduled, short-first brief | Local scheduler, glance card, source-grounded AI priority, detail sections | Process must remain running; no push delivery |
 | Calendar and approval | macOS Calendar read-only sync plus ICS import; suggestions only | No confirmed calendar write flow |
 | A Inbox/deadlines | Gmail/EML import, rule triage, ISO and English month dates, OpenAI reply draft | No PDF extraction; accuracy unmeasured; rule triage is limited |
 | B News/social digest | Configurable RSS, duplicate title suppression, recency label, useful/skip feedback | Newsletter/YouTube transcript parsing and cross-source semantic deduplication incomplete |
