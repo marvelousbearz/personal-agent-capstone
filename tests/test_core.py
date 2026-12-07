@@ -96,6 +96,39 @@ class CoreTests(unittest.TestCase):
                 self.assertIn("Today's timeline", agent.render(brief, page="/calendar"))
                 self.assertNotIn("News digest", agent.render(brief, page="/calendar"))
 
+    def test_daily_tarot_uses_ai_once_and_keeps_calendar_private(self):
+        day = dt.date(2026, 12, 7)
+        reading = {"energy": "<script>alert(1)</script> 今天适合慢下来观察。",
+                   "study": "学习时可先整理已有的线索，再迈出一小步。",
+                   "connection": "交流中可以留一点空间，听听对方的想法。",
+                   "reflection": "今天有哪些事情值得你重新看一眼？"}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"):
+                con = agent.db()
+                con.execute("insert into events values(?,?,?,?,?)", ("secret", "PRIVATE CALENDAR EVENT", "2026-12-07T10:00:00+08:00", "2026-12-07T11:00:00+08:00", "Apple Calendar"))
+                con.commit(); con.close()
+                with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(agent, "openai_text", return_value=json.dumps(reading)) as model:
+                    first = agent.draw_daily_tarot(day)
+                    second = agent.draw_daily_tarot(day)
+                self.assertEqual(model.call_count, 1)
+                self.assertEqual(first, second)
+                self.assertNotIn("PRIVATE CALENDAR EVENT", model.call_args.args[0]["input"])
+                markup = agent.render(agent.build_brief(day), page="/calendar")
+                self.assertIn("今日运势", markup)
+                self.assertIn("&lt;script&gt;", markup)
+                self.assertNotIn("<script>alert(1)</script>", markup)
+
+    def test_daily_tarot_requires_key_before_saving_card(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"), patch.dict(os.environ, {"OPENAI_API_KEY": ""}):
+                day = dt.date(2026, 12, 7)
+                with self.assertRaisesRegex(RuntimeError, "OPENAI_API_KEY"):
+                    agent.draw_daily_tarot(day)
+                self.assertIsNone(agent.get_daily_tarot(day))
+                self.assertIn("OPENAI_API_KEY", agent.tarot_panel(day))
+
 
 if __name__ == "__main__":
     unittest.main()

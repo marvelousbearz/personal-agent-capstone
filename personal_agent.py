@@ -34,9 +34,34 @@ CONFIG = DATA / "config.json"
 CSRF = secrets.token_urlsafe(32)
 FLASH = {}
 FLASH_LOCK = threading.Lock()
+TAROT_LOCK = threading.Lock()
 SCOPES = "https://www.googleapis.com/auth/gmail.readonly"
 DATE_RE = re.compile(r"\b(20\d{2}[-/](?:0?[1-9]|1[0-2])[-/](?:[0-2]?\d|3[01]))\b")
 KEYWORDS = ("deadline", "due", "submit", "payment", "renew", "expiry", "expire", "appointment", "截止", "到期", "缴费", "提交")
+TAROT_CARDS = (
+    ("00", "The Fool", "愚者", "new beginnings, curiosity, openness", "✧"),
+    ("01", "The Magician", "魔术师", "initiative, skill, using what is at hand", "✦"),
+    ("02", "The High Priestess", "女祭司", "intuition, quiet observation, mystery", "☾"),
+    ("03", "The Empress", "皇后", "care, creativity, growth", "❀"),
+    ("04", "The Emperor", "皇帝", "structure, boundaries, steadiness", "♜"),
+    ("05", "The Hierophant", "教皇", "learning, tradition, guidance", "✥"),
+    ("06", "The Lovers", "恋人", "connection, values, meaningful choices", "♡"),
+    ("07", "The Chariot", "战车", "direction, determination, momentum", "✵"),
+    ("08", "Strength", "力量", "patience, courage, gentle resolve", "♌"),
+    ("09", "The Hermit", "隐者", "reflection, solitude, inner clarity", "✺"),
+    ("10", "Wheel of Fortune", "命运之轮", "cycles, change, adaptability", "◉"),
+    ("11", "Justice", "正义", "balance, fairness, accountability", "⚖"),
+    ("12", "The Hanged Man", "倒吊人", "pause, perspective, letting go", "◇"),
+    ("13", "Death", "死神", "endings, renewal, transition", "✷"),
+    ("14", "Temperance", "节制", "moderation, harmony, integration", "◌"),
+    ("15", "The Devil", "恶魔", "habits, attachment, self-awareness", "♢"),
+    ("16", "The Tower", "高塔", "disruption, truth, rebuilding", "⚡"),
+    ("17", "The Star", "星星", "hope, renewal, quiet inspiration", "✶"),
+    ("18", "The Moon", "月亮", "uncertainty, dreams, intuition", "☽"),
+    ("19", "The Sun", "太阳", "clarity, warmth, optimism", "☼"),
+    ("20", "Judgement", "审判", "reflection, awakening, a fresh call", "✹"),
+    ("21", "The World", "世界", "completion, perspective, wholeness", "◎"),
+)
 
 
 def config():
@@ -59,6 +84,7 @@ def db():
     create table if not exists feedback(id text primary key,choice text,at text);
     create table if not exists briefs(day text primary key,body text,created text);
     create table if not exists proposals(id text primary key,kind text,payload text,status text);
+    create table if not exists tarot_readings(day text primary key,card_id text not null,reading text not null,created text not null);
     """)
     return con
 
@@ -355,6 +381,55 @@ def openai_text(payload):
                      for c in o.get("content", []) if c.get("type") == "output_text")
 
 
+def get_daily_tarot(day=None):
+    """Return the locally saved card and reading for a day, if one exists."""
+    day = day or now().date()
+    day = day.isoformat() if isinstance(day, dt.date) else day
+    con = db()
+    row = con.execute("select card_id,reading from tarot_readings where day=?", (day,)).fetchone()
+    con.close()
+    if not row: return None
+    card = next((item for item in TAROT_CARDS if item[0] == row["card_id"]), None)
+    if not card: return None
+    return {"card": card, "reading": json.loads(row["reading"]), "day": day}
+
+
+def draw_daily_tarot(day=None):
+    """Draw once per local day; AI interprets symbols without receiving calendar data."""
+    day = day or now().date()
+    if isinstance(day, str): day = dt.date.fromisoformat(day)
+    with TAROT_LOCK:
+        existing = get_daily_tarot(day)
+        if existing: return existing
+        if not os.environ.get("OPENAI_API_KEY"):
+            raise RuntimeError("Set a newly rotated OPENAI_API_KEY to draw today's card.")
+        card = secrets.choice(TAROT_CARDS)
+        payload = {
+            "model": os.environ.get("OPENAI_MODEL", "gpt-6.2-sol"),
+            "instructions": ("You write a playful Chinese daily tarot reading for entertainment and reflection. "
+                             "Use only the supplied card symbolism and date. Never claim certainty or predict concrete events, "
+                             "health outcomes, finances, or another person's actions. Never imply you know the user's calendar. "
+                             "If the card is Death, explain transition rather than literal death. "
+                             "Return only a JSON object with exactly four Chinese string fields: energy, study, connection, reflection. "
+                             "Energy is a short overall outlook; study and connection are gentle possibilities; reflection is one question. "
+                             "Each field must be 10 to 110 Chinese characters, with no Markdown."),
+            "input": json.dumps({"day": day.isoformat(), "card": card[1], "card_zh": card[2], "themes": card[3]}, ensure_ascii=False),
+        }
+        try:
+            answer = json.loads(openai_text(payload))
+            fields = ("energy", "study", "connection", "reflection")
+            if not isinstance(answer, dict) or set(answer) != set(fields): raise ValueError("Invalid tarot response")
+            reading = {field: answer[field].strip() for field in fields}
+            if any(not isinstance(answer[field], str) or not 10 <= len(reading[field]) <= 180 for field in fields):
+                raise ValueError("Invalid tarot response")
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise RuntimeError("AI interpretation is unavailable. Check your API key and network, then try again.") from exc
+        con = db()
+        con.execute("insert into tarot_readings values(?,?,?,?)", (day.isoformat(), card[0], json.dumps(reading, ensure_ascii=False), now().isoformat()))
+        con.commit(); con.close()
+        return {"card": card, "reading": reading, "day": day.isoformat()}
+
+
 def agent_recommendation(brief):
     """Choose a grounded priority from tool results; never allow the model to invent an item."""
     items = {}
@@ -395,12 +470,42 @@ STYLE = """
 *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--canvas);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}button,a{font:inherit}a{color:inherit;text-decoration:none}a:hover{text-decoration:underline}button{cursor:pointer}button:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #91a6ff;outline-offset:3px}.app{min-height:100vh;display:grid;grid-template-columns:244px minmax(0,1fr)}.sidebar{position:sticky;top:0;height:100vh;background:#111c31;color:#c4ccda;padding:28px 18px;display:flex;flex-direction:column;gap:32px}.brand{display:flex;align-items:center;gap:12px;padding:0 12px;color:white;font-weight:750;font-size:17px;letter-spacing:-.04em}.brand-mark{height:34px;width:34px;display:grid;place-items:center;border-radius:11px;background:linear-gradient(145deg,#91a4ff,#5368ed);box-shadow:0 8px 20px #5368ed55;color:white;font-size:19px}.nav-label,.eyebrow{font-size:10px;letter-spacing:.17em;text-transform:uppercase;font-weight:800}.nav-label{padding:0 12px;color:#7f8da5;margin:0 0 9px}.nav{display:grid;gap:3px}.nav a{display:flex;align-items:center;gap:12px;padding:11px 12px;border-radius:11px;color:#a9b5c7;font-size:13px;font-weight:600}.nav a:hover,.nav a.active{background:#263653;color:white;text-decoration:none}.nav-icon{width:18px;text-align:center;color:#8da5ff;font-size:16px}.sidebar-bottom{margin-top:auto;border-top:1px solid #2c3a50;padding:22px 12px 0}.privacy-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#a4e9c5;margin-right:8px;box-shadow:0 0 0 4px #a4e9c51c}.sidebar-bottom strong{display:block;color:white;font-size:12px;margin-bottom:4px}.sidebar-bottom small{color:#8e9aaf;font-size:11px}.main{min-width:0;padding:0 clamp(24px,4vw,64px) 44px;max-width:1580px;width:100%;margin:auto}.topbar{height:86px;display:flex;align-items:center;justify-content:space-between;gap:20px;border-bottom:1px solid var(--line)}.breadcrumb{display:flex;align-items:center;gap:10px;color:#8a97aa;font-size:12px;font-weight:600}.breadcrumb strong{color:#26354b}.top-actions{display:flex;align-items:center;gap:11px}.date-chip{border:1px solid var(--line);background:#fff;padding:8px 12px;border-radius:10px;color:#5d6a7e;font-size:12px;font-weight:650}.avatar{width:34px;height:34px;border-radius:11px;background:#dce4fb;display:grid;place-items:center;color:#4258b7;font-weight:800}.intro{padding:37px 0 24px;display:flex;justify-content:space-between;align-items:end;gap:20px}.intro h1{font-size:clamp(27px,3vw,38px);line-height:1.12;letter-spacing:-.05em;margin:8px 0 8px;font-weight:760}.intro p{color:var(--muted);margin:0;font-size:13px}.eyebrow{color:var(--blue)}.button-row{display:flex;gap:9px;align-items:center;flex-wrap:wrap}.button{border:1px solid var(--line);background:#fff;color:#33445d;border-radius:11px;padding:10px 14px;min-height:42px;font-size:12px;font-weight:750;display:inline-flex;align-items:center;justify-content:center;gap:8px;box-shadow:0 3px 8px #1a2c4a08;transition:transform .18s,box-shadow .18s,background .18s,border-color .18s}.button:hover{transform:translateY(-2px);box-shadow:0 8px 20px #1a2c4a12;text-decoration:none}.button:active{transform:scale(.98)}.button-primary{border-color:var(--blue);background:var(--blue);color:#fff;box-shadow:0 6px 15px #4258e82d}.button-primary:hover{background:var(--blue-dark)}.button:disabled{opacity:.7;cursor:wait;transform:none}.button .spinner{display:none;width:14px;height:14px;border:2px solid #ffffff75;border-top-color:#fff;border-radius:50%;animation:spin .65s linear infinite}.button.is-loading .spinner{display:inline-block}.button.is-loading .button-icon{display:none}@keyframes spin{to{transform:rotate(360deg)}}.notice{min-height:0;margin:0;color:#1b765b;font-size:12px;font-weight:650}.notice:not(:empty){margin:0 0 14px;padding:10px 13px;background:#e5f7ed;border:1px solid #c7ecd6;border-radius:10px}.hero{position:relative;overflow:hidden;background:radial-gradient(circle at 83% 9%,#5164a9 0,transparent 34%),linear-gradient(115deg,#1c2d50,#14233e 75%);border-radius:20px;padding:clamp(24px,3vw,38px);color:white;box-shadow:0 18px 42px #1b2e5822}.hero:after{content:"";position:absolute;right:-65px;bottom:-150px;width:350px;height:350px;border:1px solid #ffffff1d;border-radius:50%;box-shadow:0 0 0 48px #ffffff07,0 0 0 96px #ffffff05;pointer-events:none}.hero-content{position:relative;z-index:1;max-width:730px}.hero-head{display:flex;align-items:center;justify-content:space-between;gap:15px}.hero .eyebrow{color:#b7c8ff}.hero-date{font-size:11px;color:#c3cce1;background:#ffffff14;border:1px solid #ffffff21;border-radius:100px;padding:6px 11px}.hero h2{font-size:clamp(23px,2.4vw,31px);letter-spacing:-.04em;line-height:1.2;margin:20px 0 8px}.hero p{margin:0;color:#c4cee0;font-size:13px}.hero .priority-step{margin-top:16px;color:#fff;font-size:14px}.hero .priority-meta{margin-top:14px;font-size:11px;color:#aebbd4}.hero .priority-meta strong{color:#d7e5ff}.hero .hero-empty{margin:18px 0 4px;color:#d9e3f1}.hero-bottom{display:flex;gap:10px;flex-wrap:wrap;margin-top:28px}.hero-pill{background:#ffffff14;border:1px solid #ffffff20;border-radius:9px;padding:7px 10px;font-size:11px;color:#d7e3f8}.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:18px 0 30px}.stat{background:var(--paper);border:1px solid var(--line);border-radius:15px;padding:19px 21px;box-shadow:var(--shadow);display:flex;align-items:center;gap:15px}.stat-icon{width:40px;height:40px;flex:none;display:grid;place-items:center;border-radius:12px;font-size:18px}.stat-icon.blue{background:#e8edff;color:#5368e8}.stat-icon.amber{background:#fff1d7;color:#b97922}.stat-icon.green{background:#e0f6eb;color:#158d66}.stat strong{display:block;font-size:22px;letter-spacing:-.04em;line-height:1.1}.stat span:last-child{display:block;color:var(--muted);font-size:11px;margin-top:3px;font-weight:600}.section-grid{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(290px,1fr);gap:17px;margin-bottom:17px;align-items:start}.card{background:var(--paper);border:1px solid var(--line);border-radius:16px;padding:22px 23px;box-shadow:var(--shadow);min-width:0;scroll-margin-top:20px}.card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:18px}.card-head h2{font-size:15px;letter-spacing:-.02em;margin:0;font-weight:750}.card-head p{font-size:11px;color:#8b98a9;margin:4px 0 0}.card-kicker{font-size:10px;color:#8a97aa;font-weight:750;background:#f4f6fa;border:1px solid #e9edf4;padding:5px 8px;border-radius:8px;white-space:nowrap}.list{list-style:none;margin:0;padding:0}.list li+li{border-top:1px solid #eef1f6}.event-row{display:grid;grid-template-columns:62px 10px minmax(0,1fr);align-items:center;gap:13px;min-height:62px}.event-time{font-size:12px;font-weight:750;color:#53627a;font-variant-numeric:tabular-nums}.timeline-dot{width:8px;height:8px;border-radius:50%;background:var(--blue);box-shadow:0 0 0 4px #e8edff}.row-title{font-size:12px;font-weight:690;overflow-wrap:anywhere}.row-meta{font-size:10px;color:#91a0b1;margin-top:3px}.simple-row{padding:12px 0;display:flex;align-items:flex-start;gap:11px}.simple-row:first-child{padding-top:0}.simple-row:last-child{padding-bottom:0}.row-badge{flex:none;min-width:36px;height:34px;display:grid;place-items:center;background:#f0f3ff;color:#5267d9;border-radius:9px;font-size:13px}.row-badge.amber{background:#fff5e4;color:#bc873c}.row-badge.green{background:#e7f8ef;color:#289268}.row-body{min-width:0;flex:1}.row-body a{font-weight:690;font-size:12px;color:#253958;line-height:1.45;display:block;overflow-wrap:anywhere}.row-body a:hover{color:var(--blue)}.row-body small{display:block;color:#93a0b1;font-size:10px;margin-top:4px}.empty{padding:16px 0;color:#8b98a9;font-size:12px}.tiny-actions{display:flex;gap:5px;margin-top:8px}.tiny-actions button{background:#f4f6fb;border:1px solid #e7ebf2;border-radius:7px;color:#637288;padding:4px 8px;font-size:10px;font-weight:650}.tiny-actions button:hover{background:#e8edff;color:#4258e8}details{margin-top:15px;border-top:1px solid var(--line);padding-top:14px}summary{cursor:pointer;color:#5367d8;font-size:11px;font-weight:700}details .list{margin-top:14px}.subtle{color:#8b98a9;font-size:11px;margin:-7px 0 16px}.time-row{display:flex;gap:14px;align-items:center;padding:11px 0;font-size:12px}.time-row strong{color:#4f5d75;font-variant-numeric:tabular-nums;white-space:nowrap}.time-row span{background:#edf1ff;color:#4d5db9;padding:6px 9px;border-radius:7px;font-weight:650}.footer{display:flex;justify-content:space-between;gap:18px;color:#9ba6b7;font-size:10px;padding:13px 2px}.footer a{color:#6979c6}@media(max-width:1050px){.app{grid-template-columns:74px minmax(0,1fr)}.sidebar{padding:24px 12px}.brand{padding:0 7px}.brand-name,.nav-label,.nav-text,.sidebar-bottom{display:none}.nav a{justify-content:center;padding:11px}.nav-icon{width:auto}.section-grid{grid-template-columns:1fr 1fr}}@media(max-width:760px){.app{display:block}.sidebar{position:static;height:auto;padding:11px 18px;display:flex;flex-direction:row;align-items:center;gap:10px}.brand{padding:0}.brand-name{display:inline;font-size:14px}.nav{display:flex;gap:2px;overflow-x:auto;margin-left:auto}.nav a{padding:7px 8px}.main{padding:0 17px 30px}.topbar{height:58px}.intro{padding:26px 0 20px;display:block}.intro h1{font-size:30px}.button-row{margin-top:18px}.hero{padding:24px}.stats{gap:8px}.stat{padding:13px;gap:9px}.stat-icon{display:none}.stat strong{font-size:19px}.section-grid{grid-template-columns:1fr;gap:12px}.card{padding:19px}.footer{display:block}.footer span{display:block;margin-top:5px}}@media(max-width:440px){.date-chip{display:none}.brand-name{display:none}.nav a{padding:6px}.intro h1{font-size:27px}.button-row{display:grid;grid-template-columns:1fr 1fr}.button-row form:first-child{grid-column:1/-1}.button-row .button{width:100%}.hero-bottom{gap:7px}.hero-pill{font-size:10px}.stats{grid-template-columns:repeat(3,minmax(0,1fr))}.stat{padding:11px}.stat span:last-child{font-size:10px}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{scroll-behavior:auto!important;animation-duration:.01ms!important;transition-duration:.01ms!important}}
 .page-banner{display:flex;justify-content:space-between;gap:20px;align-items:center;padding:24px 27px;margin-bottom:18px;border:1px solid #dfe6f5;border-radius:17px;background:linear-gradient(115deg,#eef2ff,#f9fbff 68%)}.page-banner strong{display:block;font-size:24px;line-height:1.15;letter-spacing:-.04em}.page-banner p{margin:7px 0 0;color:#68778b;font-size:12px;max-width:540px}.page-banner .banner-mark{font-size:38px;line-height:1;color:#b6c3f7}.page-layout{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(280px,.85fr);gap:17px;align-items:start}.page-layout>.card{min-height:240px}.page-stack{display:grid;gap:17px}.overview-links{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}.workspace-link{display:block;background:#fff;border:1px solid var(--line);border-radius:15px;padding:19px 20px;box-shadow:var(--shadow);transition:transform .18s,box-shadow .18s}.workspace-link:hover{text-decoration:none;transform:translateY(-2px);box-shadow:0 12px 26px #1a2c4a12}.workspace-link .link-icon{display:grid;place-items:center;width:34px;height:34px;background:#eef1ff;color:#5267d9;border-radius:10px;margin-bottom:17px;font-size:17px}.workspace-link strong{display:block;font-size:13px;color:#243854}.workspace-link small{display:block;color:#8d9aac;font-size:11px;margin-top:5px}.workspace-link .arrow{float:right;color:#8c9bd6}.page-note{padding:15px 17px;background:#f7f9fd;border:1px solid #e9eef6;border-radius:11px;font-size:11px;color:#67778d;line-height:1.65}.page-note strong{color:#354661}.section-label{font-size:11px;letter-spacing:.13em;text-transform:uppercase;color:#8592a6;font-weight:800;margin:29px 0 12px}.mini-stat{display:flex;justify-content:space-between;gap:15px;padding:11px 0;border-bottom:1px solid #eef1f6;font-size:12px}.mini-stat:last-child{border:0}.mini-stat span{color:#8794a5}.mini-stat strong{text-align:right;color:#263b5a;font-weight:700}.side-action{display:inline-flex;margin-top:14px;color:#4258e8;font-size:11px;font-weight:750}.side-action:hover{text-decoration:underline}.page-layout .simple-row{padding:15px 0}.page-layout .event-row{min-height:72px}@media(max-width:900px){.page-layout{grid-template-columns:1fr}.overview-links{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:600px){.overview-links{grid-template-columns:1fr 1fr;gap:9px}.workspace-link{padding:14px}.workspace-link .link-icon{margin-bottom:10px}.page-banner{padding:20px}.page-banner strong{font-size:21px}.page-banner .banner-mark{font-size:28px}}@media(max-width:440px){.overview-links{grid-template-columns:1fr}.page-banner .banner-mark{display:none}}
+.tarot-section{margin-top:24px}.tarot-heading{display:flex;justify-content:space-between;align-items:end;gap:16px;margin:0 1px 13px}.tarot-heading h2{margin:4px 0 0;font-size:18px;letter-spacing:-.03em}.tarot-heading .eyebrow{color:#8c67ae}.tarot-heading small{font-size:11px;color:#8f95a6}.tarot-stage{position:relative;overflow:hidden;display:grid;grid-template-columns:minmax(0,1fr) 240px;align-items:center;gap:28px;min-height:315px;padding:32px 38px;background:radial-gradient(circle at 73% 45%,#765a9b55 0,transparent 28%),radial-gradient(circle at 8% 100%,#b186ba22 0,transparent 34%),linear-gradient(130deg,#201b38,#302442 66%,#1e1b33);border:1px solid #574b6b;border-radius:21px;box-shadow:0 18px 45px #231b3b22;color:#f6eddb}.tarot-stage:before{content:'✦  ·  ✧     ✦       ·    ✧';position:absolute;top:22px;right:32px;color:#d9bf8b66;letter-spacing:15px;font-size:13px;pointer-events:none}.tarot-copy,.tarot-form,.tarot-reading{position:relative;z-index:1}.tarot-kicker{display:block;color:#d3b889;font-size:10px;font-weight:800;letter-spacing:.22em;text-transform:uppercase}.tarot-copy h3{font:500 clamp(26px,3vw,38px)/1.15 Georgia,serif;letter-spacing:-.03em;margin:17px 0 13px;color:#fff8e9}.tarot-copy p{max-width:450px;font-size:13px;line-height:1.75;color:#d5c9dc;margin:0 0 20px}.tarot-meta{display:flex;align-items:center;gap:9px;color:#c5b2ce;font-size:11px}.tarot-meta:before{content:'✦';color:#d8bd80}.tarot-form{text-align:center;justify-self:center}.tarot-card{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;width:178px;height:252px;padding:15px;border:1px solid #dbc594;border-radius:12px;background:linear-gradient(145deg,#28233d,#433453 60%,#252039);color:#edd8a3;box-shadow:0 15px 34px #0f102250,0 0 0 5px #d4b77d18;isolation:isolate}.tarot-card:before{content:'';position:absolute;inset:8px;border:1px solid #d6b8798a;border-radius:7px;pointer-events:none}.tarot-card:after{content:'✦';position:absolute;top:17px;left:19px;color:#e4ce9b;font-size:11px}.tarot-back{cursor:pointer;transform:rotate(-6deg);transition:transform .3s,box-shadow .3s}.tarot-back:hover{transform:rotate(0) translateY(-9px);box-shadow:0 23px 42px #0f102270,0 0 0 5px #d4b77d28}.tarot-back:focus-visible{outline:3px solid #f1d591;outline-offset:5px}.tarot-back .tarot-seal{width:95px;height:95px;display:grid;place-items:center;border:1px solid #cbb080;border-radius:50%;font-size:50px;box-shadow:0 0 0 8px #bca06d16,0 0 0 18px #bca06d0b}.tarot-back small{position:absolute;bottom:21px;color:#d6c096;font-size:10px;letter-spacing:.18em}.tarot-form-caption{display:block;margin-top:17px;color:#e5d4ba;font-size:12px;font-weight:700}.tarot-reading-card{grid-template-columns:205px minmax(0,1fr);gap:32px}.tarot-front{justify-self:center;animation:tarot-reveal .65s ease-out both}.tarot-front .tarot-number{position:absolute;top:23px;font:13px Georgia,serif;letter-spacing:.18em}.tarot-front .tarot-symbol{font-size:64px;line-height:1;text-shadow:0 0 30px #eacb8a88}.tarot-front .tarot-card-name{position:absolute;bottom:31px;font:16px Georgia,serif;text-align:center;color:#fff3dc}.tarot-front .tarot-card-zh{position:absolute;bottom:16px;font-size:10px;color:#d6bd91;letter-spacing:.1em}.tarot-reading{min-width:0}.tarot-reading h3{margin:9px 0 8px;color:#fff7e9;font:500 25px Georgia,serif}.tarot-reading .tarot-overview{font-size:13px;line-height:1.7;color:#eadfeb;margin:0 0 14px}.tarot-reading-grid{display:grid;grid-template-columns:1fr 1fr;gap:9px}.tarot-reading-grid div{padding:12px 13px;background:#ffffff0d;border:1px solid #ffffff16;border-radius:10px}.tarot-reading-grid strong{display:block;color:#e5c989;font-size:10px;letter-spacing:.09em;margin-bottom:5px}.tarot-reading-grid p{margin:0;color:#e0d5e5;font-size:11px;line-height:1.6}.tarot-disclaimer{margin:10px 2px 0;color:#8d879a;font-size:10px}.tarot-setup{color:#d7c4d9;font-size:11px;margin-top:11px}.tarot-form.is-loading .tarot-back{pointer-events:none;opacity:.65;animation:tarot-pulse 1s ease-in-out infinite alternate}@keyframes tarot-reveal{from{opacity:0;transform:rotateY(-82deg) translateY(10px)}to{opacity:1;transform:rotateY(0) translateY(0)}}@keyframes tarot-pulse{to{box-shadow:0 0 0 9px #d4b77d30,0 15px 34px #0f102250}}@media(max-width:900px){.tarot-stage{grid-template-columns:1fr 200px}.tarot-reading-card{grid-template-columns:185px 1fr}}@media(max-width:650px){.tarot-stage,.tarot-reading-card{grid-template-columns:1fr;padding:27px;gap:26px}.tarot-form,.tarot-front{justify-self:center}.tarot-copy{text-align:center}.tarot-copy p{margin-left:auto;margin-right:auto}.tarot-meta{justify-content:center}.tarot-reading-grid{grid-template-columns:1fr 1fr}}@media(max-width:420px){.tarot-reading-grid{grid-template-columns:1fr}.tarot-heading{align-items:start;flex-direction:column;gap:3px}}
+.notice.error{color:#9b3d53;background:#fff0f2;border-color:#f5ced8}
 """
 
 
 PAGES = {"/": ("Overview", "▦"), "/calendar": ("Calendar", "◫"), "/inbox": ("Inbox & deadlines", "✉"),
          "/discover": ("Discover", "◇"), "/learning": ("Learning radar", "✦"),
          "/schedule": ("Schedule", "◷"), "/life-admin": ("Life admin", "☼")}
+
+
+def tarot_panel(day):
+    esc = html.escape
+    saved = get_daily_tarot(day)
+    heading = "<div class='tarot-heading'><div><span class='eyebrow'>A LITTLE MAGIC IN YOUR DAY</span><h2>Daily Tarot · 今日塔罗</h2></div><small>One card, one moment of reflection</small></div>"
+    if saved:
+        number, english, chinese, _, symbol = saved["card"]
+        reading = saved["reading"]
+        body = (f"<div class='tarot-stage tarot-reading-card'><div class='tarot-card tarot-front' role='img' aria-label='{esc(chinese)} tarot card'>"
+                f"<span class='tarot-number'>{number}</span><span class='tarot-symbol' aria-hidden='true'>{esc(symbol)}</span>"
+                f"<span class='tarot-card-name'>{esc(english)}</span><span class='tarot-card-zh'>{esc(chinese)}</span></div>"
+                f"<div class='tarot-reading'><span class='tarot-kicker'>TODAY'S CARD · {esc(day.isoformat())}</span>"
+                f"<h3>{esc(chinese)} · 今日运势</h3><p class='tarot-overview'>{esc(reading['energy'])}</p>"
+                f"<div class='tarot-reading-grid'><div><strong>学业与工作</strong><p>{esc(reading['study'])}</p></div>"
+                f"<div><strong>人际与连结</strong><p>{esc(reading['connection'])}</p></div>"
+                f"<div><strong>今日提问</strong><p>{esc(reading['reflection'])}</p></div>"
+                f"<div><strong>牌面关键词</strong><p>{esc(saved['card'][3])}</p></div></div></div></div>")
+    else:
+        setup = "<div class='tarot-setup'>需配置新的 OPENAI_API_KEY，AI 才能生成解读。</div>" if not os.environ.get("OPENAI_API_KEY") else ""
+        body = ("<div class='tarot-stage'><div class='tarot-copy'><span class='tarot-kicker'>THE CARD AWAITS</span>"
+                "<h3>抽一张，看看今天的宇宙暗示。</h3><p>轻点牌背，抽取属于今天的塔罗牌。AI 会根据牌意，为你写一段温柔的今日运势与反思提示。</p>"
+                "<span class='tarot-meta'>每日一张 · 结果仅保存在本机</span>" + setup + "</div>"
+                "<form class='tarot-form' method='post' action='/draw-tarot' onsubmit=\"this.classList.add('is-loading');this.querySelector('button').disabled=true\">"
+                f"<input type='hidden' name='csrf' value='{CSRF}'><input type='hidden' name='page' value='/calendar'>"
+                "<button class='tarot-card tarot-back' type='submit' aria-label='抽取今日塔罗牌'><span class='tarot-seal' aria-hidden='true'>✦</span>"
+                "<small>PERSONAL AGENT</small></button><span class='tarot-form-caption'>✧ &nbsp; 点击牌面抽取</span></form></div>")
+    return f"<section class='tarot-section' aria-label='Daily Tarot'>{heading}{body}<p class='tarot-disclaimer'>塔罗解读仅供娱乐与自我反思，不是对未来事实的预测，也不构成专业建议。解读只向 AI 发送日期和牌面关键词。</p></section>"
 
 
 def render(brief, notice="", page="/"):
@@ -476,6 +581,7 @@ def render(brief, notice="", page="/"):
         content += "<div class='page-layout'>" + section("Today's timeline", "Events in local time", f"{len(brief['events'])} events", f"<ul class='list'>{events}</ul>")
         content += "<div class='page-stack'>" + section("At a glance", "Your calendar today", "TODAY", f"<div class='mini-stat'><span>Date</span><strong>{esc(display_date)}</strong></div><div class='mini-stat'><span>Events</span><strong>{len(brief['events'])}</strong></div><div class='mini-stat'><span>Available blocks</span><strong>{len(brief['plan'])}</strong></div><a class='side-action' href='/schedule'>View suggested schedule →</a>")
         content += note("Read-only connection", "The app only reads calendars visible in the macOS Calendar app. Your events remain under your control.") + "</div></div>"
+        content += tarot_panel(dt.date.fromisoformat(day))
     elif page == "/inbox":
         title, subtitle, eyebrow = "Inbox & deadlines", "Actionable dates extracted from your imported mail.", "YOUR INBOX"
         actions = action_form("/sync-gmail", "Sync Gmail", True)
@@ -512,11 +618,12 @@ def render(brief, notice="", page="/"):
         content += "<div class='page-stack'>" + section("Busy deadline days", "Dates that overlap with calendar events", f"{len(brief['clashes'])} overlaps", f"<ul class='list'>{clashes}</ul>")
         content += note("For review", "Dates are extracted from mail and may be incomplete. Verify important notices with their source.") + "</div></div>"
 
+    notice_class = "notice error" if notice.startswith(("Action failed:", "抽牌失败：")) else "notice"
     return f"""<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><meta name='theme-color' content='#111c31'><title>{esc(page_name)} · Personal Agent</title><style>{STYLE}</style></head><body>
 <div class='app'><aside class='sidebar' aria-label='Main navigation'><a class='brand' href='/'><span class='brand-mark' aria-hidden='true'>✦</span><span class='brand-name'>personal<span style='color:#a8b6ff'>.agent</span></span></a><div><p class='nav-label'>Workspace</p><nav class='nav' aria-label='Workspace pages'>{nav}</nav></div><div class='sidebar-bottom'><strong><span class='privacy-dot'></span>Private by design</strong><small>Calendar reads stay local. Your agent suggests; you decide.</small></div></aside>
 <main class='main'><header class='topbar'><div class='breadcrumb'>Workspace <span aria-hidden='true'>/</span> <strong>{esc(page_name)}</strong></div><div class='top-actions'><span class='date-chip'>{esc(display_date)}</span><span class='avatar' aria-label='User {name}'>{name[:1].upper()}</span></div></header>
 <div class='intro'><div><div class='eyebrow'>{eyebrow}</div><h1>{esc(title)}</h1><p>{subtitle}</p></div><div class='button-row'>{actions}</div></div>
-<p class='notice' role='status' aria-live='polite'>{esc(notice)}</p>{content}
+<p class='{notice_class}' role='status' aria-live='polite'>{esc(notice)}</p>{content}
 <footer class='footer'><span>Personal Agent · A local-first daily workspace</span><span>Calendar and Gmail access are read-only · Mail dates are candidates to review</span></footer></main></div></body></html>"""
 
 
@@ -549,12 +656,17 @@ def serve(port):
                     result=fetch_feeds(); note=f"Feeds checked: {result['items_seen']} items; {len(result['feed_errors'])} source errors"
                 elif self.path in ("/update", "/sync-calendar"): note=sync_apple_calendar()
                 elif self.path == "/sync-gmail": note=sync_gmail()
+                elif self.path == "/draw-tarot":
+                    if page != "/calendar": return self.respond(400, "Tarot draw belongs to Calendar")
+                    draw_daily_tarot()
+                    note = "今日塔罗已揭晓。"
                 elif self.path == "/feedback":
                     con=db(); sid=form.get("id",[""])[0]; choice=form.get("choice",[""])[0]
                     if choice not in ("open","skip") or not con.execute("select 1 from stories where id=?",(sid,)).fetchone(): raise ValueError("Invalid feedback")
                     con.execute("insert or replace into feedback values(?,?,?)",(sid,choice,now().isoformat())); con.commit(); con.close(); note="Feedback saved"
                 else: return self.respond(404,"Not found")
-            except Exception as exc: note=f"Action failed: {exc}"
+            except Exception as exc:
+                note = f"抽牌失败：{exc}" if self.path == "/draw-tarot" else f"Action failed: {exc}"
             build_brief(use_ai=self.path in ("/update", "/sync-calendar"))
             token = secrets.token_urlsafe(12)
             with FLASH_LOCK:
