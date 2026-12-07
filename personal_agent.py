@@ -472,6 +472,7 @@ STYLE = """
 .page-banner{display:flex;justify-content:space-between;gap:20px;align-items:center;padding:24px 27px;margin-bottom:18px;border:1px solid #dfe6f5;border-radius:17px;background:linear-gradient(115deg,#eef2ff,#f9fbff 68%)}.page-banner strong{display:block;font-size:24px;line-height:1.15;letter-spacing:-.04em}.page-banner p{margin:7px 0 0;color:#68778b;font-size:12px;max-width:540px}.page-banner .banner-mark{font-size:38px;line-height:1;color:#b6c3f7}.page-layout{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(280px,.85fr);gap:17px;align-items:start}.page-layout>.card{min-height:240px}.page-stack{display:grid;gap:17px}.overview-links{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}.workspace-link{display:block;background:#fff;border:1px solid var(--line);border-radius:15px;padding:19px 20px;box-shadow:var(--shadow);transition:transform .18s,box-shadow .18s}.workspace-link:hover{text-decoration:none;transform:translateY(-2px);box-shadow:0 12px 26px #1a2c4a12}.workspace-link .link-icon{display:grid;place-items:center;width:34px;height:34px;background:#eef1ff;color:#5267d9;border-radius:10px;margin-bottom:17px;font-size:17px}.workspace-link strong{display:block;font-size:13px;color:#243854}.workspace-link small{display:block;color:#8d9aac;font-size:11px;margin-top:5px}.workspace-link .arrow{float:right;color:#8c9bd6}.page-note{padding:15px 17px;background:#f7f9fd;border:1px solid #e9eef6;border-radius:11px;font-size:11px;color:#67778d;line-height:1.65}.page-note strong{color:#354661}.section-label{font-size:11px;letter-spacing:.13em;text-transform:uppercase;color:#8592a6;font-weight:800;margin:29px 0 12px}.mini-stat{display:flex;justify-content:space-between;gap:15px;padding:11px 0;border-bottom:1px solid #eef1f6;font-size:12px}.mini-stat:last-child{border:0}.mini-stat span{color:#8794a5}.mini-stat strong{text-align:right;color:#263b5a;font-weight:700}.side-action{display:inline-flex;margin-top:14px;color:#4258e8;font-size:11px;font-weight:750}.side-action:hover{text-decoration:underline}.page-layout .simple-row{padding:15px 0}.page-layout .event-row{min-height:72px}@media(max-width:900px){.page-layout{grid-template-columns:1fr}.overview-links{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:600px){.overview-links{grid-template-columns:1fr 1fr;gap:9px}.workspace-link{padding:14px}.workspace-link .link-icon{margin-bottom:10px}.page-banner{padding:20px}.page-banner strong{font-size:21px}.page-banner .banner-mark{font-size:28px}}@media(max-width:440px){.overview-links{grid-template-columns:1fr}.page-banner .banner-mark{display:none}}
 .tarot-section{margin-top:24px}.tarot-heading{display:flex;justify-content:space-between;align-items:end;gap:16px;margin:0 1px 13px}.tarot-heading h2{margin:4px 0 0;font-size:18px;letter-spacing:-.03em}.tarot-heading .eyebrow{color:#8c67ae}.tarot-heading small{font-size:11px;color:#8f95a6}.tarot-stage{position:relative;overflow:hidden;display:grid;grid-template-columns:minmax(0,1fr) 240px;align-items:center;gap:28px;min-height:315px;padding:32px 38px;background:radial-gradient(circle at 73% 45%,#765a9b55 0,transparent 28%),radial-gradient(circle at 8% 100%,#b186ba22 0,transparent 34%),linear-gradient(130deg,#201b38,#302442 66%,#1e1b33);border:1px solid #574b6b;border-radius:21px;box-shadow:0 18px 45px #231b3b22;color:#f6eddb}.tarot-stage:before{content:'✦  ·  ✧     ✦       ·    ✧';position:absolute;top:22px;right:32px;color:#d9bf8b66;letter-spacing:15px;font-size:13px;pointer-events:none}.tarot-copy,.tarot-form,.tarot-reading{position:relative;z-index:1}.tarot-kicker{display:block;color:#d3b889;font-size:10px;font-weight:800;letter-spacing:.22em;text-transform:uppercase}.tarot-copy h3{font:500 clamp(26px,3vw,38px)/1.15 Georgia,serif;letter-spacing:-.03em;margin:17px 0 13px;color:#fff8e9}.tarot-copy p{max-width:450px;font-size:13px;line-height:1.75;color:#d5c9dc;margin:0 0 20px}.tarot-meta{display:flex;align-items:center;gap:9px;color:#c5b2ce;font-size:11px}.tarot-meta:before{content:'✦';color:#d8bd80}.tarot-form{text-align:center;justify-self:center}.tarot-card{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;width:178px;height:252px;padding:15px;border:1px solid #dbc594;border-radius:12px;background:linear-gradient(145deg,#28233d,#433453 60%,#252039);color:#edd8a3;box-shadow:0 15px 34px #0f102250,0 0 0 5px #d4b77d18;isolation:isolate}.tarot-card:before{content:'';position:absolute;inset:8px;border:1px solid #d6b8798a;border-radius:7px;pointer-events:none}.tarot-card:after{content:'✦';position:absolute;top:17px;left:19px;color:#e4ce9b;font-size:11px}.tarot-back{cursor:pointer;transform:rotate(-6deg);transition:transform .3s,box-shadow .3s}.tarot-back:hover{transform:rotate(0) translateY(-9px);box-shadow:0 23px 42px #0f102270,0 0 0 5px #d4b77d28}.tarot-back:focus-visible{outline:3px solid #f1d591;outline-offset:5px}.tarot-back .tarot-seal{width:95px;height:95px;display:grid;place-items:center;border:1px solid #cbb080;border-radius:50%;font-size:50px;box-shadow:0 0 0 8px #bca06d16,0 0 0 18px #bca06d0b}.tarot-back small{position:absolute;bottom:21px;color:#d6c096;font-size:10px;letter-spacing:.18em}.tarot-form-caption{display:block;margin-top:17px;color:#e5d4ba;font-size:12px;font-weight:700}.tarot-reading-card{grid-template-columns:205px minmax(0,1fr);gap:32px}.tarot-front{justify-self:center;animation:tarot-reveal .65s ease-out both}.tarot-front .tarot-number{position:absolute;top:23px;font:13px Georgia,serif;letter-spacing:.18em}.tarot-front .tarot-symbol{font-size:64px;line-height:1;text-shadow:0 0 30px #eacb8a88}.tarot-front .tarot-card-name{position:absolute;bottom:31px;font:16px Georgia,serif;text-align:center;color:#fff3dc}.tarot-front .tarot-card-zh{position:absolute;bottom:16px;font-size:10px;color:#d6bd91;letter-spacing:.1em}.tarot-reading{min-width:0}.tarot-reading h3{margin:9px 0 8px;color:#fff7e9;font:500 25px Georgia,serif}.tarot-reading .tarot-overview{font-size:13px;line-height:1.7;color:#eadfeb;margin:0 0 14px}.tarot-reading-grid{display:grid;grid-template-columns:1fr 1fr;gap:9px}.tarot-reading-grid div{padding:12px 13px;background:#ffffff0d;border:1px solid #ffffff16;border-radius:10px}.tarot-reading-grid strong{display:block;color:#e5c989;font-size:10px;letter-spacing:.09em;margin-bottom:5px}.tarot-reading-grid p{margin:0;color:#e0d5e5;font-size:11px;line-height:1.6}.tarot-disclaimer{margin:10px 2px 0;color:#8d879a;font-size:10px}.tarot-setup{color:#d7c4d9;font-size:11px;margin-top:11px}.tarot-form.is-loading .tarot-back{pointer-events:none;opacity:.65;animation:tarot-pulse 1s ease-in-out infinite alternate}@keyframes tarot-reveal{from{opacity:0;transform:rotateY(-82deg) translateY(10px)}to{opacity:1;transform:rotateY(0) translateY(0)}}@keyframes tarot-pulse{to{box-shadow:0 0 0 9px #d4b77d30,0 15px 34px #0f102250}}@media(max-width:900px){.tarot-stage{grid-template-columns:1fr 200px}.tarot-reading-card{grid-template-columns:185px 1fr}}@media(max-width:650px){.tarot-stage,.tarot-reading-card{grid-template-columns:1fr;padding:27px;gap:26px}.tarot-form,.tarot-front{justify-self:center}.tarot-copy{text-align:center}.tarot-copy p{margin-left:auto;margin-right:auto}.tarot-meta{justify-content:center}.tarot-reading-grid{grid-template-columns:1fr 1fr}}@media(max-width:420px){.tarot-reading-grid{grid-template-columns:1fr}.tarot-heading{align-items:start;flex-direction:column;gap:3px}}
 .notice.error{color:#9b3d53;background:#fff0f2;border-color:#f5ced8}
+.hero-clock-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,330px);align-items:center;gap:28px}.hero-clock-layout .hero-content{max-width:none}.hero-clock-layout .hero-head{justify-content:flex-start}.live-clock{--clock-progress:0%;position:relative;z-index:1;overflow:hidden;min-height:218px;padding:23px 25px;border:1px solid #c4d0ff42;border-radius:18px;background:linear-gradient(145deg,#ffffff1c,#ffffff08 58%),radial-gradient(circle at 90% 8%,#88a3ff33,transparent 45%);box-shadow:inset 0 1px #ffffff27,0 18px 36px #101b3540;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}.live-clock:before{content:'';position:absolute;inset:-80px auto auto -75px;width:185px;height:185px;border-radius:50%;background:#93b6ff19;filter:blur(22px);pointer-events:none}.clock-top{display:flex;align-items:center;justify-content:space-between;gap:12px;color:#c8d3ef;font-size:10px;font-weight:800;letter-spacing:.18em}.clock-live{display:inline-flex;align-items:center;gap:7px;color:#c8f6d9;letter-spacing:.12em}.clock-live:before{content:'';width:6px;height:6px;border-radius:50%;background:#8cf3bc;box-shadow:0 0 0 4px #8cf3bc1d,0 0 12px #8cf3bc99;animation:clock-glow 2s ease-in-out infinite}.clock-face{display:flex;align-items:center;justify-content:space-between;gap:9px;margin:19px 0 10px}.clock-digits{display:flex;align-items:baseline;white-space:nowrap;color:#fff;font-size:clamp(47px,5vw,66px);font-weight:670;line-height:1;letter-spacing:-.075em;font-variant-numeric:tabular-nums}.clock-digits span[data-hour],.clock-digits span[data-minute]{display:inline-block;min-width:1.35em}.clock-colon{display:inline-block;color:#bdc9fa;animation:clock-colon 1s ease-in-out infinite}.clock-seconds{align-self:flex-end;margin:0 0 5px 9px;color:#c6d5ff;font-size:23px;font-weight:550;letter-spacing:-.04em}.clock-orbit{position:relative;flex:none;width:57px;height:57px;border-radius:50%;background:conic-gradient(#b9f6d6 var(--clock-progress),#ffffff26 0);display:grid;place-items:center;box-shadow:0 0 20px #91eabc20}.clock-orbit:before{content:'';position:absolute;inset:4px;border-radius:50%;background:#26375c}.clock-orbit:after{content:'✦';position:relative;color:#d4e5ff;font-size:19px;text-shadow:0 0 16px #c4d5ff}.clock-date{color:#d7e0f3;font-size:13px;font-weight:650;letter-spacing:.01em}.clock-zone{display:flex;align-items:center;gap:7px;margin-top:7px;color:#91a8d2;font-size:10px;letter-spacing:.07em}.clock-zone:before{content:'◷';font-size:13px}.clock-bump{animation:clock-bump .34s ease-out}.clock-script-off{display:none}@keyframes clock-bump{from{opacity:.35;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}@keyframes clock-glow{50%{opacity:.45;box-shadow:0 0 0 5px #8cf3bc12,0 0 5px #8cf3bc55}}@keyframes clock-colon{50%{opacity:.4}}@media(max-width:1100px){.hero-clock-layout{grid-template-columns:minmax(0,1fr) 285px;gap:17px}.live-clock{padding:21px}.clock-digits{font-size:49px}.clock-orbit{width:48px;height:48px}}@media(max-width:900px){.hero-clock-layout{grid-template-columns:1fr}.live-clock{order:-1;min-height:auto}.clock-face{margin:15px 0 8px}.clock-digits{font-size:clamp(51px,7vw,64px)}}@media(max-width:440px){.live-clock{padding:19px}.clock-digits{font-size:clamp(42px,12vw,52px)}.clock-seconds{font-size:18px;margin-left:6px}.clock-orbit{width:43px;height:43px}.clock-date{font-size:12px}}@media(prefers-reduced-motion:reduce){.clock-live:before,.clock-colon,.clock-bump{animation:none!important}}
 """
 
 
@@ -508,6 +509,65 @@ def tarot_panel(day):
     return f"<section class='tarot-section' aria-label='Daily Tarot'>{heading}{body}<p class='tarot-disclaimer'>塔罗解读仅供娱乐与自我反思，不是对未来事实的预测，也不构成专业建议。解读只向 AI 发送日期和牌面关键词。</p></section>"
 
 
+CLOCK_SCRIPT = """<script>
+(() => {
+  const clock = document.getElementById('overview-clock');
+  if (!clock) return;
+  const zone = clock.dataset.timezone;
+  const timeFormat = new Intl.DateTimeFormat('en-GB', {
+    timeZone: zone, hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
+  });
+  const dateFormat = new Intl.DateTimeFormat('en-GB', {
+    timeZone: zone, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'
+  });
+  const dayFormat = new Intl.DateTimeFormat('en-GB', {
+    timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit'
+  });
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  function update() {
+    const current = new Date();
+    const time = Object.fromEntries(timeFormat.formatToParts(current).map(part => [part.type, part.value]));
+    const day = Object.fromEntries(dayFormat.formatToParts(current).map(part => [part.type, part.value]));
+    const dateKey = `${day.year}-${day.month}-${day.day}`;
+    if (dateKey !== clock.dataset.day) { window.location.reload(); return; }
+    for (const field of ['hour', 'minute', 'second']) {
+      const el = clock.querySelector(`[data-${field}]`);
+      if (el.textContent !== time[field]) {
+        el.textContent = time[field];
+        if (!reducedMotion.matches) {
+          el.classList.remove('clock-bump');
+          void el.offsetWidth;
+          el.classList.add('clock-bump');
+        }
+      }
+    }
+    clock.querySelector('[data-date]').textContent = dateFormat.format(current);
+    clock.querySelector('time').dateTime = `${dateKey}T${time.hour}:${time.minute}:${time.second}`;
+    const greeting = Number(time.hour) < 12 ? 'Good morning' : Number(time.hour) < 18 ? 'Good afternoon' : 'Good evening';
+    const greetingEl = document.querySelector('[data-greeting]');
+    if (greetingEl && greetingEl.textContent !== greeting) greetingEl.textContent = greeting;
+    clock.style.setProperty('--clock-progress', `${((Number(time.second) + current.getMilliseconds() / 1000) / 60) * 100}%`);
+  }
+  update();
+  window.setInterval(update, 250);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) update(); });
+})();
+</script>"""
+
+
+def overview_clock(day):
+    current = now()
+    zone = config()["timezone"]
+    esc = html.escape
+    return (f"<div class='live-clock' id='overview-clock' data-timezone='{esc(zone, quote=True)}' data-day='{esc(day, quote=True)}' aria-label='Current time in {esc(zone, quote=True)}'>"
+            f"<div class='clock-top'><span>YOUR MOMENT, NOW</span><span class='clock-live'>LIVE</span></div>"
+            f"<div class='clock-face'><time class='clock-digits' datetime='{current.isoformat()}' aria-live='off'>"
+            f"<span data-hour>{current:%H}</span><span class='clock-colon'>:</span><span data-minute>{current:%M}</span>"
+            f"<span class='clock-seconds' data-second>{current:%S}</span></time><span class='clock-orbit' aria-hidden='true'></span></div>"
+            f"<div class='clock-date' data-date>{esc(current.strftime('%A, %d %B %Y'))}</div>"
+            f"<div class='clock-zone'>{esc(zone)}</div></div>")
+
+
 def render(brief, notice="", page="/"):
     esc = html.escape
     day = brief["day"]
@@ -534,7 +594,8 @@ def render(brief, notice="", page="/"):
     reminders = rows(brief["reminders"], lambda x: f"<div class='simple-row'><span class='row-badge amber'>!</span><div class='row-body'><div class='row-title'>{esc(x['title'])}</div><div class='row-meta'>{esc(x['date'])}</div></div></div>")
     clashes = rows(brief["clashes"], lambda x: f"<div class='simple-row'><span class='row-badge amber'>!</span><div class='row-body'><div class='row-title'>{esc(x)}</div><div class='row-meta'>Deadline falls on a busy day</div></div></div>")
     display_date = dt.date.fromisoformat(day).strftime("%a, %d %b %Y")
-    name = esc(config()["name"])
+    name_raw = config()["name"]
+    name = esc(name_raw)
     page = page if page in PAGES else "/"
     page_name = PAGES[page][0]
     def active_attr(path):
@@ -549,10 +610,11 @@ def render(brief, notice="", page="/"):
                 f"<input type='hidden' name='page' value='{page}'><button class='button{' button-primary' if primary else ''}' type='submit'>"
                 f"{icon}<span class='button-label'>{label}</span></button></form>")
 
-    hero = (f"<section class='hero' aria-labelledby='agent-heading'><div class='hero-content'><div class='hero-head'>"
-            f"<span class='eyebrow' id='agent-heading'>✦ &nbsp; PERSONAL AGENT INSIGHT</span><span class='hero-date'>{esc(display_date)}</span>"
+    hero = (f"<section class='hero hero-clock-layout' aria-labelledby='agent-heading'><div class='hero-content'><div class='hero-head'>"
+            f"<span class='eyebrow' id='agent-heading'>✦ &nbsp; PERSONAL AGENT INSIGHT</span>"
             f"</div>{agent_html}<div class='hero-bottom'><span class='hero-pill'>◫ &nbsp; {len(brief['events'])} calendar events</span>"
-            f"<span class='hero-pill'>↗ &nbsp; {len(brief['due'])} deadlines</span><span class='hero-pill'>◷ &nbsp; {len(brief['plan'])} time blocks</span></div></div></section>")
+            f"<span class='hero-pill'>↗ &nbsp; {len(brief['due'])} deadlines</span><span class='hero-pill'>◷ &nbsp; {len(brief['plan'])} time blocks</span></div></div>"
+            f"{overview_clock(day)}</section>")
     stats = (f"<div class='stats' aria-label='Today at a glance'><div class='stat'><span class='stat-icon blue' aria-hidden='true'>◫</span><div><strong>{len(brief['events'])}</strong><span>Events today</span></div></div>"
              f"<div class='stat'><span class='stat-icon amber' aria-hidden='true'>↗</span><div><strong>{len(brief['due'])}</strong><span>Upcoming deadlines</span></div></div>"
              f"<div class='stat'><span class='stat-icon green' aria-hidden='true'>◇</span><div><strong>{len(brief['news'])}</strong><span>Stories for you</span></div></div></div>")
@@ -571,7 +633,9 @@ def render(brief, notice="", page="/"):
         for path, icon, label, description in links) + "</div>"
 
     if page == "/":
-        title, subtitle, eyebrow = f"Good morning, {name}.", "Your priorities and the places you need, without the clutter.", "YOUR DAILY COMMAND CENTER"
+        hour = now().hour
+        greeting = "Good morning" if hour < 12 else "Good afternoon" if hour < 18 else "Good evening"
+        title, subtitle, eyebrow = f"{greeting}, {name_raw}.", "Your priorities and the places you need, without the clutter.", "YOUR DAILY COMMAND CENTER"
         actions = action_form("/update", "Update", True)
         content = hero + stats + link_grid
     elif page == "/calendar":
@@ -619,12 +683,15 @@ def render(brief, notice="", page="/"):
         content += note("For review", "Dates are extracted from mail and may be incomplete. Verify important notices with their source.") + "</div></div>"
 
     notice_class = "notice error" if notice.startswith(("Action failed:", "抽牌失败：")) else "notice"
+    top_date = "" if page == "/" else f"<span class='date-chip'>{esc(display_date)}</span>"
+    clock_script = CLOCK_SCRIPT if page == "/" else ""
+    heading_html = f"<span data-greeting>{greeting}</span>, {name}." if page == "/" else esc(title)
     return f"""<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><meta name='theme-color' content='#111c31'><title>{esc(page_name)} · Personal Agent</title><style>{STYLE}</style></head><body>
 <div class='app'><aside class='sidebar' aria-label='Main navigation'><a class='brand' href='/'><span class='brand-mark' aria-hidden='true'>✦</span><span class='brand-name'>personal<span style='color:#a8b6ff'>.agent</span></span></a><div><p class='nav-label'>Workspace</p><nav class='nav' aria-label='Workspace pages'>{nav}</nav></div><div class='sidebar-bottom'><strong><span class='privacy-dot'></span>Private by design</strong><small>Calendar reads stay local. Your agent suggests; you decide.</small></div></aside>
-<main class='main'><header class='topbar'><div class='breadcrumb'>Workspace <span aria-hidden='true'>/</span> <strong>{esc(page_name)}</strong></div><div class='top-actions'><span class='date-chip'>{esc(display_date)}</span><span class='avatar' aria-label='User {name}'>{name[:1].upper()}</span></div></header>
-<div class='intro'><div><div class='eyebrow'>{eyebrow}</div><h1>{esc(title)}</h1><p>{subtitle}</p></div><div class='button-row'>{actions}</div></div>
+<main class='main'><header class='topbar'><div class='breadcrumb'>Workspace <span aria-hidden='true'>/</span> <strong>{esc(page_name)}</strong></div><div class='top-actions'>{top_date}<span class='avatar' aria-label='User {name}'>{name[:1].upper()}</span></div></header>
+<div class='intro'><div><div class='eyebrow'>{eyebrow}</div><h1>{heading_html}</h1><p>{subtitle}</p></div><div class='button-row'>{actions}</div></div>
 <p class='{notice_class}' role='status' aria-live='polite'>{esc(notice)}</p>{content}
-<footer class='footer'><span>Personal Agent · A local-first daily workspace</span><span>Calendar and Gmail access are read-only · Mail dates are candidates to review</span></footer></main></div></body></html>"""
+<footer class='footer'><span>Personal Agent · A local-first daily workspace</span><span>Calendar and Gmail access are read-only · Mail dates are candidates to review</span></footer></main></div>{clock_script}</body></html>"""
 
 
 def mail_table():

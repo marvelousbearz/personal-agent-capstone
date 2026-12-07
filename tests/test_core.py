@@ -86,6 +86,9 @@ class CoreTests(unittest.TestCase):
                 brief = agent.build_brief(dt.date(2026, 12, 4))
                 overview = agent.render(brief)
                 self.assertIn("Explore your workspace", overview)
+                self.assertIn("id='overview-clock'", overview)
+                self.assertIn("data-timezone='Asia/Singapore'", overview)
+                self.assertIn("data-greeting", overview)
                 self.assertNotIn("Today's timeline", overview)
                 for page, (label, _) in agent.PAGES.items():
                     with self.subTest(page=page):
@@ -94,6 +97,7 @@ class CoreTests(unittest.TestCase):
                         self.assertEqual(markup.count("aria-current='page'"), 1)
                         self.assertIn(f"name='page' value='{page}'", markup)
                 self.assertIn("Today's timeline", agent.render(brief, page="/calendar"))
+                self.assertNotIn("id='overview-clock'", agent.render(brief, page="/calendar"))
                 self.assertNotIn("News digest", agent.render(brief, page="/calendar"))
 
     def test_daily_tarot_uses_ai_once_and_keeps_calendar_private(self):
