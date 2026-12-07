@@ -18,6 +18,10 @@ On macOS, click **Update** on the home page, or run `uv run python personal_agen
 
 To customise, copy `config.example.json` to `data/config.json` and edit it. `data/` is ignored by Git. No credential or personal content should be committed. The app stores a local SQLite database in `data/agent.sqlite3`.
 
+## Interface
+
+The dashboard groups the agent recommendation, today's calendar, deadlines, news, learning, and suggested time blocks in a responsive layout. **Update** shows a loading state while it reads Apple Calendar and rebuilds the brief. Keyboard focus indicators and reduced-motion preferences are supported. The motion and interaction details were inspired by [UI Moments](https://github.com/guanmo-ai/ui-moments); this interface is implemented with the app's own HTML and CSS and does not bundle the gallery's components or dependencies.
+
 ## Optional Gmail connection
 
 If you want live Gmail triage, create a Google Cloud OAuth **Desktop app** client with the Gmail API enabled. Download its client JSON to a private location. The app requests only the `gmail.readonly` scope. In test mode, add your Gmail address as a test user in the OAuth consent screen. **Apple Calendar sync does not need this file.**
