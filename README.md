@@ -20,7 +20,7 @@ To customise, copy `config.example.json` to `data/config.json` and edit it. `dat
 
 ## Interface
 
-The dashboard groups the agent recommendation, today's calendar, deadlines, news, learning, and suggested time blocks in a responsive layout. **Update** shows a loading state while it reads Apple Calendar and rebuilds the brief. Keyboard focus indicators and reduced-motion preferences are supported. The motion and interaction details were inspired by [UI Moments](https://github.com/guanmo-ai/ui-moments); this interface is implemented with the app's own HTML and CSS and does not bundle the gallery's components or dependencies.
+The Workspace sidebar switches between seven separate pages: Overview, Calendar, Inbox & deadlines, Discover, Learning radar, Schedule, and Life admin. Overview contains the agent recommendation, key counts, and links to those pages; detailed lists appear on their own pages. Each page has a contextual action and an information panel so sparse data remains useful. Actions return to the page where they were started. **Update** shows a loading state while it reads Apple Calendar and rebuilds the brief. Keyboard focus indicators and reduced-motion preferences are supported. The motion and interaction details were inspired by [UI Moments](https://github.com/guanmo-ai/ui-moments); this interface is implemented with the app's own HTML and CSS and does not bundle the gallery's components or dependencies.
 
 ## Optional Gmail connection
 

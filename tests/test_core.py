@@ -1,4 +1,5 @@
 import datetime as dt
+import html
 import json
 import os
 import subprocess
@@ -77,6 +78,23 @@ class CoreTests(unittest.TestCase):
                 self.assertEqual(model.call_count, 1)
                 self.assertEqual(second["agent"], first["agent"])
                 self.assertIn("Agent priority:", agent.render(second))
+
+    def test_workspace_pages_have_separate_content_and_actions(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"):
+                brief = agent.build_brief(dt.date(2026, 12, 4))
+                overview = agent.render(brief)
+                self.assertIn("Explore your workspace", overview)
+                self.assertNotIn("Today's timeline", overview)
+                for page, (label, _) in agent.PAGES.items():
+                    with self.subTest(page=page):
+                        markup = agent.render(brief, page=page)
+                        self.assertIn(f"<title>{html.escape(label)} · Personal Agent</title>", markup)
+                        self.assertEqual(markup.count("aria-current='page'"), 1)
+                        self.assertIn(f"name='page' value='{page}'", markup)
+                self.assertIn("Today's timeline", agent.render(brief, page="/calendar"))
+                self.assertNotIn("News digest", agent.render(brief, page="/calendar"))
 
 
 if __name__ == "__main__":
