@@ -99,6 +99,11 @@ class CoreTests(unittest.TestCase):
                 self.assertIn("Today's timeline", agent.render(brief, page="/calendar"))
                 self.assertNotIn("id='overview-clock'", agent.render(brief, page="/calendar"))
                 self.assertNotIn("News digest", agent.render(brief, page="/calendar"))
+                calendar = agent.render(brief, page="/calendar")
+                self.assertIn("tarot-ghost-one", calendar)
+                self.assertIn("正在洗牌", calendar)
+                self.assertIn("section.replaceWith", calendar)
+                self.assertNotIn("正在洗牌", overview)
 
     def test_daily_tarot_uses_ai_once_and_keeps_calendar_private(self):
         day = dt.date(2026, 12, 7)
