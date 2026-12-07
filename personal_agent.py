@@ -18,6 +18,7 @@ import sys
 import threading
 import time
 import urllib.parse
+import urllib.error
 import urllib.request
 import webbrowser
 import xml.etree.ElementTree as ET
@@ -419,6 +420,27 @@ def openai_text(payload):
                      for c in o.get("content", []) if c.get("type") == "output_text")
 
 
+def openai_error_message(error):
+    """Turn API status codes into useful guidance without displaying secret data."""
+    try:
+        detail = json.load(error).get("error", {})
+        code = detail.get("code")
+    except (OSError, ValueError, TypeError, AttributeError):
+        code = None
+    if error.code == 401 or code == "invalid_api_key":
+        return ("OpenAI API key 无效。请创建新密钥，运行 configure-api-key 保存后重启服务；"
+                "如果设置过 OPENAI_API_KEY，请先在启动服务的终端执行 unset OPENAI_API_KEY。")
+    if code == "insufficient_quota":
+        return "OpenAI API 额度不足。请检查项目余额或用量限制。"
+    if error.code == 429:
+        return "OpenAI API 请求过于频繁，请稍后重试。"
+    if error.code == 403:
+        return "当前 API key 没有访问所选模型的权限，请检查项目权限或 OPENAI_MODEL。"
+    if error.code == 404:
+        return "所选 OPENAI_MODEL 不可用，请检查模型名称或项目权限。"
+    return f"OpenAI API 请求失败（HTTP {error.code}），请稍后重试。"
+
+
 def get_daily_tarot(day=None):
     """Return the locally saved card and reading for a day, if one exists."""
     day = day or now().date()
@@ -460,6 +482,8 @@ def draw_daily_tarot(day=None):
             reading = {field: answer[field].strip() for field in fields}
             if any(not isinstance(answer[field], str) or not 10 <= len(reading[field]) <= 180 for field in fields):
                 raise ValueError("Invalid tarot response")
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(openai_error_message(exc)) from exc
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             raise RuntimeError("AI interpretation is unavailable. Check your API key and network, then try again.") from exc
         con = db()

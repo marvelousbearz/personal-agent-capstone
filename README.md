@@ -20,7 +20,7 @@ On macOS, save a newly rotated OpenAI API key once in Keychain:
 uv run python personal_agent.py configure-api-key
 ```
 
-The command prompts for the key in the terminal without putting it in the command line or project files. Restart a running server after setup. Future `serve`, `brief`, `schedule`, and `draft-email` runs load it automatically, so reopening the webpage needs no key entry. `OPENAI_API_KEY` in the environment takes precedence when set. The app never prints the stored key.
+The command prompts for the key in the terminal without putting it in the command line or project files. Restart a running server after setup. Future `serve`, `brief`, `schedule`, and `draft-email` runs load it automatically, so reopening the webpage needs no key entry. `OPENAI_API_KEY` in the environment takes precedence when set. The app never prints the stored key. If a tarot draw reports **API key 无效**, create a new API key, rerun `configure-api-key`, run `unset OPENAI_API_KEY` in the server terminal to clear any old override, and restart the server.
 
 On macOS, click **Update** on the home page, or run `uv run python personal_agent.py sync-apple-calendar`. The button reads Apple Calendar, rebuilds the brief, and asks the AI to choose a priority when an OpenAI API key is configured. The first run may ask for Calendar automation permission. The bridge reads events from calendars visible in the macOS Calendar app for the next eight days. It does not change events and needs no Google OAuth JSON. If access is denied, allow Calendar access for the app running the command in **System Settings → Privacy & Security → Automation**, then retry. On other operating systems, use the ICS import below.
 

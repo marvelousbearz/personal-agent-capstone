@@ -1,9 +1,11 @@
 import datetime as dt
 import html
+import io
 import json
 import os
 import subprocess
 import types
+import urllib.error
 import tempfile
 import unittest
 from pathlib import Path
@@ -169,6 +171,18 @@ class CoreTests(unittest.TestCase):
                     agent.draw_daily_tarot(day)
                 self.assertIsNone(agent.get_daily_tarot(day))
                 self.assertIn("configure-api-key", agent.tarot_panel(day))
+
+    def test_invalid_api_key_error_is_actionable_and_redacted(self):
+        body = json.dumps({"error": {"code": "invalid_api_key", "message": "Incorrect API key: sk-secret-value"}}).encode()
+        error = urllib.error.HTTPError("https://api.openai.com/v1/responses", 401, "Unauthorized", {}, io.BytesIO(body))
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"):
+                with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(agent, "openai_text", side_effect=error):
+                    with self.assertRaisesRegex(RuntimeError, "API key 无效") as caught:
+                        agent.draw_daily_tarot(dt.date(2026, 12, 8))
+                self.assertNotIn("sk-secret-value", str(caught.exception))
+                self.assertIsNone(agent.get_daily_tarot(dt.date(2026, 12, 8)))
 
 
 if __name__ == "__main__":
