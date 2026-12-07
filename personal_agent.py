@@ -307,8 +307,10 @@ def plan_day(events, deadlines, day):
     return sorted(blocks,key=lambda b:b["start"])
 
 
-def build_brief(day=None):
+def build_brief(day=None, use_ai=False):
     day = day or now().date(); con = db()
+    old_row = con.execute("select body from briefs where day=?", (day.isoformat(),)).fetchone()
+    old = json.loads(old_row["body"]) if old_row else {}
     events = [dict(x) for x in con.execute("select * from events")]
     mails = [dict(x) for x in con.execute("select * from mail")]
     due = []
@@ -328,17 +330,62 @@ def build_brief(day=None):
         if any(iso(e["start"]).date().isoformat() == d["date"] for e in events): clashes.append(d["title"])
     reminders = [d for d in due if any(k in d["title"].lower() for k in ("bill","renew","expiry","insurance","passport","subscription","账单","续费","到期"))]
     brief = {"day":day.isoformat(),"events":today_events,"due":due,"news":news,"learning":papers[:3],"plan":plan,"clashes":clashes,"reminders":reminders,"counts":{"mail":len(mails),"calendar":len(events)}}
+    evidence = {"events": today_events, "due": due, "learning": papers[:3], "plan": plan}
+    brief["evidence_hash"] = hashlib.sha256(json.dumps(evidence, sort_keys=True).encode()).hexdigest()
+    if old.get("evidence_hash") == brief["evidence_hash"] and old.get("agent", {}).get("status") == "ready":
+        brief["agent"] = old["agent"]
+    elif use_ai and os.environ.get("OPENAI_API_KEY"):
+        try: brief["agent"] = agent_recommendation(brief)
+        except (OSError, ValueError, KeyError, TypeError): brief["agent"] = {"status": "unavailable"}
+    else:
+        brief["agent"] = {"status": "needs_update" if os.environ.get("OPENAI_API_KEY") else "not_configured"}
     con.execute("insert or replace into briefs values(?,?,?)", (day.isoformat(),json.dumps(brief),now().isoformat()))
     con.commit(); con.close(); return brief
+
+
+def openai_text(payload):
+    key = os.environ.get("OPENAI_API_KEY")
+    if not key: raise ValueError("OPENAI_API_KEY is not configured")
+    req = urllib.request.Request("https://api.openai.com/v1/responses", data=json.dumps(payload).encode(),
+                                 headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=25) as resp: result = json.load(resp)
+    return "\n".join(c.get("text", "") for o in result.get("output", [])
+                     for c in o.get("content", []) if c.get("type") == "output_text")
+
+
+def agent_recommendation(brief):
+    """Choose a grounded priority from tool results; never allow the model to invent an item."""
+    items = {}
+    for event in brief["events"][:20]:
+        key = "event:" + event["id"]
+        items[key] = {"title": event["title"], "when": event["start"], "source": event["source"]}
+    for due in brief["due"][:20]:
+        key = "due:" + due["mail_id"] + ":" + due["date"]
+        items[key] = {"title": due["title"], "when": due["date"], "source": due["source"]}
+    if not items: return {"status": "no_data"}
+    payload = {
+        "model": os.environ.get("OPENAI_MODEL", "gpt-6.2-sol"),
+        "instructions": ("You are a personal morning-brief agent. Choose exactly one priority_id from the supplied item IDs. "
+                         "Use only the supplied facts. Do not invent dates, tasks, commitments, or events. "
+                         "Return only a JSON object with priority_id, reason, and next_step. "
+                         "Keep reason and next_step under 120 characters each. The next_step must be a suggestion, not an action."),
+        "input": json.dumps({"day": brief["day"], "items": items, "available_time_blocks": brief["plan"][:4]}, ensure_ascii=False),
+    }
+    answer = json.loads(openai_text(payload))
+    choice = answer["priority_id"]
+    if choice not in items: raise ValueError("Model chose an unknown item")
+    reason, next_step = answer["reason"], answer["next_step"]
+    if not isinstance(reason, str) or not isinstance(next_step, str) or len(reason) > 120 or len(next_step) > 120:
+        raise ValueError("Model returned an invalid recommendation")
+    return {"status": "ready", "priority_title": items[choice]["title"], "source": items[choice]["source"],
+            "reason": reason, "next_step": next_step}
 
 
 def suggest_reply(subject, body):
     key = os.environ.get("OPENAI_API_KEY")
     if not key: return "Add OPENAI_API_KEY (a newly rotated key) to enable a draft reply."
     payload = {"model":os.environ.get("OPENAI_MODEL","gpt-6.2-sol"),"instructions":f"Draft an email reply in this voice: {config().get('reply_voice','concise and polite')}. Do not invent facts, dates or commitments. Return only the draft. This is a proposal; the app never sends mail.","input":f"Subject: {subject}\nMessage: {body[:4000]}"}
-    req = urllib.request.Request("https://api.openai.com/v1/responses",data=json.dumps(payload).encode(),headers={"Authorization":"Bearer "+key,"Content-Type":"application/json"})
-    with urllib.request.urlopen(req, timeout=30) as resp: result=json.load(resp)
-    return "\n".join(c.get("text","") for o in result.get("output",[]) for c in o.get("content",[]) if c.get("type")=="output_text")
+    return openai_text(payload)
 
 
 STYLE = """body{font:16px system-ui;max-width:900px;margin:32px auto;padding:0 20px;color:#1c2430;background:#f7f9fc}h1{font-size:2rem}h2{font-size:1.2rem;margin-top:30px}.hero,.card{background:white;border:1px solid #dfe5ee;border-radius:14px;padding:20px;margin:12px 0;box-shadow:0 2px 10px #10182808}.hero{background:#eaf3ff}.muted{color:#596579}.tag{display:inline-block;background:#dceaff;border-radius:20px;padding:3px 9px;font-size:.8rem}a{color:#165abc}button{background:#165abc;color:white;border:0;border-radius:8px;padding:8px 12px;cursor:pointer}.update{font-size:1.05rem;padding:12px 22px;background:#0b7051}.update:disabled{opacity:.6;cursor:wait}form{display:inline}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px}details{margin:10px 0}small{color:#596579}li{margin:7px 0}textarea{width:95%;min-height:120px}"""
@@ -347,6 +394,18 @@ STYLE = """body{font:16px system-ui;max-width:900px;margin:32px auto;padding:0 2
 def render(brief, notice=""):
     esc = html.escape
     day = brief["day"]
+    agent = brief.get("agent", {})
+    if agent.get("status") == "ready":
+        agent_html = (f"<p><strong>Agent priority:</strong> {esc(agent['priority_title'])}</p>"
+                      f"<p>{esc(agent['next_step'])}</p><small>{esc(agent['reason'])} · Source: {esc(agent['source'])}</small>")
+    elif agent.get("status") == "needs_update":
+        agent_html = "<p class='muted'>Click Update to get an AI priority from today's calendar and deadlines.</p>"
+    elif agent.get("status") == "not_configured":
+        agent_html = "<p class='muted'>AI priority is off. Configure OPENAI_API_KEY to enable it.</p>"
+    elif agent.get("status") == "no_data":
+        agent_html = "<p class='muted'>No calendar or deadline item is available for the AI to rank.</p>"
+    else:
+        agent_html = "<p class='muted'>AI priority is temporarily unavailable; source data remains below.</p>"
     lead = f"{len(brief['events'])} calendar events · {len(brief['due'])} upcoming deadlines · {len(brief['news'])} news items"
     def lines(items, fmt): return "".join(f"<li>{fmt(x)}</li>" for x in items) or "<li class='muted'>No items yet</li>"
     events = lines(brief["events"], lambda x: esc(iso(x["start"]).strftime("%H:%M")+" "+x["title"]))
@@ -354,7 +413,7 @@ def render(brief, notice=""):
     news = lines(brief["news"], lambda x: f"<a href='{esc(x['url'],quote=True)}' target='_blank' rel='noopener'>{esc(x['title'])}</a> <small>{'New since yesterday · ' if x['new_since_yesterday'] else ''}{esc(x['source'])}</small> <form method='post' action='/feedback'><input type='hidden' name='csrf' value='{CSRF}'><input type='hidden' name='id' value='{esc(x['id'])}'><button name='choice' value='open'>Useful</button> <button name='choice' value='skip'>Skip</button></form>")
     learning = lines(brief["learning"], lambda x: f"<a href='{esc(x['url'],quote=True)}' target='_blank' rel='noopener'>{esc(x['title'])}</a><br><small>Read abstract → reproduce one idea → note one limitation</small>")
     plan = lines(brief["plan"], lambda x: esc(x["start"][11:16]+"–"+x["end"][11:16]+" "+x["kind"]))
-    return f"""<!doctype html><html lang='en'><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><title>Personal Agent</title><style>{STYLE}</style><body><h1>Good morning, {esc(config()['name'])}</h1><div class='hero'><span class='tag'>{esc(day)}</span><h2>Your day at a glance</h2><p>{esc(lead)}</p><p>Next due: {esc(brief['due'][0]['date']+' '+brief['due'][0]['title']) if brief['due'] else 'Nothing detected'}</p><p>Suggested focus: {esc(brief['plan'][0]['start'][11:16]+' '+brief['plan'][0]['kind']) if brief['plan'] else 'No free block found'}</p></div><p role='status'>{esc(notice)}</p><form method='post' action='/update' onsubmit="const b=this.querySelector('button');b.disabled=true;b.textContent='Updating…'"><input type='hidden' name='csrf' value='{CSRF}'><button class='update' type='submit' title='Read Apple Calendar and refresh the brief'>Update</button></form> <small>Reads Apple Calendar and refreshes this page</small> <form method='post' action='/refresh'><input type='hidden' name='csrf' value='{CSRF}'><button>Refresh feeds</button></form> <form method='post' action='/sync-gmail'><input type='hidden' name='csrf' value='{CSRF}'><button>Sync Gmail (optional)</button></form><div class='grid'><section class='card'><h2>Calendar</h2><ul>{events}</ul></section><section class='card'><h2>Deadlines & inbox</h2><ul>{due}</ul><details><summary>All mail triage</summary>{mail_table()}</details></section></div><section class='card'><h2>News digest</h2><ul>{news}</ul></section><section class='card'><h2>AI learning radar</h2><p>Suggested path for {esc(config()['learning_level'])}: read a relevant paper, reproduce one idea, note a limitation.</p><ul>{learning}</ul></section><div class='grid'><section class='card'><h2>Suggested time blocks</h2><p class='muted'>Suggestions only. No calendar changes are made.</p><ul>{plan}</ul></section><section class='card'><h2>Life admin</h2><ul>{lines(brief['reminders'],lambda x:esc(x['date']+' '+x['title']))}</ul><h2>Busy deadline days to review</h2><ul>{lines(brief['clashes'],esc)}</ul></section></div><small>Local demo · Calendar sync only reads; Gmail scope is read-only · Dates from mail are candidates for your review.</small></body></html>"""
+    return f"""<!doctype html><html lang='en'><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><title>Personal Agent</title><style>{STYLE}</style><body><h1>Good morning, {esc(config()['name'])}</h1><div class='hero'><span class='tag'>{esc(day)}</span><h2>Your day at a glance</h2><p>{esc(lead)}</p><p>Next due: {esc(brief['due'][0]['date']+' '+brief['due'][0]['title']) if brief['due'] else 'Nothing detected'}</p><p>Suggested focus: {esc(brief['plan'][0]['start'][11:16]+' '+brief['plan'][0]['kind']) if brief['plan'] else 'No free block found'}</p>{agent_html}</div><p role='status'>{esc(notice)}</p><form method='post' action='/update' onsubmit="const b=this.querySelector('button');b.disabled=true;b.textContent='Updating…'"><input type='hidden' name='csrf' value='{CSRF}'><button class='update' type='submit' title='Read Apple Calendar and refresh the brief'>Update</button></form> <small>Reads Apple Calendar and requests an AI priority when configured</small> <form method='post' action='/refresh'><input type='hidden' name='csrf' value='{CSRF}'><button>Refresh feeds</button></form> <form method='post' action='/sync-gmail'><input type='hidden' name='csrf' value='{CSRF}'><button>Sync Gmail (optional)</button></form><div class='grid'><section class='card'><h2>Calendar</h2><ul>{events}</ul></section><section class='card'><h2>Deadlines & inbox</h2><ul>{due}</ul><details><summary>All mail triage</summary>{mail_table()}</details></section></div><section class='card'><h2>News digest</h2><ul>{news}</ul></section><section class='card'><h2>AI learning radar</h2><p>Suggested path for {esc(config()['learning_level'])}: read a relevant paper, reproduce one idea, note a limitation.</p><ul>{learning}</ul></section><div class='grid'><section class='card'><h2>Suggested time blocks</h2><p class='muted'>Suggestions only. No calendar changes are made.</p><ul>{plan}</ul></section><section class='card'><h2>Life admin</h2><ul>{lines(brief['reminders'],lambda x:esc(x['date']+' '+x['title']))}</ul><h2>Busy deadline days to review</h2><ul>{lines(brief['clashes'],esc)}</ul></section></div><small>Local demo · Calendar sync only reads; Gmail scope is read-only · Dates from mail are candidates for your review.</small></body></html>"""
 
 
 def mail_table():
@@ -385,7 +444,7 @@ def serve(port):
                     con.execute("insert or replace into feedback values(?,?,?)",(sid,choice,now().isoformat())); con.commit(); con.close(); note="Feedback saved"
                 else: return self.respond(404,"Not found")
             except Exception as exc: note=f"Action failed: {exc}"
-            self.respond(200,render(build_brief(),note))
+            self.respond(200,render(build_brief(use_ai=self.path in ("/update", "/sync-calendar")),note))
         def log_message(self, fmt,*args): print(fmt%args)
     server=ThreadingHTTPServer(("127.0.0.1",port),Handler)
     print(f"Open http://127.0.0.1:{port}")
@@ -406,7 +465,7 @@ def scheduler():
                 if TOKEN.exists():
                     try: sync_gmail()
                     except Exception as exc: print("Gmail sync failed:", exc)
-                fetch_feeds(); build_brief(); print("Generated",stamp.date())
+                fetch_feeds(); build_brief(use_ai=True); print("Generated",stamp.date())
             except Exception as exc: print("Brief generation failed:",exc)
         time.sleep(30)
 
@@ -425,7 +484,8 @@ def seed_demo():
 
 def main():
     parser=argparse.ArgumentParser(); sub=parser.add_subparsers(dest="command",required=True)
-    sub.add_parser("connect-gmail"); sub.add_parser("sync-gmail"); sub.add_parser("sync-apple-calendar"); sub.add_parser("refresh"); sub.add_parser("brief"); sub.add_parser("schedule"); sub.add_parser("seed-demo")
+    sub.add_parser("connect-gmail"); sub.add_parser("sync-gmail"); sub.add_parser("sync-apple-calendar"); sub.add_parser("refresh"); sub.add_parser("schedule"); sub.add_parser("seed-demo")
+    b=sub.add_parser("brief"); b.add_argument("--ai", action="store_true", help="Generate a grounded AI priority when OPENAI_API_KEY is configured")
     s=sub.add_parser("serve"); s.add_argument("--port",type=int,default=8765)
     p=sub.add_parser("import-ics"); p.add_argument("path")
     p=sub.add_parser("import-eml"); p.add_argument("path")
@@ -435,7 +495,7 @@ def main():
     elif args.command=="sync-gmail": print(sync_gmail())
     elif args.command=="sync-apple-calendar": print(sync_apple_calendar())
     elif args.command=="refresh": print(fetch_feeds())
-    elif args.command=="brief": print(json.dumps(build_brief(),ensure_ascii=False,indent=2))
+    elif args.command=="brief": print(json.dumps(build_brief(use_ai=args.ai),ensure_ascii=False,indent=2))
     elif args.command=="schedule": scheduler()
     elif args.command=="serve": serve(args.port)
     elif args.command=="seed-demo": seed_demo()
