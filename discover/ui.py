@@ -307,7 +307,7 @@ def render_discover_content(view, csrf):
                "<p>English newsletters and video transcripts can be imported locally with <code>import-newsletter</code> and <code>import-transcript</code>.</p>"
                "<p>Use the documented CLI workflow with the original source URL and its publication date. This page does not connect to your mailbox or scrape video transcripts.</p></section>")
     replay_notice = ("<div class='discover-status'><div><strong>Replay evidence</strong>"
-                     "<p>This digest includes replay or backdated input. It is not evidence of a prospective daily user evaluation.</p></div></div>"
+                     "<p>This digest is marked for development use, including replay, backdated input, or automated test interactions. It is not evidence of a prospective daily user evaluation.</p></div></div>"
                      if view.get("replay") else "")
     return (f"<div class='discover-root' data-discover-root><style>{STYLE}</style>{hero}"
             "<p class='discover-operation-status' role='status' aria-live='polite' data-discover-status></p>"

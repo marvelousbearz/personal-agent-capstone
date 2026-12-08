@@ -197,9 +197,73 @@ class DiscoverStateTests(unittest.TestCase):
         second = self.service.generate_digest(AS_OF)
         self.assertNotIn("a", {item["id"] for item in second["items"]})
         self.assertEqual(self.service.get_discover_view(AS_OF)["undo_story_id"], "a")
+        with patch.object(self.service, "refresh_sources", side_effect=AssertionError("Undo fetched sources")), \
+                patch.object(self.service, "generate_digest", side_effect=AssertionError("Undo generated a daily digest")):
+            result = self.service.record_feedback("a", "undo", second["snapshot_id"], AS_OF, "restore-a")
+        third = self.service.get_snapshot()
+        self.assertEqual(result["restored_snapshot_id"], third["snapshot_id"])
+        self.assertIn("a", {item["id"] for item in self.service.get_discover_view(AS_OF)["items"]})
+        self.assertTrue(third["retained"])
+        self.assertTrue(third["cached_revision"])
+        self.assertEqual(third["parent_snapshot_id"], second["snapshot_id"])
+        self.assertIsNone(third["profile"]["feedback"]["a"]["choice"])
+        self.assertNotEqual(third["profile_version"], second["profile_version"])
+        for frozen in (first, second):
+            self.assertEqual(self.service.get_snapshot(frozen["snapshot_id"]), frozen)
+        restored = next(item for item in third["items"] if item["id"] == "a")
+        for field in ("published_at", "fetched_at", "content_hash", "url", "excerpt"):
+            self.assertEqual(restored[field], first["items"][0][field])
+        repeated = self.service.record_feedback("a", "undo", second["snapshot_id"], AS_OF, "restore-a")
+        self.assertTrue(repeated["idempotent"])
+        self.assertEqual(repeated["restored_snapshot_id"], third["snapshot_id"])
+        self.assertEqual(self.service.get_snapshot()["snapshot_id"], third["snapshot_id"])
+
+    def test_undo_does_not_restore_expired_or_absent_frozen_candidates(self):
+        for regenerate in (False, True):
+            with self.subTest(regenerate=regenerate):
+                service = DiscoverService(self.root / str(regenerate))
+                service.ingest(RefreshBatch(articles=[article("a")]), AS_OF)
+                first = service.generate_digest(AS_OF)
+                service.record_feedback("a", "skip", first["snapshot_id"], AS_OF)
+                second = service.generate_digest(AS_OF)
+                later = AS_OF + dt.timedelta(days=15)
+                current = service.generate_digest(later) if regenerate else second
+                result = service.record_feedback("a", "undo", current["snapshot_id"], later)
+                self.assertNotIn("restored_snapshot_id", result)
+                self.assertEqual(service.get_snapshot()["snapshot_id"], current["snapshot_id"])
+                self.assertEqual(service.get_discover_view(later)["items"], [])
+
+    def test_cached_undo_explains_restoration_below_new_top_five(self):
+        first = self.seed([article("a", age_hours=20)])
+        self.service.record_feedback("a", "skip", first["snapshot_id"], AS_OF)
+        self.service.ingest(RefreshBatch(articles=[article(identifier, age_hours=0) for identifier in "bcdef"]), AS_OF)
+        second = self.service.generate_digest(AS_OF)
+        self.assertNotIn("a", {item["id"] for item in second["items"]})
         self.service.record_feedback("a", "undo", second["snapshot_id"], AS_OF)
-        third = self.service.generate_digest(AS_OF)
-        self.assertIn("a", {item["id"] for item in third["items"]})
+        restored = self.service.get_snapshot()
+        self.assertEqual(len(restored["items"]), 5)
+        target = next(item for item in restored["items"] if item["id"] == "a")
+        self.assertEqual(target["selection_reason"], "undo_restore")
+        self.assertIn("Restored from saved reading by Undo", target["reason"])
+        self.assertEqual(restored["candidates"][-1]["id"], "a")
+        self.assertNotIn("a", {item["id"] for item in restored["generic_items"]})
+        self.assertTrue(restored["retained"])
+        from discover.evaluation import _validate_snapshot
+        with self.assertRaisesRegex(ValueError, "retained stale snapshots"):
+            _validate_snapshot({**restored, "code_commit": "a" * 40})
+
+    def test_failed_cached_undo_rolls_back_preference_and_event(self):
+        first = self.seed([article("a")])
+        self.service.record_feedback("a", "skip", first["snapshot_id"], AS_OF)
+        second = self.service.generate_digest(AS_OF)
+        with patch.object(self.service, "_restore_cached_story", side_effect=RuntimeError("Injected failure")):
+            with self.assertRaises(RuntimeError):
+                self.service.record_feedback("a", "undo", second["snapshot_id"], AS_OF, "retry-undo")
+        self.assertEqual(self.service.get_discover_view(AS_OF)["undo_story_id"], "a")
+        self.assertEqual(self.service.get_snapshot()["snapshot_id"], second["snapshot_id"])
+        retried = self.service.record_feedback("a", "undo", second["snapshot_id"], AS_OF, "retry-undo")
+        self.assertFalse(retried["idempotent"])
+        self.assertIn("a", {item["id"] for item in self.service.get_discover_view(AS_OF)["items"]})
 
     def test_all_source_failure_retains_snapshot_and_reports_fresh_health(self):
         good = self.seed([article("a")])

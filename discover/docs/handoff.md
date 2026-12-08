@@ -4,6 +4,8 @@
 
 Authoring scope: Hoon's Discover component only. Baseline: `4ba4af338f0fbfec2bf5f794a2cdb7435d38bb8b`. Branch: `codex/discover`. All original tracked team files remain unchanged.
 
+Live-validation update: see [actual source results and remaining work](live_validation.md). BBC/Guardian defaults now pass real collection and feedback checks. Safe HTTP diagnostics, BBC RSS URL normalization, immediate cached Undo and comma-separated CLI interests are included. Original Reddit/YouTube examples remain optional; Reddit returned 404. BBC IDs can differ from older tracker-bearing URLs, so do not claim seamless migration of old study feedback.
+
 The component runs independently using `python -m discover serve`. Shared integration is supplied as `discover/integration.patch` and is **not applied**. The leader owns integration and merge coordination.
 
 ## Integrate on a review branch
@@ -23,7 +25,7 @@ The host integration follows the existing CSRF handling. The standalone server h
 - The baseline original test suite has two Apple Calendar failures on Windows and one POSIX permissions assertion failure. These are pre-existing; do not silently change another owner's code. Verify Apple Calendar on the leader's Mac.
 - A clean Windows environment may need timezone data for other modules. Discover has a documented Singapore fallback. This change does not alter team dependencies.
 - Some existing teammate UI content is non-English. New Discover work is English; global translation requires the corresponding owner's coordination.
-- Live source availability, real participant consent/ratings and final submission remain pending.
+- Live RSS availability was verified in this environment; demonstration-machine source checks, the remaining named source types, real participant consent/ratings and final submission remain pending.
 
 ## Work sequence
 
@@ -38,7 +40,7 @@ The host integration follows the existing CSRF handling. The standalone server h
 
 ## Prepared coordination message — not sent
 
-> Discover is ready for component review on the codex/discover branch. All existing team files are unchanged. The new discover/ package includes feed/file ingestion, personalized digest ranking, feedback, daily snapshots, a standalone UI, tests and evaluation tooling. The shared integration is an unapplied patch for your review. Please coordinate changes to personal_agent.py and verify the integrated demo on your Mac before merging. Real five-day participant ratings and live source checks remain separate completion tasks. No API key or participant data is included.
+> Discover is ready for component review on the codex/discover branch. All existing team files are unchanged. The discover/ package includes feed/file ingestion, personalized digest ranking, feedback, daily snapshots, a standalone UI, tests and evaluation tooling. Actual BBC/Guardian collection and feedback checks passed, and all 145 regression tests passed. The shared integration is an unapplied patch for your review. Please coordinate changes to personal_agent.py and verify the integrated demo on your Mac before merging. Real five-day participant ratings, remaining named input types and demonstration-machine checks remain separate completion tasks. No API key, raw publisher feed body or participant data is included.
 
 ## Merge and data precautions
 

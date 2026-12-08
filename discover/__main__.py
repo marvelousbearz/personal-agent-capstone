@@ -53,7 +53,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Isolated English Discover component; no paid API calls.")
     parser.add_argument("--data-dir", type=Path, default=default_data_dir())
     parser.add_argument("--timezone", default="Asia/Singapore")
-    parser.add_argument("--interests", nargs="+", default=list(DEFAULT_INTERESTS))
+    parser.add_argument("--interests", default=",".join(DEFAULT_INTERESTS),
+                        help="Comma-separated interests, for example: AI,technology,research")
     parser.add_argument("--as-of", help="Aware ISO timestamp for deterministic offline replay; not evidence of past real use.")
     commands = parser.add_subparsers(dest="command", required=True)
     refresh = commands.add_parser("refresh", help="Explicitly read configured public feeds.")
@@ -93,7 +94,10 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         from .service import DiscoverService
-        service = DiscoverService(args.data_dir, timezone=args.timezone, interests=tuple(args.interests))
+        interests = tuple(value.strip() for value in args.interests.split(","))
+        if not 1 <= len(interests) <= 12 or any(not value or len(value) > 100 for value in interests):
+            raise ValueError("Provide one to twelve nonempty interests, each at most 100 characters.")
+        service = DiscoverService(args.data_dir, timezone=args.timezone, interests=interests)
         reference = stamp(args.as_of)
         if args.command == "view":
             emit(service.get_discover_view(reference))

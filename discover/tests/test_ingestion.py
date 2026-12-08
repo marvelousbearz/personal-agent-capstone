@@ -121,6 +121,39 @@ class IngestionTests(unittest.TestCase):
         self.assertEqual(ing.canonical_url("HTTPS://EXAMPLE.ORG:443/path?v=abc&utm_medium=rss#section"),
                          "https://example.org/path?v=abc")
 
+    def test_bbc_rss_tracking_is_removed_only_for_bbc_hosts_and_rss_values(self):
+        for host in ("bbc.com", "www.bbc.com", "bbc.co.uk", "www.bbc.co.uk"):
+            with self.subTest(host=host):
+                self.assertEqual(ing.canonical_url(
+                    "https://" + host + "/news/articles/example?at_campaign=rss&at_medium=RSS&id=7"),
+                    "https://" + host + "/news/articles/example?id=7")
+        for host in ("example.org", "notbbc.com", "bbc.com.example.org", "bbc.co.uk.example.org"):
+            with self.subTest(host=host):
+                self.assertEqual(ing.canonical_url(
+                    "https://" + host + "/article?at_medium=RSS&at_campaign=rss"),
+                    "https://" + host + "/article?at_campaign=rss&at_medium=RSS")
+        self.assertEqual(ing.canonical_url(
+            "https://www.bbc.com/article?at_campaign=custom&at_medium=video&at_identifier=7"),
+            "https://www.bbc.com/article?at_campaign=custom&at_identifier=7&at_medium=video")
+
+    def test_bbc_tracked_and_untracked_updates_share_identity_and_provenance(self):
+        original_link = b"https://example.org/article?utm_source=feed&amp;id=1"
+        article_link = b"https://www.bbc.co.uk/news/articles/example"
+        source = Source("bbc", "https://feeds.bbci.co.uk/news/technology/rss.xml", "BBC Technology")
+        tracked = RSS.replace(original_link, article_link + b"?at_campaign=rss&amp;at_medium=RSS")
+        untracked = RSS.replace(original_link, article_link).replace(b"stronger reliability", b"new failure cases")
+        first = ing.parse_feed(tracked, source, NOW)[0]
+        revised = ing.parse_feed(untracked, replace(source, id="bbc-second", name="BBC Second Feed"),
+                                 NOW + dt.timedelta(minutes=1))[0]
+        self.assertEqual(first.url, article_link.decode())
+        self.assertEqual(first.id, revised.id)
+        self.assertNotEqual(first.content_hash, revised.content_hash)
+        result = ing.deduplicate([first, revised])
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0].content_hash, revised.content_hash)
+        self.assertIn("Source: BBC Technology", result[0].provenance)
+        self.assertIn("Source: BBC Second Feed", result[0].provenance)
+
     def test_source_failure_isolated_and_exception_is_redacted(self):
         bad = Source("bad", "https://example.net/feed", "Unavailable Feed")
         def fake(source):
@@ -258,6 +291,46 @@ class IngestionTests(unittest.TestCase):
                  patch.object(ing.http.client, "HTTPConnection", return_value=connection):
                 with self.assertRaises(ing.IngestionError):
                     ing._fetch_public(replace(SOURCE, url="http://example.org/feed"))
+
+    def test_http_failures_report_numeric_status_and_fixed_action_without_server_text(self):
+        public = (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 80))
+        cases = {
+            401: "Authentication is required.",
+            403: "Access was denied.",
+            404: "The feed URL is unavailable.",
+            408: "The source timed out.",
+            410: "The feed has been removed.",
+            429: "The source rate limit was reached.",
+            503: "The source has a server error.",
+            418: "The source did not return a usable feed.",
+        }
+        for code, expected in cases.items():
+            with self.subTest(status=code):
+                response = Mock(status=code, reason="dummy-secret-reason")
+                response.read1.return_value = b"dummy-secret-body"
+                connection = Mock()
+                connection.getresponse.return_value = response
+                channel = Mock()
+                with patch.object(socket, "getaddrinfo", return_value=[public]), \
+                     patch.object(socket, "socket", return_value=channel), \
+                     patch.object(ing.http.client, "HTTPConnection", return_value=connection):
+                    batch = ing.fetch_sources([replace(SOURCE, url="http://example.org/feed")], NOW)
+                self.assertEqual(batch.articles, [])
+                self.assertEqual(batch.statuses[0].status, "error")
+                self.assertTrue(batch.statuses[0].message.startswith("HTTP " + str(code) + ": "))
+                self.assertIn(expected, batch.statuses[0].message)
+                self.assertNotIn("dummy-secret", repr(batch))
+                response.read1.assert_not_called()
+                response.getheader.assert_not_called()
+                response.close.assert_called_once()
+                channel.close.assert_called()
+
+    def test_http_status_diagnostic_rejects_nonstandard_or_non_numeric_values(self):
+        for status in ("404 dummy-secret", True, None, 99, 600):
+            with self.subTest(status=status):
+                message = ing._http_status_message(status)
+                self.assertEqual(message, "The source returned an invalid HTTP status. Check the feed URL.")
+                self.assertNotIn("dummy-secret", message)
 
     def test_deadline_covers_headers_and_defers_close_until_reader_finishes(self):
         channel = Mock()

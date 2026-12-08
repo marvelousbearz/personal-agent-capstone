@@ -61,7 +61,9 @@ class DiscoverWeb:
             choice = form.get("action", "")
             if choice not in ("useful", "skip", "undo"):
                 return 400, None, "Choose Useful, Skip, or Undo."
-            self.service.record_feedback(story_id, choice, snapshot_id, stamp, event_id=event_id)
+            result = self.service.record_feedback(story_id, choice, snapshot_id, stamp, event_id=event_id)
+            if choice == "undo" and result.get("restored_snapshot_id"):
+                return 303, "/discover", "Story restored from saved reading without fetching sources."
             return 303, "/discover", "Preference saved. It will inform future digests."
         except (ValueError, KeyError, TypeError):
             return 400, None, "The Discover request could not be validated. Refresh the page and try again."

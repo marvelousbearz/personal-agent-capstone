@@ -304,6 +304,73 @@ class IndependentAcceptanceTests(unittest.TestCase):
         self.assertIsNone(location)
         self.assertFalse(self.service.data_dir.exists())
 
+    def test_cli_comma_interests_do_not_consume_view_subcommand(self):
+        from discover.__main__ import main
+        fresh = self.root / "comma-interests-view"
+        with contextlib.redirect_stdout(io.StringIO()) as stdout:
+            result = main(["--data-dir", str(fresh), "--interests", "AI,technology,research", "view"])
+        self.assertEqual(result, 0)
+        self.assertEqual(json.loads(stdout.getvalue())["status"], "empty")
+        self.assertFalse(fresh.exists())
+
+    def test_cli_comma_interests_reach_generated_profile_as_separate_labels(self):
+        from discover.__main__ import main
+        self.snapshot()
+        with contextlib.redirect_stdout(io.StringIO()) as stdout:
+            result = main(["--data-dir", str(self.service.data_dir), "--as-of", NOW.isoformat(),
+                           "--interests", " AI , technology , research ", "generate"])
+        self.assertEqual(result, 0)
+        output = json.loads(stdout.getvalue())
+        self.assertEqual(output["profile"]["interests"], ["AI", "technology", "research"])
+        self.assertTrue(output["replay"])
+
+    def test_cli_interest_bounds_are_checked_before_storage(self):
+        from discover.__main__ import main
+        for interests in ("", "AI,,technology", ",".join(str(i) for i in range(13)), "a"*101):
+            with self.subTest(interests=interests), contextlib.redirect_stderr(io.StringIO()) as stderr:
+                fresh = self.root / "invalid-interest-state"
+                result = main(["--data-dir", str(fresh), "--interests", interests, "view"])
+                self.assertEqual(result, 1)
+                self.assertIn("Discover command failed", stderr.getvalue())
+                self.assertFalse(fresh.exists())
+
+    def test_undo_after_regeneration_restores_immediate_cached_view_not_study_evidence(self):
+        first = self.snapshot()
+        saved_first = self.service.get_snapshot(first["snapshot_id"])
+        story = first["items"][0]
+        self.service.record_feedback(story["id"], "useful", first["snapshot_id"],
+                                     NOW+dt.timedelta(seconds=1), "cached-useful")
+        self.service.record_feedback(story["id"], "skip", first["snapshot_id"],
+                                     NOW+dt.timedelta(seconds=2), "cached-skip")
+        second = self.service.generate_digest(NOW+dt.timedelta(seconds=3))
+        self.assertNotIn(story["id"], {item["id"] for item in second["items"]})
+        with patch.object(self.service, "refresh_sources", side_effect=AssertionError("Undo attempted fetching")), \
+                patch.object(self.service, "generate_digest", side_effect=AssertionError("Undo generated a daily digest")):
+            result = self.service.record_feedback(story["id"], "undo", second["snapshot_id"],
+                                                 NOW+dt.timedelta(seconds=4), "cached-undo")
+        view = self.service.get_discover_view(NOW+dt.timedelta(seconds=4))
+        self.assertEqual(len(view["items"]), 5)
+        restored_story = next(item for item in view["items"] if item["id"] == story["id"])
+        self.assertEqual(restored_story["feedback"], "useful")
+        for field in ("title", "url", "source_url", "published_at", "fetched_at", "content_hash", "excerpt"):
+            self.assertEqual(restored_story[field], story[field])
+        revision = self.service.get_snapshot()
+        self.assertEqual(revision["snapshot_id"], result["restored_snapshot_id"])
+        self.assertEqual(revision["parent_snapshot_id"], second["snapshot_id"])
+        self.assertTrue(revision["retained"])
+        self.assertTrue(revision["cached_revision"])
+        self.assertEqual(self.service.get_snapshot(first["snapshot_id"]), saved_first)
+        self.assertEqual(self.service.get_snapshot(second["snapshot_id"]), second)
+        repeated = self.service.record_feedback(story["id"], "undo", second["snapshot_id"],
+                                                NOW+dt.timedelta(seconds=5), "cached-undo")
+        self.assertTrue(repeated["idempotent"])
+        self.assertEqual(self.service.get_snapshot()["snapshot_id"], revision["snapshot_id"])
+        revision["code_commit"] = "a"*40
+        snapshot, plain, metadata = self.packet_inputs(revision)
+        with self.assertRaisesRegex(ValueError, "retained"):
+            make_packet(snapshot, plain, metadata, "synthetic-person",
+                        (NOW+dt.timedelta(seconds=20)).isoformat())
+
 
 if __name__ == "__main__":
     unittest.main()

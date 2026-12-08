@@ -1,0 +1,435 @@
+{
+  "date": "2026-12-09",
+  "timezone": "Asia/Singapore",
+  "base_release": "aac5b04d9bae646ceb11e0eab4afbefe0168001f",
+  "production_code_sha256": {
+    "contracts.py": "416b5ec18d99c8dd5c59de087d136e60ec59a15f46e24a8fb8664ecd887d2be5",
+    "ingestion.py": "b15ffc926fb566b458109912bd5830c38dbcca5f5dedc006f1400310bd937ae5",
+    "service.py": "c1a483030a544fd964dc606c6ee653d71881c5dd2c3da619c687dc95a0370122",
+    "web.py": "4c29a655f87bbab80dbdb4e6639670fad777fc6e9f2024e0b61290fa2f287dcb",
+    "ui.py": "ed1669cf7ec45dde3f528def999e475486accaccfefbfeee819bca10310d22bc",
+    "__main__.py": "b53854a3e1da652a2743affe27df82ca7631d68187ce70285f4d32f34a14930b"
+  },
+  "initial_probe": {
+    "received": 67,
+    "eligible": 44,
+    "sources": [
+      {
+        "checked_at": "2026-12-08T16:59:38.168909+00:00",
+        "item_count": 21,
+        "last_success_at": "2026-12-08T16:59:38.168909+00:00",
+        "message": "Feed parsed.",
+        "source_id": "bbc-technology",
+        "source_name": "BBC Technology",
+        "status": "ok",
+        "url": "https://feeds.bbci.co.uk/news/technology/rss.xml"
+      },
+      {
+        "checked_at": "2026-12-08T16:59:38.168909+00:00",
+        "item_count": 31,
+        "last_success_at": "2026-12-08T16:59:38.168909+00:00",
+        "message": "Feed parsed.",
+        "source_id": "guardian-technology",
+        "source_name": "The Guardian Technology",
+        "status": "ok",
+        "url": "https://www.theguardian.com/technology/rss"
+      },
+      {
+        "checked_at": "2026-12-08T16:59:38.168909+00:00",
+        "item_count": 0,
+        "last_success_at": null,
+        "message": "The source returned an unsuccessful HTTP status.",
+        "source_id": "reddit-machinelearning",
+        "source_name": "Reddit Machine Learning",
+        "status": "error",
+        "url": "https://www.reddit.com/r/MachineLearning/.rss"
+      },
+      {
+        "checked_at": "2026-12-08T16:59:38.168909+00:00",
+        "item_count": 15,
+        "last_success_at": "2026-12-08T16:59:38.168909+00:00",
+        "message": "Feed parsed.",
+        "source_id": "youtube-configured-channel",
+        "source_name": "Team-configured YouTube channel",
+        "status": "ok",
+        "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCWN3xxRkmTPmbKwht9FuE5A"
+      }
+    ],
+    "http_responses": [
+      {
+        "event": "http_response",
+        "host": "feeds.bbci.co.uk",
+        "status": 200,
+        "content_type": "text/xml; charset=utf-8",
+        "content_encoding": null,
+        "server_date": "Tue, 08 Dec 2026 16:59:38 GMT"
+      },
+      {
+        "event": "http_response",
+        "host": "www.theguardian.com",
+        "status": 302,
+        "content_type": null,
+        "content_encoding": null,
+        "server_date": "Tue, 08 Dec 2026 16:59:38 GMT"
+      },
+      {
+        "event": "http_response",
+        "host": "www.theguardian.com",
+        "status": 200,
+        "content_type": "text/xml; charset=UTF-8",
+        "content_encoding": null,
+        "server_date": "Tue, 08 Dec 2026 16:59:39 GMT"
+      },
+      {
+        "event": "http_response",
+        "host": "www.reddit.com",
+        "status": 404,
+        "content_type": "application/atom+xml; charset=UTF-8",
+        "content_encoding": null,
+        "server_date": "Tue, 08 Dec 2026 16:59:39 GMT"
+      },
+      {
+        "event": "http_response",
+        "host": "www.youtube.com",
+        "status": 200,
+        "content_type": "text/xml; charset=UTF-8",
+        "content_encoding": null,
+        "server_date": "Tue, 08 Dec 2026 16:59:40 GMT"
+      }
+    ]
+  },
+  "final_run": {
+    "started_at": "2026-12-08T17:06:33.391439+00:00",
+    "completed_at": "2026-12-08T17:06:35.102176+00:00",
+    "process_id": 32580,
+    "received": 52,
+    "eligible": 41,
+    "selected": 5,
+    "excluded": 11,
+    "sources": [
+      {
+        "checked_at": "2026-12-08T17:06:33.413320+00:00",
+        "item_count": 21,
+        "last_success_at": "2026-12-08T17:06:33.413320+00:00",
+        "message": "Feed parsed.",
+        "source_id": "bbc-technology",
+        "source_name": "BBC Technology",
+        "status": "ok",
+        "url": "https://feeds.bbci.co.uk/news/technology/rss.xml"
+      },
+      {
+        "checked_at": "2026-12-08T17:06:33.413320+00:00",
+        "item_count": 31,
+        "last_success_at": "2026-12-08T17:06:33.413320+00:00",
+        "message": "Feed parsed.",
+        "source_id": "guardian-technology",
+        "source_name": "The Guardian Technology",
+        "status": "ok",
+        "url": "https://www.theguardian.com/technology/rss"
+      }
+    ],
+    "all_sources_available": true,
+    "checks": [
+      {
+        "check": "Cached reads preserve database bytes",
+        "passed": true
+      },
+      {
+        "check": "Top five when five candidates exist",
+        "passed": true
+      },
+      {
+        "check": "No duplicate selected IDs or URLs",
+        "passed": true
+      },
+      {
+        "check": "Open redirects to the saved public article",
+        "passed": true
+      },
+      {
+        "check": "Useful increases the selected article score",
+        "passed": true
+      },
+      {
+        "check": "Feedback changes the frozen profile version",
+        "passed": true
+      },
+      {
+        "check": "Skip immediately hides the story",
+        "passed": true
+      },
+      {
+        "check": "New digest excludes skipped story",
+        "passed": true
+      },
+      {
+        "check": "Undo immediately restores the story after regeneration",
+        "passed": true
+      },
+      {
+        "check": "Undo appends a cached revision",
+        "passed": true
+      },
+      {
+        "check": "Undo does not fetch sources",
+        "passed": true
+      },
+      {
+        "check": "Rated snapshot remains immutable",
+        "passed": true
+      },
+      {
+        "check": "State survives a new service instance",
+        "passed": true
+      }
+    ],
+    "all_checks_passed": true,
+    "captures": [
+      {
+        "source_id": "bbc-technology",
+        "url": "https://feeds.bbci.co.uk/news/technology/rss.xml",
+        "bytes": 15540,
+        "sha256": "f94f6daf7e34c172b18d91a11e0942948877feca2d785c60318e5bff2d8cc030",
+        "file": "feed-18758ed082f7-f94f6daf7e34c172b18d91a11e0942948877feca2d785c60318e5bff2d8cc030.xml"
+      },
+      {
+        "source_id": "guardian-technology",
+        "url": "https://www.theguardian.com/technology/rss",
+        "bytes": 110473,
+        "sha256": "1bc1474a7f856ecbe3b5523b1ddee0d11ec97c4de815dc2a6408a30a35a62eef",
+        "file": "feed-55b8903faec4-1bc1474a7f856ecbe3b5523b1ddee0d11ec97c4de815dc2a6408a30a35a62eef.xml"
+      }
+    ],
+    "capture_hashes_verified": true,
+    "continuous_journal_verified": true,
+    "feedback_score_before": 32.979212,
+    "feedback_score_after_useful": 36.979212,
+    "replay": true,
+    "retained": true,
+    "cached_revision": true,
+    "study_eligible": false,
+    "network_events": [
+      {
+        "at": "2026-12-08T17:06:33.413320+00:00",
+        "event": "dns_attempt",
+        "host": "feeds.bbci.co.uk",
+        "port": 443
+      },
+      {
+        "at": "2026-12-08T17:06:33.445214+00:00",
+        "event": "dns_validated",
+        "host": "feeds.bbci.co.uk",
+        "addresses": [
+          "23.220.64.154"
+        ]
+      },
+      {
+        "at": "2026-12-08T17:06:33.445214+00:00",
+        "event": "connect_attempt",
+        "destination": [
+          "23.220.64.154",
+          443
+        ]
+      },
+      {
+        "at": "2026-12-08T17:06:33.556358+00:00",
+        "event": "http_request",
+        "host": "feeds.bbci.co.uk",
+        "method": "GET",
+        "path": "/news/technology/rss.xml"
+      },
+      {
+        "at": "2026-12-08T17:06:33.791997+00:00",
+        "event": "http_response",
+        "host": "feeds.bbci.co.uk",
+        "status": 200,
+        "content_type": "text/xml; charset=utf-8",
+        "content_encoding": null,
+        "server_date": "Tue, 08 Dec 2026 17:06:34 GMT"
+      },
+      {
+        "at": "2026-12-08T17:06:33.814509+00:00",
+        "event": "dns_attempt",
+        "host": "www.theguardian.com",
+        "port": 443
+      },
+      {
+        "at": "2026-12-08T17:06:33.956875+00:00",
+        "event": "dns_validated",
+        "host": "www.theguardian.com",
+        "addresses": [
+          "2a04:4e42:25::367",
+          "151.101.157.111"
+        ]
+      },
+      {
+        "at": "2026-12-08T17:06:33.956875+00:00",
+        "event": "connect_attempt",
+        "destination": [
+          "2a04:4e42:25::367",
+          443,
+          0,
+          0
+        ]
+      },
+      {
+        "at": "2026-12-08T17:06:34.117048+00:00",
+        "event": "http_request",
+        "host": "www.theguardian.com",
+        "method": "GET",
+        "path": "/technology/rss"
+      },
+      {
+        "at": "2026-12-08T17:06:34.451357+00:00",
+        "event": "http_response",
+        "host": "www.theguardian.com",
+        "status": 302,
+        "content_type": null,
+        "content_encoding": null,
+        "server_date": "Tue, 08 Dec 2026 17:06:34 GMT"
+      },
+      {
+        "at": "2026-12-08T17:06:34.451357+00:00",
+        "event": "dns_attempt",
+        "host": "www.theguardian.com",
+        "port": 443
+      },
+      {
+        "at": "2026-12-08T17:06:34.451357+00:00",
+        "event": "dns_validated",
+        "host": "www.theguardian.com",
+        "addresses": [
+          "2a04:4e42:25::367",
+          "151.101.157.111"
+        ]
+      },
+      {
+        "at": "2026-12-08T17:06:34.451357+00:00",
+        "event": "connect_attempt",
+        "destination": [
+          "2a04:4e42:25::367",
+          443,
+          0,
+          0
+        ]
+      },
+      {
+        "at": "2026-12-08T17:06:34.641751+00:00",
+        "event": "http_request",
+        "host": "www.theguardian.com",
+        "method": "GET",
+        "path": "/uk/technology/rss"
+      },
+      {
+        "at": "2026-12-08T17:06:34.827066+00:00",
+        "event": "http_response",
+        "host": "www.theguardian.com",
+        "status": 200,
+        "content_type": "text/xml; charset=UTF-8",
+        "content_encoding": null,
+        "server_date": "Tue, 08 Dec 2026 17:06:35 GMT"
+      }
+    ],
+    "denial_canaries": [
+      "unlisted DNS",
+      "private connection",
+      "unrelated read",
+      "outside write"
+    ]
+  },
+  "browser": {
+    "engine": "Chrome",
+    "actual_news": true,
+    "automated_interactions": true,
+    "skip_count": 4,
+    "refresh_count": 5,
+    "skipped_story_absent_after_refresh": true,
+    "undo_count": 5,
+    "undo_restored_immediately": true,
+    "useful_pressed": true,
+    "open_destination": "https://www.bbc.co.uk/news/articles/c5vg2zxnz743o",
+    "article_page_title_matched": true,
+    "profile": "data/discover-live-checks/live-c2xhmvpm",
+    "post_browser_state_saved": true,
+    "browser_network_outside_python_guard": true
+  },
+  "regression": {
+    "tests": 145,
+    "passed": true,
+    "skips": 0,
+    "host_tests": 21,
+    "host_passed": 18,
+    "unchanged_host_failures": [
+      "test_apple_calendar_utc_event_appears_on_local_day (test_core.CoreTests.test_apple_calendar_utc_event_appears_on_local_day)",
+      "test_calendar_sync_replaces_only_requested_month (test_core.CoreTests.test_calendar_sync_replaces_only_requested_month)",
+      "test_qq_sync_reads_without_marking_mail_and_saves_code_locally (test_core.CoreTests.test_qq_sync_reads_without_marking_mail_and_saves_code_locally)"
+    ],
+    "new_host_failures": 0
+  },
+  "original_team_files": [
+    {
+      "path": ".gitignore",
+      "sha256": "426e4cbfd3fd25f48c109a5fd6be8512e698223d8a85d2581554ca350ae29543",
+      "unchanged": true
+    },
+    {
+      "path": "README.md",
+      "sha256": "57b60107282b130bd3988ef457cf2ab34a8e297f72bdb2d9b59cb4186d5cadc0",
+      "unchanged": true
+    },
+    {
+      "path": "apple_calendar.js",
+      "sha256": "9c392c10d075fc0763e790a1be8fdb66704bf4da3fd7549e6a1c5f919087b0b1",
+      "unchanged": true
+    },
+    {
+      "path": "config.example.json",
+      "sha256": "cbda1f8d3d0130f6a93d6290e0aaec768882f09f1b24ed57afb7258392b2e52a",
+      "unchanged": true
+    },
+    {
+      "path": "evaluate.py",
+      "sha256": "378a34bcb5ad31810d24fb5fe183b147370ee2df2853b234d8536c53437b6d48",
+      "unchanged": true
+    },
+    {
+      "path": "evaluation/digest_ratings.csv",
+      "sha256": "446eb71626e7bec64ece95cdc66014e829679ccfe7c75b3b40e6f51d38b3d836",
+      "unchanged": true
+    },
+    {
+      "path": "evaluation/email_labels.csv",
+      "sha256": "c4149ac37451531d303ff0449ca2b000ae067cdb29ea685f032bfa8d84833b8c",
+      "unchanged": true
+    },
+    {
+      "path": "evaluation/failure_cases.csv",
+      "sha256": "6f63891ccce938592e49a77a3e6fd8df60e680536b920a62614749330f725d17",
+      "unchanged": true
+    },
+    {
+      "path": "personal_agent.py",
+      "sha256": "2071816d43d8beb561eab2e09f71740089bdd1c6e6c1e8ff7171ccf6291ee552",
+      "unchanged": true
+    },
+    {
+      "path": "pyproject.toml",
+      "sha256": "09d6696c1303e7395e27d3e41a13577f756dab0ee1ada2c18d85d07de681c517",
+      "unchanged": true
+    },
+    {
+      "path": "tests/test_core.py",
+      "sha256": "4a7f819a6a610d3e524d6bd4417e2dc143894987a8070346227fec26fcaaa387",
+      "unchanged": true
+    },
+    {
+      "path": "uv.lock",
+      "sha256": "deb73380abd1c065bb5af2921e416134e4ff151251c6d66143549b00679d496d",
+      "unchanged": true
+    }
+  ],
+  "paid_api_calls": 0,
+  "real_user_observations": 0,
+  "patch_applied": false,
+  "pushed": false
+}

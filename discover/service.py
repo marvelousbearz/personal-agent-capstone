@@ -261,6 +261,86 @@ class DiscoverService:
                    "topic_weights": topic_weights, "feedback": state}
         return profile, hashlib.sha256(_json(profile).encode()).hexdigest()
 
+    def _ranking_fields(self, article, profile, as_of):
+        topics = self._topics(article)
+        age_days = max(0.0, (as_of - _parse(article["published_at"])).total_seconds() / 86400)
+        affinity = profile["source_weights"].get(article["source_id"], 0.0)
+        affinity += sum(profile["topic_weights"].get(topic, 0.0) for topic in topics)
+        affinity = max(-8.0, min(8.0, affinity))
+        reason = f"Published {age_days * 24:.1f} hours ago"
+        if topics:
+            reason += "; matches " + ", ".join(topics)
+        if affinity:
+            reason += f"; local reading preference {affinity:+.1f}"
+        return {"topics": topics,
+                "score": round(30.0 - age_days * 2.0 + min(9.0, len(topics) * 3.0) + affinity, 6),
+                "reason": reason + ".",
+                "feedback": profile["feedback"].get(article["id"], {}).get("choice")}
+
+    def _restore_cached_story(self, con, article, as_of):
+        """Append a saved-reading revision within the feedback transaction.
+
+        This is an explicit Undo selection, not a newly fetched daily digest.
+        Keeping retained=True prevents it from becoming prospective evaluation
+        evidence. Frozen article evidence and the original content day survive.
+        """
+        current = self._latest(con, as_of)
+        if current is None or any(item["id"] == article["id"] for item in current["items"]):
+            return None
+        candidates, excluded = {}, list(current["excluded_candidates"])
+        for frozen in current["candidates"]:
+            published, fetched = _parse(frozen.get("published_at")), _parse(frozen.get("fetched_at"))
+            reason = ("missing_invalid_or_future_fetch_time" if fetched is None or fetched > as_of else
+                      "missing_or_invalid_publication_time" if published is None else
+                      "future_publication_time" if published > as_of else
+                      "older_than_14_days" if (as_of - published).total_seconds() > MAX_AGE_DAYS * 86400 else None)
+            if reason:
+                excluded.append({**frozen, "exclusion_reason": reason})
+            else:
+                candidates[frozen["id"]] = dict(frozen)
+        # Undo changes a preference; it cannot make an excluded, expired or
+        # unknown story eligible or borrow unranked evidence from another pool.
+        if article["id"] not in candidates:
+            return None
+        profile, profile_version = self._profile(con)
+        ranked = []
+        for item in candidates.values():
+            item.update(self._ranking_fields(item, profile, as_of))
+            ranked.append(item)
+        ranked.sort(key=lambda item: (-item["score"], -_parse(item["published_at"]).timestamp(), item["id"]))
+        restored = next(item for item in ranked if item["id"] == article["id"])
+        if restored["feedback"] == "skip":
+            return None
+        # Undo must restore the requested story even if other preferences have
+        # changed since it was skipped. Explain that explicit selection.
+        restored["selection_reason"] = "undo_restore"
+        restored["reason"] += " Restored from saved reading by Undo."
+        items = [item for item in ranked if item["feedback"] != "skip"][:5]
+        if all(item["id"] != article["id"] for item in items):
+            items = items[:4] + [restored]
+        refresh = self._meta(con, "last_refresh", {})
+        stale = bool(refresh.get("all_failed")) or current["day"] != self._day(as_of)
+        counts = {}
+        for item in excluded:
+            counts[item["exclusion_reason"]] = counts.get(item["exclusion_reason"], 0) + 1
+        message = "Story restored from saved reading. No sources were fetched; this is a cached revision."
+        if refresh.get("all_failed"):
+            message += " The last source refresh failed."
+        if current["day"] != self._day(as_of):
+            message += " Source evidence remains cached from " + current["day"] + "."
+        revision = {**current, "snapshot_id": uuid.uuid4().hex, "generated_at": _stamp(as_of),
+                    "status": "stale" if stale else "ready", "trigger": "undo",
+                    "retained": True, "cached_revision": True,
+                    "parent_snapshot_id": current["snapshot_id"], "restored_story_id": article["id"],
+                    "profile": profile, "profile_version": profile_version,
+                    "items": items, "candidates": ranked, "candidate_count": len(ranked),
+                    "excluded_candidates": excluded, "excluded_count": len(excluded), "exclusion_counts": counts,
+                    "generic_items": sorted(ranked, key=lambda item: (-_parse(item["published_at"]).timestamp(), item["id"]))[:5],
+                    "sources": [json.loads(row[0]) for row in con.execute("SELECT payload FROM sources ORDER BY id")],
+                    "message": message}
+        con.execute("INSERT INTO snapshots VALUES (?,?,?,?)", (revision["snapshot_id"], revision["day"], revision["generated_at"], _json(revision)))
+        return revision["snapshot_id"]
+
     def generate_digest(self, as_of, trigger="manual", replay=False, _lease=None):
         _aware(as_of)
         if trigger not in ("manual", "scheduled", "evaluation", "import"):
@@ -316,26 +396,14 @@ class DiscoverService:
             candidates = []
             for article in unique:
                 item = article.to_dict()
-                topics = self._topics(item)
-                age_days = max(0.0, (as_of - _parse(article.published_at)).total_seconds() / 86400)
-                affinity = profile["source_weights"].get(article.source_id, 0.0)
-                affinity += sum(profile["topic_weights"].get(topic, 0.0) for topic in topics)
-                affinity = max(-8.0, min(8.0, affinity))
-                score = round(30.0 - age_days * 2.0 + min(9.0, len(topics) * 3.0) + affinity, 6)
                 old = previous_by_id.get(article.id)
                 change = ("first_run" if previous is None else "new" if old is None else
                           "updated" if old["content_hash"] != article.content_hash else "unchanged")
-                feedback = profile["feedback"].get(article.id, {}).get("choice")
-                reason = f"Published {age_days * 24:.1f} hours ago"
-                if topics:
-                    reason += "; matches " + ", ".join(topics)
-                if affinity:
-                    reason += f"; local reading preference {affinity:+.1f}"
                 summary = re.sub(r"\s+", " ", article.excerpt).strip()
                 if len(summary) > 280:
                     summary = summary[:277].rstrip() + "..."
-                item.update(summary=summary or "No source excerpt was provided.", reason=reason + ".",
-                            change=change, feedback=feedback, score=score, topics=topics)
+                item.update(summary=summary or "No source excerpt was provided.", change=change,
+                            **self._ranking_fields(item, profile, as_of))
                 candidates.append(item)
             candidates.sort(key=lambda item: (-item["score"], -_parse(item["published_at"]).timestamp(), item["id"]))
             items = [item for item in candidates if item["feedback"] != "skip"][:5]
@@ -456,6 +524,11 @@ class DiscoverService:
             result = {"status": "ok", "story_id": story_id, "snapshot_id": snapshot_id,
                       "event_id": event_id, "action": action, "feedback": choice, "opened": bool(opened),
                       "idempotent": False, "message": "Reading feedback saved locally."}
+            if action == "undo" and previous_choice == "skip" and choice != "skip":
+                restored_snapshot_id = self._restore_cached_story(con, article, as_of)
+                if restored_snapshot_id:
+                    result.update(restored_snapshot_id=restored_snapshot_id,
+                                  message="Story restored from saved reading without fetching sources.")
             if action == "open":
                 result["url"] = url
             con.execute("INSERT INTO feedback_events VALUES (?,?,?,?,?,?,?,?)", (event_id, story_id, snapshot_id, action, _stamp(as_of), previous_choice, int(unchanged_rating), _json(result)))

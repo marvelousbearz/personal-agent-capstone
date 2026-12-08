@@ -38,6 +38,7 @@ MAX_SOURCES = 12
 MAX_REDIRECTS = 4
 FETCH_TIMEOUT = 12.0
 TRACKING_KEYS = frozenset({"fbclid", "gclid", "dclid", "msclkid", "mc_cid", "mc_eid"})
+BBC_RSS_TRACKING_KEYS = frozenset({"at_campaign", "at_medium"})
 SECRET_QUERY_KEYS = frozenset({"key", "api_key", "apikey", "token", "access_token", "auth",
                                "authorization", "password", "secret", "signature", "sig",
                                "x-amz-credential", "x-amz-signature"})
@@ -113,6 +114,11 @@ pins the connection. Only ordinary HTTP(S) ports are supported.
             raise ValueError
         query = [(key, value) for key, value in query
                  if not key.lower().startswith("utm_") and key.lower() not in TRACKING_KEYS]
+        # Remove only the BBC RSS tags observed in public feed article links.
+        # Do not reinterpret these names on unrelated hosts or other values.
+        if any(host == domain or host.endswith("." + domain) for domain in ("bbc.com", "bbc.co.uk")):
+            query = [(key, value) for key, value in query
+                     if not (key.lower() in BBC_RSS_TRACKING_KEYS and value.lower() == "rss")]
         return urllib.parse.urlunsplit((parts.scheme.lower(), host, parts.path or "/",
                                        urllib.parse.urlencode(sorted(query)), ""))
     except (ValueError, UnicodeError):
@@ -301,6 +307,23 @@ def _resolve_public(host: str, port: int, timeout: float = FETCH_TIMEOUT):
     return addresses
 
 
+def _http_status_message(status: int) -> str:
+    """Describe a numeric HTTP failure without reflecting server-controlled text."""
+    if type(status) is not int or not 100 <= status <= 599:
+        return "The source returned an invalid HTTP status. Check the feed URL."
+    hints = {
+        401: "Authentication is required. Choose a public feed that does not require sign-in.",
+        403: "Access was denied. Check whether the publisher offers an accessible public feed.",
+        404: "The feed URL is unavailable. Check the publisher's current feed URL.",
+        408: "The source timed out. Try again later.",
+        410: "The feed has been removed. Check the publisher's current feed URL.",
+        429: "The source rate limit was reached. Wait before refreshing again.",
+    }
+    fallback = ("The source has a server error. Try again later." if status >= 500 else
+                "The source did not return a usable feed. Check the feed URL.")
+    return "HTTP " + str(status) + ": " + hints.get(status, fallback)
+
+
 class _DeadlineReader(io.RawIOBase):
     def __init__(self, owner):
         self.owner = owner
@@ -400,7 +423,7 @@ def _fetch_public(source: Source) -> bytes:
                 current = next_url
                 continue
             if response.status != 200:
-                raise IngestionError("The source returned an unsuccessful HTTP status.")
+                raise IngestionError(_http_status_message(response.status))
             if response.getheader("Content-Encoding", "identity").lower() not in ("identity", ""):
                 raise IngestionError("Compressed feed responses are not supported.")
             declared_size = response.getheader("Content-Length")
