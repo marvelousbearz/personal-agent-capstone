@@ -34,6 +34,32 @@ def article(identifier, *, title=None, source="example", age_hours=1, stamp=AS_O
                    provenance=(f"https://example.com/feeds/{source}",))
 
 
+def imported_and_feed(kind, stamp=AS_OF, body="Explicit original source text for this issue."):
+    """Create two real-parser results for one URL, without network access."""
+    from discover.ingestion import import_newsletter, import_transcript, parse_feed
+    published = AS_OF - dt.timedelta(hours=2)
+    if kind == "transcript":
+        url = "https://www.youtube.com/watch?v=synthetic01"
+        source = Source("local-transcript", url, "Imported transcript", "transcript")
+        imported = import_transcript(body, source, stamp, "Original video transcript",
+                                     published_at=published.isoformat())[0]
+        feed_source = Source("video-feed", "https://www.youtube.com/feeds/videos.xml?channel_id=synthetic",
+                             "Video feed")
+        payload = f'''<feed xmlns="http://www.w3.org/2005/Atom" xmlns:yt="http://www.youtube.com/xml/schemas/2015">
+<entry><title>Video metadata title</title><link href="{url}"/>
+<published>{published.isoformat()}</published><yt:videoId>synthetic01</yt:videoId>
+<summary>Publisher video description, not spoken words.</summary></entry></feed>'''.encode()
+    else:
+        url = "https://example.com/newsletter/issue"
+        source = Source("local-newsletter", url, "Imported newsletter", "newsletter")
+        imported = import_newsletter(body.encode(), source, stamp, published_at=published.isoformat())[0]
+        feed_source = Source("newsletter-feed", "https://example.com/newsletter/feed", "Newsletter feed")
+        payload = f'''<rss version="2.0"><channel><item><title>Newsletter feed preview</title>
+<link>{url}</link><pubDate>Tue, 08 Dec 2026 22:00:00 GMT</pubDate>
+<description>Short feed excerpt.</description></item></channel></rss>'''.encode()
+    return imported, parse_feed(payload, feed_source, stamp)[0], feed_source, payload
+
+
 class DiscoverStateTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -79,6 +105,88 @@ class DiscoverStateTests(unittest.TestCase):
         self.assertTrue(snapshot["algorithm_version"])
         self.assertTrue(snapshot["profile_version"])
         self.assertEqual(self.service.get_snapshot(snapshot["snapshot_id"]), snapshot)
+
+    def test_feed_refresh_cannot_replace_explicit_import_and_still_updates_source_health(self):
+        for kind in ("transcript", "newsletter"):
+            with self.subTest(kind=kind):
+                service = DiscoverService(self.root / kind)
+                imported, preview, feed_source, payload = imported_and_feed(kind)
+                self.assertEqual(imported.id, preview.id)
+                self.assertEqual(imported.url, preview.url)
+                service.ingest(RefreshBatch(articles=[imported]), AS_OF, replay=True)
+                saved = service.get_article(imported.id)
+                snapshot = service.generate_digest(AS_OF)
+                for minutes in (1, 2):
+                    later = AS_OF + dt.timedelta(minutes=minutes)
+                    refreshed = service.refresh_sources([feed_source], later, fetcher=lambda _: payload)
+                    self.assertEqual(refreshed["status"], "ok")
+                    self.assertEqual(refreshed["articles_received"], 1)
+                    self.assertEqual(service.get_article(imported.id), saved)
+                    health = next(row for row in service.get_discover_view(later)["sources"]
+                                  if row["source_id"] == feed_source.id)
+                    self.assertEqual(health["checked_at"], later.isoformat())
+                    self.assertEqual(health["last_success_at"], later.isoformat())
+                    self.assertEqual(health["status"], "ok")
+                generated = service.generate_digest(later)
+                self.assertEqual(generated["items"][0]["evidence_kind"], imported.evidence_kind)
+                self.assertEqual(generated["items"][0]["excerpt"], imported.excerpt)
+                self.assertEqual(service.get_snapshot(snapshot["snapshot_id"]), snapshot)
+
+    def test_feed_preview_can_be_upgraded_and_explicit_reimport_updates_source_text(self):
+        for kind in ("transcript", "newsletter"):
+            with self.subTest(kind=kind):
+                service = DiscoverService(self.root / kind)
+                imported, preview, _, _ = imported_and_feed(kind)
+                service.ingest(RefreshBatch(articles=[preview]), AS_OF, replay=True)
+                first = service.generate_digest(AS_OF)
+                self.assertEqual(service.get_article(preview.id)["evidence_kind"], preview.evidence_kind)
+                service.ingest(RefreshBatch(articles=[imported]), AS_OF + dt.timedelta(seconds=1))
+                upgraded = service.get_article(imported.id)
+                self.assertEqual(upgraded["evidence_kind"], imported.evidence_kind)
+                self.assertEqual(upgraded["excerpt"], imported.excerpt)
+                later = AS_OF + dt.timedelta(minutes=1)
+                revised, _, _, _ = imported_and_feed(kind, later, "Explicitly reimported corrected source text.")
+                service.ingest(RefreshBatch(articles=[revised]), later)
+                current = service.get_article(revised.id)
+                self.assertEqual(current["id"], upgraded["id"])
+                self.assertEqual(current["published_at"], upgraded["published_at"])
+                self.assertEqual(current["fetched_at"], later.isoformat())
+                self.assertEqual(current["excerpt"], revised.excerpt)
+                self.assertEqual(current["content_hash"], revised.content_hash)
+                self.assertNotEqual(current["content_hash"], upgraded["content_hash"])
+                self.assertEqual(service.get_snapshot(first["snapshot_id"]), first)
+
+    def test_mixed_batch_order_and_repetition_preserve_explicit_evidence(self):
+        for kind in ("transcript", "newsletter"):
+            imported, preview, _, _ = imported_and_feed(kind)
+            expected = None
+            for import_first in (False, True):
+                with self.subTest(kind=kind, import_first=import_first):
+                    service = DiscoverService(self.root / f"{kind}-{import_first}")
+                    ordered = [imported, preview] if import_first else [preview, imported]
+                    service.ingest(RefreshBatch(articles=ordered), AS_OF, replay=True)
+                    saved = service.get_article(imported.id)
+                    self.assertEqual(saved["evidence_kind"], imported.evidence_kind)
+                    self.assertEqual(saved["content_hash"], imported.content_hash)
+                    self.assertEqual(saved["provenance"], list(imported.provenance))
+                    if expected is None:
+                        expected = saved
+                    self.assertEqual(saved, expected)
+                    later = AS_OF + dt.timedelta(minutes=1)
+                    service.ingest(RefreshBatch(articles=list(reversed(ordered))), later)
+                    self.assertEqual(service.get_article(imported.id), saved)
+
+    def test_import_precedence_does_not_prevent_ordinary_feed_updates(self):
+        first = article("feed-story", excerpt="First feed version.")
+        saved = self.seed([first])
+        later = AS_OF + dt.timedelta(minutes=1)
+        revised = article("feed-story", stamp=later, excerpt="Corrected feed version.")
+        self.service.ingest(RefreshBatch(articles=[revised]), later)
+        current = self.service.get_article(first.id)
+        self.assertEqual(current["content_hash"], revised.content_hash)
+        self.assertEqual(current["fetched_at"], revised.fetched_at)
+        self.assertEqual(current["excerpt"], revised.excerpt)
+        self.assertEqual(self.service.get_snapshot(saved["snapshot_id"]), saved)
 
     def test_full_pool_beyond_one_hundred_is_ranked(self):
         inputs = [article(f"old-{i:03d}", age_hours=72) for i in range(150)]

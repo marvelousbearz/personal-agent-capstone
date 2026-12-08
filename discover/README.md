@@ -2,7 +2,7 @@
 
 Hoon's isolated news and reading digest for the Personal Agent capstone. It normalizes supported public feeds or user-supplied newsletter/transcript files, ranks relevant recent stories, explains selections, and learns from Open, Useful, Skip and Undo. It uses only Python's standard library and makes no paid model calls.
 
-Latest verification: [actual newsletter/transcript inputs and date boundaries](docs/input_date_validation.md). The earlier [live news flow](docs/live_validation.md) remains historical evidence. Technical input and replay checks are separate from the required real daily participant study.
+Latest verification: [current newsletter/transcript recommendation results](docs/fresh_input_validation.md). Actual TLDR and NASA inputs appear in the focused two-item view; mixed-feed ranks are reported honestly. The [earlier input/date checks](docs/input_date_validation.md) and [live news flow](docs/live_validation.md) remain historical evidence. Technical checks are separate from the required real daily participant study.
 
 **Release boundary:** this directory is new. The existing team application has not been edited. The leader must review and apply [integration.patch](integration.patch) to connect the team application. Until then, use the separate Discover preview.
 
@@ -41,6 +41,8 @@ Global options go before the command: `--data-dir path`, `--timezone Asia/Singap
 Set interests with one comma-separated argument, for example `python -m discover --interests "AI,technology,research" serve`. Use the same option for refresh/daily/serve processes. Interests are configuration, not persisted GUI settings; the integrated host currently uses its default interests. Undo after a refresh appends a cached restoration revision without fetching sources or altering the earlier rated snapshot.
 
 Cached revisions are never selected as the previous ordinary daily digest. A stale view names the saved dates explicitly, and its host adapter does not claim fresh changes since yesterday. "New to this digest" compares the selected top five with the previous selected top five; it does not mean first published today.
+
+Explicitly imported newsletter/transcript text survives a later feed preview of the same URL. Feed health still updates; reimport permitted text explicitly when its body changes. A fresh import is eligible only with a verified current publication time, and eligibility does not guarantee a top-five rank.
 
 ## Workflows
 

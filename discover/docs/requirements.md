@@ -4,7 +4,7 @@ Source hierarchy: the course Tracks v2 and Spec v2 define grading requirements; 
 
 | Requirement | Discover evidence | Remaining dependency |
 | --- | --- | --- |
-| Track 1 B: RSS / Reddit / newsletter / YouTube transcript inputs | Actual BBC/Guardian feeds, EFF issue and MIT video-associated VTT verified; metadata explicitly distinguished from transcripts | Reddit RSS retired November 13, 2026; no approved API access. Current dated newsletter/transcript material and demo-machine checks remain |
+| Track 1 B: RSS / Reddit / newsletter / YouTube transcript inputs | Actual BBC/Guardian feeds and current TLDR issue/NASA transcript verified; both selected in a focused list, mixed-feed ranks disclosed; metadata distinguished from transcripts | Reddit RSS retired November 13, 2026; no approved API access. Recurring permitted current inputs, actual user preferences and demo-machine checks remain |
 | Deduplicate | Canonical URL and conservative normalized title matching; provenance retained | Human inspection of real duplicate edge cases |
 | What changed since yesterday | Frozen prior-selected-digest comparisons, stale absolute dates, cached-revision exclusion; actual inputs replayed across midnight | Actual wall-clock successive local days; replay does not satisfy this observation |
 | Learn from open/skip | Snapshot-bound Open, Useful, Skip, Undo; bounded ranking influence | Real participant preference observations |

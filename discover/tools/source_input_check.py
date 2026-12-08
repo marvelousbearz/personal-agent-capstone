@@ -27,6 +27,7 @@ RESOURCES = {
     "guardian": "https://www.theguardian.com/technology/rss",
 }
 VIDEO_URL = "https://www.youtube.com/watch?v=TjZBTDzGeGg"
+CODE_FILES = ("ingestion.py", "tools/source_input_check.py")
 
 
 def stamp():
@@ -125,7 +126,7 @@ def main():
             canaries.append(label)
             continue
         raise RuntimeError("Input-check containment preflight failed.")
-    collection_code = {name: digest((root / "discover" / name).read_bytes()) for name in ("ingestion.py", "tools/source_input_check.py")}
+    collection_code = {name: digest((root / "discover" / name).read_bytes()) for name in CODE_FILES}
     from discover import ingestion
     from discover.contracts import Source
     original_resolve = ingestion._resolve_public

@@ -29,6 +29,8 @@ An imported historical caption file keeps its original date or an unknown date. 
 
 ## Import provenance and language
 
+The state layer preserves an existing explicit newsletter/transcript Article wholesale when a feed excerpt or video metadata record later arrives with the same ID and canonical URL. Feed health updates independently. Explicit reimports can replace the imported text; ordinary feed records still update normally. This prevents a scheduled metadata refresh from silently discarding full-source evidence or renewing its original dates. It is a persistence rule, separate from the standalone homogeneous-batch deduplication routine above.
+
 The importer must provide the original issue/video permalink and confirm permission to use the supplied text. Provenance records the source, article URL, evidence type and retrieval time. A generic homepage is not an adequate replacement for an issue permalink because stable article identity is derived from that URL.
 
 HTML scripts, styles, hidden templates and control characters are removed. Titles are limited to 300 characters and excerpts to 2,400 characters. Summaries therefore use a bounded excerpt, not the complete newsletter or transcript.

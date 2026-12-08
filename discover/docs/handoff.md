@@ -1,5 +1,7 @@
 # Leader handoff
 
+Current-source follow-up: [recommendation evidence](fresh_input_validation.md) verifies actual current TLDR and NASA transcript inputs. Both appear in the focused two-input view; in the mixed 43-candidate view they rank 7 and 39 and are not in the top five. No ranking weight or timestamp was changed to force selection. Feed refreshes now preserve explicit imported text instead of replacing it with previews. Independent regression passes 175/175 and current-input checks pass 24/24; the known host platform failures and all remaining participant/integration dependencies remain explicit.
+
 Latest follow-up: [actual input and date validation](input_date_validation.md). Real public EFF newsletter and MIT VTT imports are verified; these historical inputs are not current recommendations or participant observations. Reddit RSS has been retired and approved access is unavailable. Date comparison fixes preserve ordinary daily baselines and immutable snapshots. Existing team files and the unapplied integration boundary are unchanged.
 
 ## Scope and ownership

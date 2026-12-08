@@ -26,4 +26,6 @@ Release additions: refresh_sources, ingest, generate_digest and tick accept repl
 
 Newsletter and transcript import functions accept an optional published_at keyword for explicitly supplied source publication time. Never substitute ingestion time for an unknown publication date. The CLI exposes --published-at.
 
+Persistence precedence: for the same story ID and canonical URL, an existing user_provided_transcript or user_provided_newsletter Article survives incoming video_metadata or feed_excerpt records unchanged. Feed source health still updates. Explicit reimports may replace explicit content, and explicit content upgrades a stored preview. This changes no signature or database schema; ranking and freshness rules remain unchanged.
+
 Use unittest, temporary directories, fixed clocks and fake network inputs. Do not access API.txt, user mail, calendar, the network, or paid models in tests. External source code must not execute before the security gate permits constrained testing. Existing team files remain byte-identical throughout.

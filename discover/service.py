@@ -230,6 +230,15 @@ class DiscoverService:
                         raise ValueError("Article and source URLs must be HTTP(S) URLs without credentials.")
                     if not article.id or not article.title:
                         raise ValueError("Articles require a stable ID and a title.")
+                    if article.evidence_kind in ("video_metadata", "feed_excerpt"):
+                        stored_row = con.execute("SELECT payload FROM articles WHERE id=?", (article.id,)).fetchone()
+                        stored = json.loads(stored_row[0]) if stored_row else None
+                        if (stored and stored.get("evidence_kind") in ("user_provided_transcript", "user_provided_newsletter")
+                                and _safe_url(stored.get("url")) == _safe_url(payload["url"])):
+                            # A feed preview cannot replace explicitly imported
+                            # source text or renew its original evidence dates.
+                            # Source health above still records this refresh.
+                            continue
                     con.execute("INSERT OR REPLACE INTO articles VALUES (?,?)", (article.id, _json(payload)))
                 self._set_meta(con, "last_refresh", {"at": _stamp(as_of), "all_failed": successful == 0,
                                "successful_sources": successful, "failed_sources": len(statuses) - successful})

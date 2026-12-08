@@ -1,5 +1,7 @@
 # Discover work plan and next cycle
 
+December 9 current-input update: a current TLDR AI issue and NASA transcript with exact official video publication time now pass actual recommendation checks. Focused selection is 2/2; mixed ranks are 7/43 and 39/43, outside the ordinary top five. Corrected imported-text loss on feed refresh. Independent suite: 175/175; actual current-input checks: 24/24. See [current-source results](fresh_input_validation.md). Recurring collection, real participant evidence and leader integration remain pending.
+
 December 9 input/date follow-up: real EFF newsletter and MIT YouTube-associated VTT input are now verified in an isolated replay profile; historical or unknown dates remain excluded. Singapore midnight, cached Undo baselines and scheduler restart behavior have dedicated regressions. Reddit RSS retirement is an external unmet requirement. See [current evidence and remaining dependencies](input_date_validation.md); earlier pending-real-input statements below are historical.
 
 December 9 live-validation update: D04 and the RSS portion of the real-source feasibility cycle now have actual HTTPS evidence, plus native-browser feedback checks. The latest suite has 145 passing tests. See [live results and the remaining required tasks](live_validation.md). The original 132-test development milestone below is preserved as history; real multi-day participant evaluation is still pending.
