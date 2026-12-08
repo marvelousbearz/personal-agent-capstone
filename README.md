@@ -68,7 +68,7 @@ It prints a draft for review; no send endpoint exists. The model is instructed n
 ## What is implemented
 
 | Requirement | Current implementation | Important gap |
-|---|---|---|
+| --- | --- | --- |
 | Scheduled, short-first brief | Local scheduler, glance card, source-grounded AI priority, detail sections | Process must remain running; no push delivery |
 | Calendar and approval | macOS Calendar read-only sync plus ICS import; suggestions only | No confirmed calendar write flow |
 | A Inbox/deadlines | QQ Mail/Gmail/EML import, rule triage, ISO and English month dates, OpenAI reply draft | No PDF extraction; accuracy unmeasured; rule triage is limited |
