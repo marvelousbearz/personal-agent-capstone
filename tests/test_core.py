@@ -15,6 +15,35 @@ import personal_agent as agent
 
 
 class CoreTests(unittest.TestCase):
+    def test_pet_adoption_chat_and_private_context(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"):
+                self.assertIn("Miso", agent.adopt_pet("cat", "Miso"))
+                with self.assertRaisesRegex(ValueError, "already have"):
+                    agent.adopt_pet("fox", "Other")
+                brief = agent.build_brief(dt.date(2026, 12, 4))
+                self.assertIn("name='message'", agent.render(brief))
+                with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(agent, "openai_text", return_value="喵，今天想听听你的故事。") as api:
+                    self.assertIn("replied", agent.talk_to_pet("你好，Miso <3"))
+                payload = api.call_args.args[0]
+                self.assertIn("你好，Miso <3", payload["input"])
+                self.assertNotIn("calendar", payload["input"])
+                self.assertNotIn("email", payload["input"])
+                self.assertIn("你好，Miso &lt;3", agent.render(brief))
+                pet, messages = agent.get_pet()
+                self.assertEqual((pet["name"], len(messages)), ("Miso", 2))
+
+    def test_failed_pet_reply_keeps_conversation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"):
+                agent.adopt_pet("bunny", "Pip")
+                with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(agent, "openai_text", side_effect=OSError("offline")):
+                    with self.assertRaisesRegex(RuntimeError, "unavailable"):
+                        agent.talk_to_pet("Hello")
+                self.assertEqual(agent.get_pet()[1], [])
+
     def test_api_txt_loads_full_key_and_overrides_stale_environment(self):
         key = "sk-" + "x" * 161
         with tempfile.TemporaryDirectory() as temp:

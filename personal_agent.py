@@ -41,6 +41,8 @@ CSRF = secrets.token_urlsafe(32)
 FLASH = {}
 FLASH_LOCK = threading.Lock()
 TAROT_LOCK = threading.Lock()
+PET_LOCK = threading.Lock()
+PET_TYPES = {"cat": ("Cat", "curious and cozy"), "fox": ("Fox", "playful and clever"), "bunny": ("Bunny", "gentle and bright")}
 SCOPES = "https://www.googleapis.com/auth/gmail.readonly"
 DATE_RE = re.compile(r"\b(20\d{2}[-/](?:0?[1-9]|1[0-2])[-/](?:[0-2]?\d|3[01]))\b")
 KEYWORDS = ("deadline", "due", "submit", "payment", "renew", "expiry", "expire", "appointment", "截止", "到期", "缴费", "提交")
@@ -103,6 +105,8 @@ def db():
     create table if not exists briefs(day text primary key,body text,created text);
     create table if not exists proposals(id text primary key,kind text,payload text,status text);
     create table if not exists tarot_readings(day text primary key,card_id text not null,reading text not null,created text not null);
+    create table if not exists pet(id integer primary key check(id=1),species text not null,name text not null,adopted_at text not null);
+    create table if not exists pet_messages(id integer primary key autoincrement,role text not null,body text not null,created_at text not null);
     """)
     return con
 
@@ -531,6 +535,69 @@ def openai_error_message(error):
     return f"OpenAI API 请求失败（HTTP {error.code}），请稍后重试。"
 
 
+def get_pet():
+    con = db()
+    row = con.execute("select species,name,adopted_at from pet where id=1").fetchone()
+    messages = [dict(item) for item in con.execute("select role,body,created_at from pet_messages order by id desc limit 8")]
+    con.close()
+    return (dict(row) if row else None), list(reversed(messages))
+
+
+def adopt_pet(species, name):
+    name = name.strip()
+    if species not in PET_TYPES or not 1 <= len(name) <= 24 or any(ord(char) < 32 for char in name):
+        raise ValueError("Choose a pet and a name of 1–24 characters.")
+    with PET_LOCK:
+        con = db()
+        try:
+            with con:
+                if con.execute("select 1 from pet where id=1").fetchone():
+                    raise ValueError("You already have a pet.")
+                con.execute("insert into pet values(1,?,?,?)", (species, name, now().isoformat()))
+        finally:
+            con.close()
+    return f"{name} is home. Say hello below."
+
+
+def talk_to_pet(message):
+    message = message.strip()
+    if not 1 <= len(message) <= 500:
+        raise ValueError("Write a message of 1–500 characters.")
+    with PET_LOCK:
+        pet, history = get_pet()
+        if not pet: raise ValueError("Adopt a pet first.")
+        if not os.environ.get("OPENAI_API_KEY"):
+            raise RuntimeError("Add your OpenAI key to API.txt and restart the app.")
+        payload = {
+            "model": os.environ.get("OPENAI_MODEL", "gpt-6.2-sol"),
+            "instructions": ("You are a small companion in a personal notebook. Use the supplied pet name, "
+                             "species and personality. Reply in the user's language. "
+                             "Be warm, playful and brief (1–3 sentences). Speak like a small pet with personality, "
+                             "not a productivity assistant. Do not claim to have seen the user's calendar, email, "
+                             "private data, or surroundings. Do not make up memories outside the supplied conversation. "
+                             "Do not claim to be a real animal. Return only the reply text."),
+            "input": json.dumps({"pet": {"name": pet["name"], "species": pet["species"],
+                                           "personality": PET_TYPES[pet["species"]][1]},
+                                 "recent_messages": [{"role": item["role"], "text": item["body"]} for item in history[-6:]],
+                                 "user_message": message}, ensure_ascii=False),
+        }
+        try:
+            answer = openai_text(payload).strip()
+            if not 1 <= len(answer) <= 600:
+                raise ValueError("Invalid pet response")
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(openai_error_message(exc)) from exc
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise RuntimeError("Pet reply is unavailable. Check your API key and network, then try again.") from exc
+        con = db()
+        with con:
+            con.execute("insert into pet_messages(role,body,created_at) values(?,?,?)", ("user", message, now().isoformat()))
+            con.execute("insert into pet_messages(role,body,created_at) values(?,?,?)", ("pet", answer, now().isoformat()))
+            con.execute("delete from pet_messages where id not in (select id from pet_messages order by id desc limit 40)")
+        con.close()
+    return f"{pet['name']} replied."
+
+
 def get_daily_tarot(day=None):
     """Return the locally saved card and reading for a day, if one exists."""
     day = day or now().date()
@@ -718,6 +785,7 @@ body{background:radial-gradient(circle at 50% -12%,#f7f0e2 0,#e7dac3 52%,#d8c8ad
 .month-card{margin-bottom:18px;padding:25px 27px 18px;border:1px solid #e1d5c1;border-radius:17px;background:#fffdf8;box-shadow:0 9px 25px #6a5c4510}.month-toolbar{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-bottom:22px}.month-toolbar h2{margin:5px 0 2px;font:normal clamp(28px,3vw,38px) Georgia,serif;letter-spacing:-.04em;color:#2f4f43}.month-toolbar p{margin:0;color:#887e6d;font-size:11px}.month-controls{display:flex;align-items:center;gap:6px}.month-controls a{display:grid;place-items:center;min-width:34px;height:34px;padding:0 9px;border:1px solid #dfd3bd;border-radius:9px;background:#faf4e8;color:#456557;font-size:15px;font-weight:700}.month-controls a:hover{background:#e7eadf;text-decoration:none}.month-controls .month-today-link{font-size:11px}.calendar-weekdays,.calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}.calendar-weekdays{margin-bottom:7px;color:#9a8e79;text-align:center;font-size:10px;font-weight:800;letter-spacing:.13em}.calendar-grid{border-top:1px solid #e7dfd0;border-left:1px solid #e7dfd0;border-radius:10px;overflow:hidden}.calendar-day{display:flex;flex-direction:column;align-items:flex-start;gap:5px;min-width:0;min-height:91px;padding:10px;border-right:1px solid #e7dfd0;border-bottom:1px solid #e7dfd0;background:#fffdf8;transition:background .18s,box-shadow .18s}.calendar-day:hover{background:#f5f2e8;text-decoration:none}.calendar-day.is-outside{background:#f9f6ef;color:#b3a995}.calendar-day.is-selected{background:#edf3e9;box-shadow:inset 0 0 0 2px #7c9d86}.calendar-day.is-today{background:#faf1da}.calendar-day.is-today.is-selected{background:#f2edcf}.calendar-day-number{display:grid;place-items:center;width:27px;height:27px;border-radius:50%;font-size:12px;font-weight:750;color:#526359}.is-today .calendar-day-number{background:#b9894b;color:#fff;box-shadow:0 2px 8px #a4743b50}.calendar-event{display:block;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-left:3px solid #5c8b76;background:#eef3e9;padding:4px 6px;color:#36584b;font-size:10px;font-weight:700}.calendar-more{font-size:10px;color:#7c7568}.calendar-day-quiet{color:#c5bba8;font-size:15px;line-height:1}.calendar-legend{display:flex;justify-content:flex-end;gap:18px;margin-top:12px;color:#918773;font-size:10px}.calendar-legend span{display:inline-flex;align-items:center;gap:6px}.calendar-legend i{width:9px;height:9px;border-radius:50%;display:inline-block}.today-swatch{background:#b9894b}.event-swatch{background:#5c8b76}.selected-day-list .event-row{min-height:66px}
 @media(max-width:700px){.month-card{padding:18px 12px 14px}.month-toolbar{margin:0 5px 17px}.month-toolbar h2{font-size:29px}.calendar-day{min-height:65px;padding:5px 4px;gap:2px}.calendar-day-number{width:25px;height:25px}.calendar-event{font-size:0;width:7px;height:7px;border:0;border-radius:50%;padding:0;margin-left:9px;background:#5c8b76}.calendar-more{display:none}.calendar-day-quiet{display:none}.calendar-weekdays{font-size:9px;letter-spacing:0}}
 @media(max-width:420px){.month-toolbar{align-items:flex-start}.month-toolbar h2{font-size:25px}.month-controls a{min-width:28px;height:30px;padding:0 6px}.calendar-day{min-height:55px}.calendar-day-number{width:22px;height:22px;font-size:11px}.calendar-event{margin-left:8px}}
+.pet-card.is-thinking .pet-illustration{animation:pet-thinking .8s ease-in-out infinite alternate}.pet-card.is-thinking .pet-scene:before,.pet-card.is-thinking .pet-scene:after{animation:pet-sparkle .8s ease-in-out infinite alternate}@keyframes pet-thinking{to{transform:translateY(-11px) rotate(-4deg)}}@keyframes pet-sparkle{to{opacity:.2;transform:scale(1.5)}}@media(prefers-reduced-motion:reduce){.pet-card.is-thinking .pet-illustration,.pet-card.is-thinking .pet-scene:before,.pet-card.is-thinking .pet-scene:after{animation:none}}
 
 """
 
@@ -886,6 +954,71 @@ def overview_clock(day):
             f"<div class='clock-zone'>{esc(zone)}</div></div>")
 
 
+def pet_panel(notice=""):
+    esc = html.escape
+    pet, history = get_pet()
+    species = pet["species"] if pet else "cat"
+    illustration = (f"<div class='pet-illustration {species}' id='pet-illustration' aria-hidden='true'>"
+                    "<div class='pet-ear left'></div><div class='pet-ear right'></div><div class='pet-face'>"
+                    "<i class='pet-eye left'></i><i class='pet-eye right'></i><i class='pet-nose'></i>"
+                    "<i class='pet-cheek left'></i><i class='pet-cheek right'></i><i class='pet-mouth'>ω</i>"
+                    "</div></div><div class='pet-shadow'></div>")
+    notice_text = notice.removeprefix("Pet: ").removeprefix("Pet failed: ")
+    local_notice = (f"<p class='pet-local-notice{' error' if notice.startswith('Pet failed:') else ''}' role='status'>{esc(notice_text)}</p>"
+                    if notice else "")
+    if pet:
+        bubbles = "".join(f"<div class='pet-bubble {item['role']}'>{esc(item['body'])}</div>" for item in history)
+        if not bubbles: bubbles = f"<div class='pet-bubble pet'>Hi, I'm {esc(pet['name'])}. What shall we talk about?</div>"
+        inner = (f"<span class='pet-kicker'>YOUR COMPANION · {esc(PET_TYPES[species][0].upper())}</span>"
+                 f"<h3>{esc(pet['name'])}</h3><p>A small pause in your day, whenever you need one.</p>"
+                 f"<div class='pet-history' aria-label='Recent pet conversation'>{bubbles}</div>"
+                 "<form class='pet-message-form' method='post' action='/pet-chat'>"
+                 f"<input type='hidden' name='csrf' value='{CSRF}'><input type='hidden' name='page' value='/'>"
+                 "<label for='pet-message'>Say something</label><div class='pet-input-row'>"
+                 "<input id='pet-message' name='message' maxlength='500' required autocomplete='off' placeholder='How was your day?'>"
+                 "<button class='pet-submit' type='submit'>Send ↗</button></div></form>"
+                 "<div class='pet-quick' aria-label='Quick messages'><button type='button' data-pet-prompt='讲个小笑话'>讲个笑话</button>"
+                 "<button type='button' data-pet-prompt='给我一点鼓励'>给我打气</button>"
+                 "<button type='button' data-pet-prompt='今天我们聊什么？'>随便聊聊</button></div>"
+                 + local_notice + "<p class='pet-privacy'>Only your message and recent pet chat go to the AI. Calendar and email stay out of this chat.</p>")
+        scene_label = "AT HOME · READY TO CHAT"
+    else:
+        choices = "".join(f"<label class='pet-choice'><input type='radio' name='species' value='{key}'{' checked' if key == 'cat' else ''}><span>{icon} {label}</span></label>"
+                          for key, icon, label in (("cat", "✦", "Cat"), ("fox", "◇", "Fox"), ("bunny", "✿", "Bunny")))
+        inner = ("<span class='pet-kicker'>A LITTLE COMPANY</span><h3>Someone to come home to</h3>"
+                 "<p>Choose a companion, give them a name, and start a conversation.</p>"
+                 "<form class='pet-adopt-form' method='post' action='/adopt-pet'>"
+                 f"<input type='hidden' name='csrf' value='{CSRF}'><input type='hidden' name='page' value='/'>"
+                 f"<label>Choose your pet</label><div class='pet-choices'>{choices}</div>"
+                 "<label for='pet-name'>Give them a name</label><div class='pet-input-row'>"
+                 "<input id='pet-name' name='name' maxlength='24' required autocomplete='off' placeholder='A name you like'>"
+                 "<button class='pet-submit' type='submit'>Adopt pet ↗</button></div></form>"
+                 + local_notice + "<p class='pet-privacy'>Adoption stays on this device. Talking uses your saved API key.</p>")
+        scene_label = "PICK YOUR NEW FRIEND"
+    return ("<section class='pet-section' id='pet' aria-label='Pet companion'>"
+            "<div class='pet-heading'><div><span class='eyebrow'>A QUIET CORNER</span><h2>Your little companion</h2></div>"
+            "<small>One friend, many conversations.</small></div><div class='pet-card'>"
+            f"<div class='pet-scene'>{illustration}<span class='pet-scene-label'>{scene_label}</span></div>"
+            f"<div class='pet-content'>{inner}</div></div></section>")
+
+
+PET_SCRIPT = """<script>
+document.querySelectorAll('.pet-choice input').forEach(input => input.addEventListener('change', () => {
+  const art = document.getElementById('pet-illustration');
+  art.className = 'pet-illustration ' + input.value;
+}));
+document.querySelectorAll('[data-pet-prompt]').forEach(button => button.addEventListener('click', () => {
+  const input = document.getElementById('pet-message'); input.value = button.dataset.petPrompt; input.focus();
+}));
+document.querySelectorAll('.pet-adopt-form,.pet-message-form').forEach(form => form.addEventListener('submit', () => {
+  const button = form.querySelector('.pet-submit'); button.disabled = true;
+  button.textContent = form.classList.contains('pet-message-form') ? 'Thinking…' : 'Coming home…';
+  document.querySelector('.pet-card').classList.add('is-thinking');
+}));
+const petHistory = document.querySelector('.pet-history'); if (petHistory) petHistory.scrollTop = petHistory.scrollHeight;
+</script>"""
+
+
 def calendar_month_view(today, month=None, day=None):
     """Render a month grid from imported events; highlight today and the chosen day."""
     try:
@@ -1043,7 +1176,7 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
         today = dt.date.fromisoformat(day)
         title, subtitle, eyebrow = f"{today:%A}, {today.day} {today:%B}", "Calendar, deadlines, and reading for today.", "TODAY"
         actions = action_form("/update", "Update", True)
-        content = hero + stats + link_grid
+        content = hero + stats + link_grid + pet_panel(notice if notice.startswith(("Pet failed:", "Pet:")) else "")
     elif page == "/calendar":
         title, subtitle, eyebrow = "Calendar", "Events from your Apple Calendar.", "CALENDAR"
         month_html, selected_events, selected_date, month_key, month_count, synced = calendar_month_view(
@@ -1100,9 +1233,11 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
         content += "<div class='page-stack'>" + section("Overlapping dates", "Deadlines on calendar event days", f"{len(brief['clashes'])} overlaps", f"<ul class='list'>{clashes}</ul>")
         content += note("Check the source", "Dates found in email may be incomplete. Open the original message for details.") + "</div></div>" + qq_dialog()
 
+    if page == "/" and notice.startswith(("Pet failed:", "Pet:")):
+        notice = ""
     notice_class = "notice error" if notice.startswith(("Action failed:", "抽牌失败：")) else "notice"
     top_date = "" if page == "/" else f"<span class='date-chip'>{esc(display_date)}</span>"
-    page_script = CLOCK_SCRIPT if page == "/" else TAROT_SCRIPT if page == "/calendar" else ""
+    page_script = CLOCK_SCRIPT + PET_SCRIPT if page == "/" else TAROT_SCRIPT if page == "/calendar" else ""
     heading_html = esc(title)
     folio = f"{list(PAGES).index(page) + 1:02d} / {len(PAGES):02d}"
     return f"""<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><meta name='theme-color' content='#315d57'><title>{esc(page_name)} · Daybook</title><style>{STYLE}</style></head><body>
@@ -1132,7 +1267,8 @@ def serve(port):
             if page == "/calendar" and month:
                 query["month"] = month
                 if day: query["day"] = day
-            self.send_header("Location", page + "?" + urllib.parse.urlencode(query))
+            fragment = "#pet" if page == "/" and note.startswith(("Pet failed:", "Pet:")) else ""
+            self.send_header("Location", page + "?" + urllib.parse.urlencode(query) + fragment)
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
         def do_GET(self):
@@ -1165,13 +1301,20 @@ def serve(port):
                     if page != "/calendar": return self.respond(400, "Tarot draw belongs to Calendar")
                     draw_daily_tarot()
                     note = "今日塔罗已揭晓。"
+                elif self.path == "/adopt-pet":
+                    if page != "/": return self.respond(400, "Pet adoption belongs to Overview")
+                    note = "Pet: " + adopt_pet(form.get("species", [""])[0], form.get("name", [""])[0])
+                elif self.path == "/pet-chat":
+                    if page != "/": return self.respond(400, "Pet chat belongs to Overview")
+                    note = "Pet: " + talk_to_pet(form.get("message", [""])[0])
                 elif self.path == "/feedback":
                     con=db(); sid=form.get("id",[""])[0]; choice=form.get("choice",[""])[0]
                     if choice not in ("open","skip") or not con.execute("select 1 from stories where id=?",(sid,)).fetchone(): raise ValueError("Invalid feedback")
                     con.execute("insert or replace into feedback values(?,?,?)",(sid,choice,now().isoformat())); con.commit(); con.close(); note="Feedback saved"
                 else: return self.respond(404,"Not found")
             except Exception as exc:
-                note = f"抽牌失败：{exc}" if self.path == "/draw-tarot" else f"Action failed: {exc}"
+                note = (f"抽牌失败：{exc}" if self.path == "/draw-tarot" else
+                        f"Pet failed: {exc}" if self.path in ("/adopt-pet", "/pet-chat") else f"Action failed: {exc}")
             build_brief(use_ai=self.path in ("/update", "/sync-calendar"))
             self.redirect_with_notice(page, note,
                                       form.get("month", [None])[0] if page == "/calendar" else None,
