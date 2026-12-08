@@ -14,7 +14,7 @@ flowchart LR
   H --> D
 ```
 
-A page read does not fetch feeds, create the database, generate a digest or complete a scheduled job. A refresh is an explicit mutation. Article parsing preserves publication time separately from retrieval time. Duplicate URLs and conservative exact title matches merge provenance; a newer version can be labeled Updated.
+A page read does not fetch feeds, create the database, generate a digest or complete a scheduled job. A refresh is an explicit mutation. Article parsing preserves publication time separately from retrieval time. Duplicate URLs and exact matches of normalized title plus nonempty excerpt merge provenance; a matching title alone does not merge different URLs with missing excerpts. A newer version can be labeled Updated.
 
 Selection considers the eligible pool, not an arbitrary first 100 rows. Each digest freezes its candidate pool, exclusions, user profile, algorithm version, selected items and generic newest-five baseline. Feedback changes future ranking; existing snapshot evidence stays immutable.
 

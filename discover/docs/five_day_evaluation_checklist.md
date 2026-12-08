@@ -32,12 +32,12 @@ Use this with the [blank daily record](five_day_evaluation_record.md) and [evalu
 
 ## Commands and evidence locations
 
-Use the existing reviewed Python environment; no installation is needed for these forms. Follow the detailed commands and model-JSON format in the [protocol](evaluation_protocol.md), but add `--data-dir data/discover-study/live-state` to **every** state-dependent command so technical profiles cannot leak into the study. Pass the same participant-approved `--interests` and `--timezone` on each command.
+Use the existing reviewed Python environment; no installation is needed for these forms. Follow the detailed commands and model-JSON format in the [protocol](evaluation_protocol.md), but add `--data-dir data/discover-study/live-state` to **every** state-dependent command so technical profiles cannot leak into the study. Pass the same participant-approved `--interests` and `--timezone` on each command. Save the approved source configuration at `data/discover-study/sources.json` and pass it explicitly to `refresh`, `serve` and `daily`; omitting `--sources` loads the bundled defaults.
 
 The command sequence is:
 
 ```text
-python -m discover --data-dir data/discover-study/live-state [same profile options] refresh
+python -m discover --data-dir data/discover-study/live-state [same profile options] refresh --sources data/discover-study/sources.json
 python -m discover --data-dir data/discover-study/live-state [same profile options] snapshot --code-commit <full-reviewed-SHA> --output <new-snapshot.json>
 python -m discover --data-dir data/discover-study/live-state [same profile options] comparison-prompt --id <that-snapshot-id>
 python -m discover evaluation-packet <snapshot.json> <actual-model.json> --participant <same-pseudonym> --output <new-observation.json>

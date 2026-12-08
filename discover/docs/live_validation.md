@@ -16,7 +16,7 @@ Eleven items older than 14 days were excluded, and five stories were selected. A
 
 An earlier four-source probe received 67 items and retained 44 eligible candidates. The original Reddit Machine Learning URL returned **HTTP 404** in this environment. The configured YouTube feed returned 15 video-metadata entries; three were recent enough. YouTube metadata was not represented as a transcript.
 
-Default sources are now the two verified news feeds. The original Reddit/YouTube examples remain in `sources.optional.json`; `sources.live-check.json` preserves the four-source diagnostic configuration. Availability is an observation at this time and location, not a future guarantee. The Guardian documents its section feeds in its [official RSS guidance](https://www.theguardian.com/help/feeds).
+At this historical milestone, the default sources were changed to the two verified news feeds; `sources.optional.json` then held the Reddit/YouTube examples and `sources.live-check.json` held the four-source probe. That configuration was superseded: the current optional file contains YouTube metadata only, `sources.retired.json` retains the negative Reddit example, and the current live-check preset has the two default feeds plus YouTube metadata. The observed runs and counts above retain their original scope. Availability is an observation at that time and location, not a future guarantee. The Guardian documents its section feeds in its [official RSS guidance](https://www.theguardian.com/help/feeds).
 
 ## Actual end-to-end checks
 

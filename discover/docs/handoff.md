@@ -1,6 +1,6 @@
 # Leader handoff
 
-Hoon's [English presentation and explanation pack](submission_materials.md) supplies code explanations, evidence-backed development failures, an honest contribution statement, slide copy, speaker notes and a demo runbook. Use it to assemble the team documents while retaining the disclosed evaluation and integration gaps.
+Hoon's [English engineering and contribution materials](submission_materials.md) supply code explanations, evidence-backed development failures, an honest contribution statement and a demo runbook. The PowerPoint, slide copy, speaker notes and presentation-only reviews are preserved in a separate local handoff for delivery to the leader. Use the engineering materials to assemble the team documents while retaining the disclosed evaluation and integration gaps.
 
 Hoon owns Discover, the Track 1 Module B news and social digest. Start with the [pre-PR responsibility audit](pre_pr_review.md), [requirements coverage](requirements.md), and [component README](../README.md). The component is ready for Draft PR review; the complete capstone and human evaluation are not finished.
 
