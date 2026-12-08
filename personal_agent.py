@@ -608,7 +608,7 @@ PAGES = {"/": ("Overview", "▦"), "/calendar": ("Calendar", "◫"), "/inbox": (
 def tarot_panel(day):
     esc = html.escape
     saved = get_daily_tarot(day)
-    heading = "<div class='tarot-heading'><div><span class='eyebrow'>A LITTLE MAGIC IN YOUR DAY</span><h2>Daily Tarot · 今日塔罗</h2></div><small>One card, one moment of reflection</small></div>"
+    heading = "<div class='tarot-heading'><div><span class='eyebrow'>JUST FOR FUN</span><h2>Daily Tarot · 今日塔罗</h2></div><small>Draw again whenever you like</small></div>"
     if saved:
         number, english, chinese, _, symbol = saved["card"]
         reading = saved["reading"]
@@ -619,7 +619,7 @@ def tarot_panel(day):
                 f"<span class='tarot-number'>{number}</span><span class='tarot-symbol' aria-hidden='true'>{esc(symbol)}</span>"
                 f"<span class='tarot-card-name'>{esc(english)}</span><span class='tarot-card-zh'>{esc(chinese)}</span></button>"
                 "<span class='tarot-card tarot-back tarot-redraw-back' aria-hidden='true'><span class='tarot-seal'>✦</span>"
-                "<small>PERSONAL AGENT</small></span><span class='tarot-form-caption'>✧ &nbsp; 点击牌面再抽一张</span>"
+                "<small>DAYBOOK</small></span><span class='tarot-form-caption'>✧ &nbsp; 点击牌面再抽一张</span>"
                 "<span class='tarot-loading-label' role='status' aria-live='polite'></span></form>"
                 f"<div class='tarot-reading'><span class='tarot-kicker'>TODAY'S CARD · {esc(day.isoformat())}</span>"
                 f"<h3>{esc(chinese)} · 今日运势</h3><p class='tarot-overview'>{esc(reading['energy'])}</p>"
@@ -630,13 +630,13 @@ def tarot_panel(day):
     else:
         setup = "<div class='tarot-setup'>请把完整密钥放在项目目录的 API.txt 中，再重启服务。</div>" if not os.environ.get("OPENAI_API_KEY") else ""
         body = ("<div class='tarot-stage'><div class='tarot-copy'><span class='tarot-kicker'>THE CARD AWAITS</span>"
-                "<h3>抽一张，看看今天的宇宙暗示。</h3><p>轻点牌背，抽取属于今天的塔罗牌。AI 会根据牌意，为你写一段温柔的今日运势与反思提示。</p>"
+                "<h3>抽一张今日塔罗牌。</h3><p>轻点牌背。AI 会根据牌义写一段简短解读，也可以再抽一张。</p>"
                 "<span class='tarot-meta'>可重复抽取 · 每次调用 AI · 仅保留最新结果</span>" + setup + "</div>"
                 "<form class='tarot-form' method='post' action='/draw-tarot'>"
                 f"<input type='hidden' name='csrf' value='{CSRF}'><input type='hidden' name='page' value='/calendar'>"
                 "<span class='tarot-ghost tarot-ghost-one' aria-hidden='true'></span><span class='tarot-ghost tarot-ghost-two' aria-hidden='true'></span>"
                 "<button class='tarot-card tarot-back' type='submit' aria-label='抽取今日塔罗牌'><span class='tarot-seal' aria-hidden='true'>✦</span>"
-                "<small>PERSONAL AGENT</small></button><span class='tarot-form-caption'>✧ &nbsp; 点击牌面抽取</span>"
+                "<small>DAYBOOK</small></button><span class='tarot-form-caption'>✧ &nbsp; 点击牌面抽取</span>"
                 "<span class='tarot-loading-label' role='status' aria-live='polite'></span></form></div>")
     return f"<section class='tarot-section' aria-label='Daily Tarot'>{heading}{body}<p class='tarot-disclaimer'>塔罗解读仅供娱乐与自我反思，不是对未来事实的预测，也不构成专业建议。解读只向 AI 发送日期和牌面关键词。</p></section>"
 
@@ -675,9 +675,6 @@ CLOCK_SCRIPT = """<script>
     }
     clock.querySelector('[data-date]').textContent = dateFormat.format(current);
     clock.querySelector('time').dateTime = `${dateKey}T${time.hour}:${time.minute}:${time.second}`;
-    const greeting = Number(time.hour) < 12 ? 'Good morning' : Number(time.hour) < 18 ? 'Good afternoon' : 'Good evening';
-    const greetingEl = document.querySelector('[data-greeting]');
-    if (greetingEl && greetingEl.textContent !== greeting) greetingEl.textContent = greeting;
     clock.style.setProperty('--clock-progress', `${((Number(time.second) + current.getMilliseconds() / 1000) / 60) * 100}%`);
   }
   update();
@@ -759,7 +756,7 @@ def overview_clock(day):
     zone = config()["timezone"]
     esc = html.escape
     return (f"<div class='live-clock' id='overview-clock' data-timezone='{esc(zone, quote=True)}' data-day='{esc(day, quote=True)}' aria-label='Current time in {esc(zone, quote=True)}'>"
-            f"<div class='clock-top'><span>YOUR MOMENT, NOW</span><span class='clock-live'>LIVE</span></div>"
+            f"<div class='clock-top'><span>LOCAL TIME</span><span class='clock-live'>NOW</span></div>"
             f"<div class='clock-face'><time class='clock-digits' datetime='{current.isoformat()}' aria-live='off'>"
             f"<span data-hour>{current:%H}</span><span class='clock-colon'>:</span><span data-minute>{current:%M}</span>"
             f"<span class='clock-seconds' data-second>{current:%S}</span></time><span class='clock-orbit' aria-hidden='true'></span></div>"
@@ -772,17 +769,17 @@ def render(brief, notice="", page="/"):
     day = brief["day"]
     agent = brief.get("agent", {})
     if agent.get("status") == "ready":
-        agent_html = (f"<h2>Agent priority: {esc(agent['priority_title'])}</h2>"
+        agent_html = (f"<h2>Today's focus: {esc(agent['priority_title'])}</h2>"
                       f"<p>{esc(agent['reason'])}</p><p class='priority-step'>↗ {esc(agent['next_step'])}</p>"
-                      f"<p class='priority-meta'>Based on <strong>{esc(agent['source'])}</strong> · A suggestion for you to review</p>")
+                      f"<p class='priority-meta'>From <strong>{esc(agent['source'])}</strong> · Check the source before acting</p>")
     else:
-        messages = {"needs_update": "Click Update to review today's calendar and get a priority recommendation.",
-                    "not_configured": "AI priority is off. Add API.txt beside personal_agent.py.",
-                    "no_data": "No calendar or deadline item is available for the AI to rank.",
-                    "unavailable": "AI priority is temporarily unavailable; your source data is still below."}
-        agent_html = f"<h2>Your day, in focus.</h2><p class='hero-empty'>{esc(messages.get(agent.get('status'), messages['needs_update']))}</p>"
+        messages = {"needs_update": "Select Update to check your calendar and due dates.",
+                    "not_configured": "AI suggestions need an API key in API.txt.",
+                    "no_data": "No events or deadlines to rank today.",
+                    "unavailable": "Couldn't load a suggestion. Your calendar and due dates are still available."}
+        agent_html = f"<h2>Today's focus</h2><p class='hero-empty'>{esc(messages.get(agent.get('status'), messages['needs_update']))}</p>"
     def rows(items, fmt):
-        return "".join(f"<li>{fmt(x)}</li>" for x in items) or "<li class='empty'>Nothing here yet. Your updates will appear here.</li>"
+        return "".join(f"<li>{fmt(x)}</li>" for x in items) or "<li class='empty'>Nothing to show yet.</li>"
     def card_head(title, subtitle, count):
         return f"<div class='card-head'><div><h2>{title}</h2><p>{subtitle}</p></div><span class='card-kicker'>{count}</span></div>"
     events = rows(brief["events"], lambda x: f"<div class='event-row'><time class='event-time'>{esc(iso(x['start']).strftime('%H:%M'))}</time><span class='timeline-dot'></span><div><div class='row-title'>{esc(x['title'])}</div><div class='row-meta'>{esc(x['source'])}</div></div></div>")
@@ -811,7 +808,7 @@ def render(brief, notice="", page="/"):
                 f"{icon}<span class='button-label'>{label}</span></button></form>")
 
     hero = (f"<section class='hero hero-clock-layout' aria-labelledby='agent-heading'><div class='hero-content'><div class='hero-head'>"
-            f"<span class='eyebrow' id='agent-heading'>✦ &nbsp; PERSONAL AGENT INSIGHT</span>"
+            f"<span class='eyebrow' id='agent-heading'>TODAY'S NOTE</span>"
             f"</div>{agent_html}<div class='hero-bottom'><span class='hero-pill'>◫ &nbsp; {len(brief['events'])} calendar events</span>"
             f"<span class='hero-pill'>↗ &nbsp; {len(brief['due'])} deadlines</span><span class='hero-pill'>◷ &nbsp; {len(brief['plan'])} time blocks</span></div></div>"
             f"{overview_clock(day)}</section>")
@@ -833,66 +830,65 @@ def render(brief, notice="", page="/"):
         for path, icon, label, description in links) + "</div>"
 
     if page == "/":
-        hour = now().hour
-        greeting = "Good morning" if hour < 12 else "Good afternoon" if hour < 18 else "Good evening"
-        title, subtitle, eyebrow = f"{greeting}, {name_raw}.", "Your priorities and the places you need, without the clutter.", "YOUR DAILY COMMAND CENTER"
+        today = dt.date.fromisoformat(day)
+        title, subtitle, eyebrow = f"{today:%A}, {today.day} {today:%B}", "Calendar, deadlines, and reading for today.", "TODAY"
         actions = action_form("/update", "Update", True)
         content = hero + stats + link_grid
     elif page == "/calendar":
-        title, subtitle, eyebrow = "Calendar", "A clear view of today's commitments from Apple Calendar.", "YOUR DAY"
+        title, subtitle, eyebrow = "Calendar", "Events from your Apple Calendar.", "CALENDAR"
         actions = action_form("/update", "Update calendar", True)
-        content = banner("Make room for what matters", "Events are read from Apple Calendar. Updating never changes your calendar.", "◫")
+        content = banner("Today on your calendar", "Check events here, then use Schedule to plan around them.", "◫")
         content += "<div class='page-layout'>" + section("Today's timeline", "Events in local time", f"{len(brief['events'])} events", f"<ul class='list'>{events}</ul>")
         content += "<div class='page-stack'>" + section("At a glance", "Your calendar today", "TODAY", f"<div class='mini-stat'><span>Date</span><strong>{esc(display_date)}</strong></div><div class='mini-stat'><span>Events</span><strong>{len(brief['events'])}</strong></div><div class='mini-stat'><span>Available blocks</span><strong>{len(brief['plan'])}</strong></div><a class='side-action' href='/schedule'>View suggested schedule →</a>")
-        content += note("Read-only connection", "The app only reads calendars visible in the macOS Calendar app. Your events remain under your control.") + "</div></div>"
+        content += note("Read-only", "Events come from calendars visible in the macOS Calendar app. This page does not change them.") + "</div></div>"
         content += tarot_panel(dt.date.fromisoformat(day))
     elif page == "/inbox":
-        title, subtitle, eyebrow = "Inbox & deadlines", "Actionable dates extracted from your imported mail.", "YOUR INBOX"
+        title, subtitle, eyebrow = "Inbox & deadlines", "Dates found in your email.", "INBOX"
         actions = action_form("/sync-gmail", "Sync Gmail", True)
-        content = banner("Know what needs attention", "Dates from email are candidates. Check the original message before acting.", "✉")
+        content = banner("Dates from email", "Check the original message before you act on a date.", "✉")
         content += "<div class='page-layout'>" + section("Upcoming deadlines", "Within the next seven days", f"{len(brief['due'])} items", f"<ul class='list'>{due}</ul>")
         content += "<div class='page-stack'>" + section("Mail triage", "Latest imported messages", f"{brief['counts']['mail']} total", mail_table())
         content += note("About Gmail", "Gmail access is optional and read-only. You can also import EML files locally.") + "</div></div>"
     elif page == "/discover":
-        title, subtitle, eyebrow = "Discover", "Signals worth your attention, collected from your feeds.", "YOUR DIGEST"
+        title, subtitle, eyebrow = "Discover", "Recent links from your feeds.", "FEEDS"
         actions = action_form("/refresh", "Refresh feeds", True)
-        content = banner("Stay informed without the noise", "Mark stories Useful or Skip to record your feedback for the digest.", "◇")
+        content = banner("From your feeds", "Mark Useful or Skip as you read.", "◇")
         content += "<div class='page-layout'>" + section("News digest", "Recent stories from configured sources", f"{len(brief['news'])} stories", f"<ul class='list'>{news}</ul>")
-        content += "<div class='page-stack'>" + section("Your signal", "A small, intentional reading queue", "READING", f"<div class='mini-stat'><span>Stories in brief</span><strong>{len(brief['news'])}</strong></div><div class='mini-stat'><span>Feedback</span><strong>Useful / Skip</strong></div><a class='side-action' href='/learning'>Explore learning radar →</a>")
+        content += "<div class='page-stack'>" + section("Reading queue", "Stories and feedback", "READING", f"<div class='mini-stat'><span>Stories</span><strong>{len(brief['news'])}</strong></div><div class='mini-stat'><span>Feedback</span><strong>Useful / Skip</strong></div><a class='side-action' href='/learning'>View papers →</a>")
         content += note("Sources", "The digest uses configured RSS feeds. Source links open in a new tab; feedback stays local.") + "</div></div>"
     elif page == "/learning":
-        title, subtitle, eyebrow = "Learning radar", "A focused reading path for your AI interests.", "YOUR LEARNING"
+        title, subtitle, eyebrow = "Learning radar", "Papers from your arXiv feed.", "PAPERS"
         actions = action_form("/refresh", "Refresh papers", True)
-        content = banner("Learn with a purpose", "Choose one paper, reproduce an idea, then record one limitation.", "✦")
+        content = banner("Papers to read", "Choose one paper and try an idea from it.", "✦")
         content += "<div class='page-layout'>" + section("Recommended papers", "From the arXiv learning feed", f"{len(brief['learning'])} picks", f"<ul class='list'>{learning}</ul>")
-        content += "<div class='page-stack'>" + section("A simple learning loop", "For each paper you choose", "3 STEPS", "<div class='mini-stat'><span>01</span><strong>Read the abstract</strong></div><div class='mini-stat'><span>02</span><strong>Reproduce one idea</strong></div><div class='mini-stat'><span>03</span><strong>Note a limitation</strong></div>")
-        content += note("Tailored to you", f"Current level: {esc(config()['learning_level'])}. Interests are set in your local config file.") + "</div></div>"
+        content += "<div class='page-stack'>" + section("Reading steps", "For a paper you choose", "3 STEPS", "<div class='mini-stat'><span>01</span><strong>Read the abstract</strong></div><div class='mini-stat'><span>02</span><strong>Reproduce one idea</strong></div><div class='mini-stat'><span>03</span><strong>Note a limitation</strong></div>")
+        content += note("Your settings", f"Level: {esc(config()['learning_level'])}. Interests come from your local config file.") + "</div></div>"
     elif page == "/schedule":
-        title, subtitle, eyebrow = "Schedule", "Suggested focus blocks around the commitments you already have.", "YOUR TIME"
+        title, subtitle, eyebrow = "Schedule", "Open time around your calendar events.", "SCHEDULE"
         actions = action_form("/update", "Update plan", True)
-        content = banner("Protect time to do the work", "The planner uses today's events and upcoming deadlines to find open blocks.", "◷")
+        content = banner("Today's open time", "Based on events and upcoming due dates.", "◷")
         content += "<div class='page-layout'>" + section("Suggested time blocks", "Your plan for today", f"{len(brief['plan'])} blocks", f"<ul class='list'>{plan}</ul>")
-        content += "<div class='page-stack'>" + section("Planning context", "What shaped this plan", "TODAY", f"<div class='mini-stat'><span>Calendar events</span><strong>{len(brief['events'])}</strong></div><div class='mini-stat'><span>Upcoming deadlines</span><strong>{len(brief['due'])}</strong></div><div class='mini-stat'><span>Suggested blocks</span><strong>{len(brief['plan'])}</strong></div><a class='side-action' href='/calendar'>Review calendar →</a>")
-        content += note("Suggestions only", "No time blocks are added to Apple Calendar automatically. Review before changing your schedule.") + "</div></div>"
+        content += "<div class='page-stack'>" + section("Used for this plan", "Calendar and due dates", "TODAY", f"<div class='mini-stat'><span>Calendar events</span><strong>{len(brief['events'])}</strong></div><div class='mini-stat'><span>Upcoming deadlines</span><strong>{len(brief['due'])}</strong></div><div class='mini-stat'><span>Suggested blocks</span><strong>{len(brief['plan'])}</strong></div><a class='side-action' href='/calendar'>Review calendar →</a>")
+        content += note("Preview only", "These blocks are suggestions. Nothing is added to Apple Calendar.") + "</div></div>"
     else:
-        title, subtitle, eyebrow = "Life admin", "Small obligations, kept visible before they become urgent.", "YOUR REMINDERS"
+        title, subtitle, eyebrow = "Life admin", "Bills, renewals, and other dates from email.", "REMINDERS"
         actions = action_form("/sync-gmail", "Sync inbox", True)
-        content = banner("Stay ahead of the details", "Renewals and bills are surfaced from mail for your review.", "☼")
+        content = banner("Bills and renewals", "Dates found in email; check the source before acting.", "☼")
         content += "<div class='page-layout'>" + section("Reminders", "Renewals, bills and other notices", f"{len(brief['reminders'])} items", f"<ul class='list'>{reminders}</ul>")
-        content += "<div class='page-stack'>" + section("Busy deadline days", "Dates that overlap with calendar events", f"{len(brief['clashes'])} overlaps", f"<ul class='list'>{clashes}</ul>")
-        content += note("For review", "Dates are extracted from mail and may be incomplete. Verify important notices with their source.") + "</div></div>"
+        content += "<div class='page-stack'>" + section("Overlapping dates", "Deadlines on calendar event days", f"{len(brief['clashes'])} overlaps", f"<ul class='list'>{clashes}</ul>")
+        content += note("Check the source", "Dates found in email may be incomplete. Open the original message for details.") + "</div></div>"
 
     notice_class = "notice error" if notice.startswith(("Action failed:", "抽牌失败：")) else "notice"
     top_date = "" if page == "/" else f"<span class='date-chip'>{esc(display_date)}</span>"
     page_script = CLOCK_SCRIPT if page == "/" else TAROT_SCRIPT if page == "/calendar" else ""
-    heading_html = f"<span data-greeting>{greeting}</span>, {name}." if page == "/" else esc(title)
+    heading_html = esc(title)
     folio = f"{list(PAGES).index(page) + 1:02d} / {len(PAGES):02d}"
-    return f"""<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><meta name='theme-color' content='#111c31'><title>{esc(page_name)} · Personal Agent</title><style>{STYLE}</style></head><body>
+    return f"""<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><meta name='theme-color' content='#315d57'><title>{esc(page_name)} · Daybook</title><style>{STYLE}</style></head><body>
 <div class='app'><aside class='sidebar' aria-label='Notebook bookmarks'><div class='bookmark-nav'><p class='nav-label'>BOOKMARKS</p><nav class='nav' aria-label='Notebook pages'>{nav}</nav></div></aside>
-<main class='main'><header class='topbar'><a class='brand' href='/'><span class='brand-mark' aria-hidden='true'>✦</span><span class='brand-name'>personal<span class='brand-accent'>.agent</span></span></a><div class='breadcrumb'><span class='folio'>PAGE {folio}</span><span aria-hidden='true'>·</span><strong>{esc(page_name)}</strong></div><div class='top-actions'>{top_date}<span class='avatar' aria-label='User {name}'>{name[:1].upper()}</span></div></header>
+<main class='main'><header class='topbar'><a class='brand' href='/'><span class='brand-mark' aria-hidden='true'>✎</span><span class='brand-name'>day<span class='brand-accent'>book</span></span></a><div class='breadcrumb'><span class='folio'>PAGE {folio}</span><span aria-hidden='true'>·</span><strong>{esc(page_name)}</strong></div><div class='top-actions'>{top_date}<span class='avatar' aria-label='User {name}'>{name[:1].upper()}</span></div></header>
 <div class='intro'><div><div class='eyebrow'>{eyebrow}</div><h1>{heading_html}</h1><p>{subtitle}</p></div><div class='button-row'>{actions}</div></div>
 <p class='{notice_class}' role='status' aria-live='polite'>{esc(notice)}</p>{content}
-<footer class='footer'><span>Personal Agent · A local-first daily workspace</span><span>Calendar and Gmail access are read-only · Mail dates are candidates to review</span></footer></main></div>{page_script}</body></html>"""
+<footer class='footer'><span>Daybook · Your notes for today</span><span>Calendar and Gmail are read-only · Check dates against their source</span></footer></main></div>{page_script}</body></html>"""
 
 
 def mail_table():

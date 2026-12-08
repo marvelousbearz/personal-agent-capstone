@@ -103,7 +103,7 @@ class CoreTests(unittest.TestCase):
                     second = agent.build_brief(dt.date(2026, 12, 4))
                 self.assertEqual(model.call_count, 1)
                 self.assertEqual(second["agent"], first["agent"])
-                self.assertIn("Agent priority:", agent.render(second))
+                self.assertIn("Today's focus:", agent.render(second))
 
     def test_workspace_pages_have_separate_content_and_actions(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -117,12 +117,14 @@ class CoreTests(unittest.TestCase):
                 self.assertEqual(overview.count("class='bookmark-no'"), len(agent.PAGES))
                 self.assertIn("id='overview-clock'", overview)
                 self.assertIn("data-timezone='Asia/Singapore'", overview)
-                self.assertIn("data-greeting", overview)
+                self.assertIn("Friday, 4 December", overview)
+                self.assertNotIn("data-greeting", overview)
                 self.assertNotIn("Today's timeline", overview)
                 for page, (label, _) in agent.PAGES.items():
                     with self.subTest(page=page):
                         markup = agent.render(brief, page=page)
-                        self.assertIn(f"<title>{html.escape(label)} · Personal Agent</title>", markup)
+                        self.assertIn(f"<title>{html.escape(label)} · Daybook</title>", markup)
+                        self.assertIn("class='brand-name'>day<span class='brand-accent'>book</span>", markup)
                         self.assertEqual(markup.count("aria-current='page'"), 1)
                         self.assertIn(f"name='page' value='{page}'", markup)
                 self.assertIn("Today's timeline", agent.render(brief, page="/calendar"))
