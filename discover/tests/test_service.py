@@ -1,0 +1,341 @@
+"""State/ranking acceptance tests using temporary files and fake network input."""
+
+import datetime as dt
+import hashlib
+import json
+import sqlite3
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import patch
+from zoneinfo import ZoneInfoNotFoundError
+
+from discover.contracts import Article, RefreshBatch, Source, SourceStatus
+from discover.service import DiscoverService, resolve_timezone
+
+
+UTC = dt.timezone.utc
+AS_OF = dt.datetime(2026, 12, 9, 0, 0, tzinfo=UTC)
+SOURCE = Source("example", "https://example.com/feed", "Example News")
+FEED = b"""<rss version="2.0"><channel><title>Example News</title><item>
+<title>Evaluation methods for reliable agents</title><link>https://example.com/fresh</link>
+<pubDate>Tue, 08 Dec 2026 23:00:00 GMT</pubDate>
+<description>A useful update on tests for agents.</description></item></channel></rss>"""
+
+
+def article(identifier, *, title=None, source="example", age_hours=1, stamp=AS_OF,
+            excerpt="Source evidence for this update."):
+    title = title or f"News report {identifier}"
+    return Article(identifier, title, f"https://example.com/story/{identifier}", source,
+                   f"{source.title()} News", f"https://example.com/feeds/{source}",
+                   (stamp - dt.timedelta(hours=age_hours)).isoformat(), stamp.isoformat(),
+                   excerpt, hashlib.sha256((title + excerpt).encode()).hexdigest(),
+                   provenance=(f"https://example.com/feeds/{source}",))
+
+
+class DiscoverStateTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name) / "uncreated"
+        self.service = DiscoverService(self.root, interests=("evaluation", "AI agents"))
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def seed(self, articles, as_of=AS_OF):
+        self.service.ingest(RefreshBatch(articles=articles), as_of)
+        return self.service.generate_digest(as_of)
+
+    def test_first_read_and_not_due_tick_create_nothing(self):
+        self.assertEqual(self.service.get_discover_view(AS_OF)["status"], "empty")
+        self.assertIsNone(self.service.get_snapshot())
+        self.assertIsNone(self.service.get_article("missing"))
+        self.assertEqual(self.service.legacy_news(AS_OF), [])
+        result = self.service.tick([SOURCE], AS_OF - dt.timedelta(hours=1), fetcher=lambda _: self.fail("Fetched before due"))
+        self.assertEqual(result["status"], "not_due")
+        self.assertFalse(self.root.exists())
+
+    def test_getters_are_read_only_after_initialisation(self):
+        snapshot = self.seed([article("a")])
+        before = {path.name: path.read_bytes() for path in self.root.iterdir()}
+        for _ in range(3):
+            self.service.get_discover_view(AS_OF)
+            self.service.get_snapshot(snapshot["snapshot_id"])
+            self.service.get_article("a")
+            self.service.legacy_news(AS_OF)
+        after = {path.name: path.read_bytes() for path in self.root.iterdir()}
+        self.assertEqual(before, after)
+
+    def test_sparse_digest_is_honest_and_snapshot_evidence_is_complete(self):
+        snapshot = self.seed([article("a"), article("b")])
+        self.assertEqual(len(snapshot["items"]), 2)
+        self.assertEqual(len(snapshot["generic_items"]), 2)
+        self.assertEqual(len(snapshot["candidates"]), 2)
+        self.assertEqual(snapshot["comparison_kind"], "first_run")
+        self.assertTrue(all(row["change"] == "first_run" for row in snapshot["items"]))
+        self.assertIn("Fewer than five", snapshot["message"])
+        self.assertEqual(snapshot["timezone"], "Asia/Singapore")
+        self.assertTrue(snapshot["algorithm_version"])
+        self.assertTrue(snapshot["profile_version"])
+        self.assertEqual(self.service.get_snapshot(snapshot["snapshot_id"]), snapshot)
+
+    def test_full_pool_beyond_one_hundred_is_ranked(self):
+        inputs = [article(f"old-{i:03d}", age_hours=72) for i in range(150)]
+        inputs += [article("z-newest", title="New evaluation release", age_hours=0)]
+        snapshot = self.seed(inputs)
+        self.assertEqual(len(snapshot["candidates"]), 151)
+        self.assertEqual(snapshot["items"][0]["id"], "z-newest")
+        self.assertEqual(snapshot["generic_items"][0]["id"], "z-newest")
+
+    def test_invalid_future_and_stale_dates_are_excluded_with_evidence(self):
+        items = [article("valid"), replace(article("invalid"), published_at="not-a-date"),
+                 replace(article("naive"), published_at="2026-12-08T20:00:00"),
+                 replace(article("undated"), published_at=None), article("future", age_hours=-1),
+                 article("old", age_hours=15 * 24),
+                 replace(article("future-fetch"), fetched_at=(AS_OF + dt.timedelta(minutes=1)).isoformat())]
+        snapshot = self.seed(items)
+        self.assertEqual([item["id"] for item in snapshot["items"]], ["valid"])
+        self.assertEqual(len(snapshot["excluded_candidates"]), 6)
+        self.assertTrue(all(item["exclusion_reason"] for item in snapshot["excluded_candidates"]))
+        self.assertEqual(snapshot["excluded_count"], 6)
+        self.assertEqual(snapshot["exclusion_counts"]["missing_or_invalid_publication_time"], 3)
+        self.assertIn("6 candidate(s) were excluded", self.service.get_discover_view(AS_OF)["message"])
+
+    def test_conservative_duplicates_preserve_distinct_headlines(self):
+        first = article("one", title="Agent evaluation results", excerpt="The full first result.")
+        duplicate = replace(first, id="copy", url="https://example.com/story/copy")
+        distinct = article("different", title="Agent evaluation results", excerpt="A genuinely separate result.")
+        snapshot = self.seed([first, duplicate, distinct])
+        self.assertEqual(len(snapshot["items"]), 2)
+        self.assertIn("different", {item["id"] for item in snapshot["items"]})
+        self.assertEqual(snapshot["excluded_candidates"][0]["exclusion_reason"], "conservative_duplicate")
+
+    def test_changes_use_previous_local_date_and_content_hash(self):
+        initial = self.seed([article("a")])
+        tomorrow = AS_OF + dt.timedelta(days=1)
+        changed = article("a", stamp=tomorrow, excerpt="A newly changed source excerpt.")
+        self.service.ingest(RefreshBatch(articles=[changed, article("b", stamp=tomorrow)]), tomorrow)
+        second = self.service.generate_digest(tomorrow)
+        self.assertEqual(second["comparison_kind"], "yesterday")
+        self.assertEqual(second["previous_day"], initial["day"])
+        self.assertEqual(second["previous_items"], initial["items"])
+        self.assertEqual({item["id"]: item["change"] for item in second["items"]}, {"a": "updated", "b": "new"})
+        later = self.service.generate_digest(tomorrow + dt.timedelta(days=2))
+        self.assertEqual(later["comparison_kind"], "previous_available")
+        self.assertIn(second["day"], later["comparison_label"])
+        self.assertNotIn("yesterday", later["comparison_label"])
+
+    def test_feedback_actions_are_distinct_idempotent_and_reversible(self):
+        snap = self.seed([article("a"), article("b")])
+        sid = snap["snapshot_id"]
+        opened = self.service.record_feedback("a", "open", sid, AS_OF, "open-1")
+        self.assertIsNone(opened["feedback"])
+        self.assertTrue(opened["opened"])
+        self.assertEqual(opened["url"], article("a").url)
+        repeated = self.service.record_feedback("a", "open", sid, AS_OF, "open-1")
+        self.assertTrue(repeated["idempotent"])
+        with self.assertRaises(ValueError):
+            self.service.record_feedback("a", "skip", sid, AS_OF, "open-1")
+        self.service.record_feedback("a", "useful", sid, AS_OF, "useful-1")
+        self.service.record_feedback("a", "skip", sid, AS_OF, "skip-1")
+        view = self.service.get_discover_view(AS_OF)
+        self.assertEqual(view["undo_story_id"], "a")
+        self.assertNotIn("a", {item["id"] for item in view["items"]})
+        restored = self.service.record_feedback("a", "undo", sid, AS_OF, "undo-1")
+        self.assertEqual(restored["feedback"], "useful")
+        self.assertTrue(restored["opened"])
+        self.assertIn("a", {item["id"] for item in self.service.get_discover_view(AS_OF)["items"]})
+        self.assertIsNone(self.service.get_discover_view(AS_OF)["undo_story_id"])
+
+    def test_feedback_cannot_rewrite_snapshots_or_accept_unrelated_story(self):
+        snapshot = self.seed([article("a")])
+        original = json.dumps(self.service.get_snapshot(snapshot["snapshot_id"]), sort_keys=True)
+        with self.assertRaises(ValueError):
+            self.service.record_feedback("missing", "useful", snapshot["snapshot_id"], AS_OF)
+        with self.assertRaises(ValueError):
+            self.service.record_feedback("a", "useful", "missing", AS_OF)
+        with self.assertRaises(ValueError):
+            self.service.record_feedback("a", "useful", snapshot["snapshot_id"], AS_OF - dt.timedelta(seconds=1))
+        self.service.record_feedback("a", "useful", snapshot["snapshot_id"], AS_OF)
+        newer = self.service.generate_digest(AS_OF)
+        self.assertNotEqual(newer["snapshot_id"], snapshot["snapshot_id"])
+        self.assertEqual(original, json.dumps(self.service.get_snapshot(snapshot["snapshot_id"]), sort_keys=True))
+
+    def test_repeated_same_rating_does_not_require_multiple_undo_actions(self):
+        snapshot = self.seed([article("a")])
+        sid = snapshot["snapshot_id"]
+        self.service.record_feedback("a", "useful", sid, AS_OF, "first")
+        self.service.record_feedback("a", "useful", sid, AS_OF, "second")
+        undone = self.service.record_feedback("a", "undo", sid, AS_OF, "undo")
+        self.assertIsNone(undone["feedback"])
+
+    def test_credential_and_private_destinations_are_not_accepted(self):
+        for url in ("https://user:password@example.com/story", "http://127.0.0.1/",
+                    "https://example.com/story?api_key=placeholder", "https://example.com/%0d%0aheader"):
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                self.service.ingest(RefreshBatch(articles=[replace(article("a"), url=url)]), AS_OF)
+
+    def test_feedback_changes_future_source_and_topic_ranking_with_caps(self):
+        seeds = [article(f"seed-{i}", title=f"Evaluation seed {i}", source="preferred") for i in range(5)]
+        snapshot = self.seed(seeds)
+        for item in snapshot["items"]:
+            self.service.record_feedback(item["id"], "useful", snapshot["snapshot_id"], AS_OF)
+        self.service.ingest(RefreshBatch(articles=[article("z-preferred", source="preferred"),
+                            article("a-neutral", source="neutral"),
+                            article("z-topic", source="neutral", title="New evaluation method")]), AS_OF)
+        snapshot = self.service.generate_digest(AS_OF)
+        scores = {item["id"]: item["score"] for item in snapshot["candidates"]}
+        self.assertGreater(scores["z-preferred"], scores["a-neutral"])
+        self.assertGreater(scores["z-topic"], scores["a-neutral"])
+        self.assertEqual(snapshot["profile"]["source_weights"]["preferred"], 4.0)
+        self.assertEqual(snapshot["profile"]["topic_weights"]["evaluation"], 3.0)
+
+    def test_skipped_story_can_be_undone_after_a_new_revision(self):
+        first = self.seed([article("a"), article("b")])
+        self.service.record_feedback("a", "skip", first["snapshot_id"], AS_OF)
+        second = self.service.generate_digest(AS_OF)
+        self.assertNotIn("a", {item["id"] for item in second["items"]})
+        self.assertEqual(self.service.get_discover_view(AS_OF)["undo_story_id"], "a")
+        self.service.record_feedback("a", "undo", second["snapshot_id"], AS_OF)
+        third = self.service.generate_digest(AS_OF)
+        self.assertIn("a", {item["id"] for item in third["items"]})
+
+    def test_all_source_failure_retains_snapshot_and_reports_fresh_health(self):
+        good = self.seed([article("a")])
+        later = AS_OF + dt.timedelta(minutes=2)
+        bad = RefreshBatch(statuses=[SourceStatus("example", "Example News", SOURCE.url, "error", later.isoformat(), message="Failure at https://user:password@example.com/feed sk-placeholder")])
+        self.service.ingest(bad, later)
+        retained = self.service.generate_digest(later)
+        self.assertEqual(retained["snapshot_id"], good["snapshot_id"])
+        self.assertTrue(retained["retained"])
+        view = self.service.get_discover_view(later)
+        self.assertEqual(view["status"], "stale")
+        self.assertEqual(view["sources"][0]["status"], "error")
+        self.assertEqual(view["sources"][0]["last_success_at"], AS_OF.isoformat())
+        self.assertNotIn("password", json.dumps(view))
+        self.assertNotIn("sk-placeholder", json.dumps(view))
+        self.assertEqual(len(view["items"]), 1)
+
+    def test_partial_failure_and_empty_success_are_not_all_failed(self):
+        statuses = [SourceStatus("good", "Good News", "https://example.com/good", "empty", AS_OF.isoformat()),
+                    SourceStatus("bad", "Bad News", "https://example.com/bad", "error", AS_OF.isoformat())]
+        result = self.service.ingest(RefreshBatch(statuses=statuses), AS_OF)
+        self.assertEqual(result["status"], "partial")
+        snapshot = self.service.generate_digest(AS_OF)
+        self.assertEqual(snapshot["status"], "ready")
+        self.assertEqual(snapshot["items"], [])
+        self.assertEqual(len(snapshot["sources"]), 2)
+
+    def test_manual_digest_does_not_complete_scheduler_and_tick_is_once_daily(self):
+        before = AS_OF - dt.timedelta(hours=1)
+        self.seed([article("a", stamp=before)], before)
+        due = AS_OF - dt.timedelta(minutes=30)
+        calls = []
+        def fetch(source):
+            calls.append(source.id)
+            return FEED
+        result = self.service.tick([SOURCE], due, fetcher=fetch)
+        self.assertEqual(result["status"], "generated")
+        again = self.service.tick([SOURCE], due + dt.timedelta(minutes=1), fetcher=fetch)
+        self.assertEqual(again["status"], "already_completed")
+        self.assertEqual(calls, [SOURCE.id])
+        self.assertEqual(self.service.get_snapshot(result["snapshot_id"])["trigger"], "scheduled")
+
+    def test_failed_schedule_retries_and_does_not_claim_completion(self):
+        due = AS_OF - dt.timedelta(minutes=30)
+        def failed(_):
+            raise OSError("Synthetic transport failure")
+        self.assertEqual(self.service.tick([SOURCE], due, fetcher=failed)["status"], "failed")
+        self.assertEqual(self.service.tick([SOURCE], due + dt.timedelta(minutes=1), fetcher=lambda _: self.fail("Early retry"))["status"], "retry_wait")
+        result = self.service.tick([SOURCE], due + dt.timedelta(minutes=5), fetcher=lambda _: FEED)
+        self.assertEqual(result["status"], "generated")
+
+    def test_expired_scheduler_cannot_overwrite_winner_or_generate_extra_snapshot(self):
+        for outer_succeeds in (False, True):
+            with self.subTest(outer_succeeds=outer_succeeds):
+                service = DiscoverService(Path(self.temp.name) / f"race-{outer_succeeds}")
+                due = AS_OF - dt.timedelta(minutes=30)
+                refresh = service.refresh_sources
+                winner = {}
+                first_call = True
+                def overlap(sources, stamp, fetcher=None, **kwargs):
+                    nonlocal first_call
+                    if first_call:
+                        first_call = False
+                        winner.update(service.tick(sources, due + dt.timedelta(minutes=6), fetcher=lambda _: FEED))
+                        if outer_succeeds:
+                            return {"successful_sources": 1}
+                        raise RuntimeError("Expired older refresh failed after the winner completed")
+                    return refresh(sources, stamp, fetcher, **kwargs)
+                with patch.object(service, "refresh_sources", side_effect=overlap):
+                    older = service.tick([SOURCE], due, fetcher=lambda _: FEED)
+                self.assertEqual(winner["status"], "generated")
+                self.assertEqual(older["status"], "superseded")
+                final = service.tick([SOURCE], due + dt.timedelta(minutes=7), fetcher=lambda _: self.fail("Winner completion was lost"))
+                self.assertEqual(final["status"], "already_completed")
+                self.assertEqual(final["snapshot_id"], winner["snapshot_id"])
+                con = sqlite3.connect(service.path)
+                try:
+                    self.assertEqual(con.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0], 1)
+                finally:
+                    con.close()
+
+    def test_expired_scheduler_cannot_ingest_old_results(self):
+        due = AS_OF - dt.timedelta(minutes=30)
+        self.root.mkdir()
+        con = self.service._write()
+        with con:
+            con.execute("INSERT INTO scheduled_runs VALUES (?,?,?,?,?,?)", (self.service._day(due), "complete", due.isoformat(), "winner", "", "new-token"))
+        con.close()
+        result = self.service.ingest(RefreshBatch(articles=[article("stale", stamp=due)]), due,
+                                     _lease=(self.service._day(due), "expired-token"))
+        self.assertEqual(result["status"], "superseded")
+        self.assertIsNone(self.service.get_article("stale"))
+
+    def test_replay_provenance_is_frozen_and_survives_later_normal_generation(self):
+        first = self.seed([article("a")])
+        self.assertFalse(first["replay"])
+        replay = self.service.generate_digest(AS_OF, replay=True)
+        self.assertTrue(replay["replay"])
+        later = self.service.generate_digest(AS_OF + dt.timedelta(minutes=1))
+        self.assertTrue(later["replay"])
+        self.assertFalse(self.service.get_snapshot(first["snapshot_id"])["replay"])
+        self.assertTrue(self.service.get_snapshot(replay["snapshot_id"])["replay"])
+
+    def test_import_and_refresh_replay_provenance_reaches_generated_snapshot(self):
+        self.service.ingest(RefreshBatch(articles=[article("a")]), AS_OF, replay=True)
+        self.assertTrue(self.service.generate_digest(AS_OF, trigger="import")["replay"])
+        other = DiscoverService(Path(self.temp.name) / "replay-refresh")
+        other.refresh_sources([SOURCE], AS_OF, fetcher=lambda _: FEED, replay=True)
+        self.assertTrue(other.generate_digest(AS_OF)["replay"])
+        scheduled = DiscoverService(Path(self.temp.name) / "replay-scheduled")
+        tick = scheduled.tick([SOURCE], AS_OF, fetcher=lambda _: FEED, replay=True)
+        self.assertEqual(tick["status"], "generated")
+        self.assertTrue(scheduled.get_snapshot(tick["snapshot_id"])["replay"])
+
+    def test_bad_reference_times_zones_and_urls_are_rejected(self):
+        with self.assertRaises(ValueError):
+            self.service.get_discover_view(dt.datetime(2026, 12, 9))
+        with self.assertRaises(ValueError):
+            self.service.tick([], AS_OF, brief_time="7:30")
+        with self.assertRaises(ValueError):
+            self.seed([replace(article("a"), url="javascript:alert(1)")])
+        with patch("discover.service.ZoneInfo", side_effect=ZoneInfoNotFoundError):
+            zone = resolve_timezone("Asia/Singapore")
+            self.assertEqual(AS_OF.astimezone(zone).hour, 8)
+            with self.assertRaisesRegex(ValueError, "no UTC fallback"):
+                resolve_timezone("America/New_York")
+
+    def test_rank_and_baseline_are_deterministic_under_reordered_input(self):
+        records = [article("a", title="Evaluation study"), article("b", age_hours=0), article("c", age_hours=4)]
+        first = self.seed(records)
+        other = DiscoverService(Path(self.temp.name) / "other", interests=("evaluation", "AI agents"))
+        other.ingest(RefreshBatch(articles=list(reversed(records))), AS_OF)
+        second = other.generate_digest(AS_OF)
+        self.assertEqual(first["items"], second["items"])
+        self.assertEqual(first["generic_items"], second["generic_items"])
+
+
+if __name__ == "__main__":
+    unittest.main()
