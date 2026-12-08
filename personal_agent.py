@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import calendar as month_calendar
 import datetime as dt
 import email
 import email.utils
@@ -95,6 +96,7 @@ def db():
     con.row_factory = sqlite3.Row
     con.executescript("""
     create table if not exists events(id text primary key,title text,start text,end text,source text);
+    create table if not exists calendar_syncs(month text primary key,synced_at text not null);
     create table if not exists mail(id text primary key,sender text,subject text,body text,received text,source text);
     create table if not exists stories(id text primary key,title text,url text,published text,source text,summary text,kind text);
     create table if not exists feedback(id text primary key,choice text,at text);
@@ -301,11 +303,30 @@ def sync_qq_mail(address, authorization_code=""):
     return f"Synced {len(rows)} recent QQ emails (read-only)."
 
 
-def sync_apple_calendar():
+def calendar_month_start(value=None):
+    if value is None:
+        return now().date().replace(day=1)
+    if isinstance(value, dt.date):
+        return value.replace(day=1)
+    if not re.fullmatch(r"20\d{2}-(0[1-9]|1[0-2])", str(value)):
+        raise ValueError("Invalid calendar month.")
+    return dt.date.fromisoformat(str(value) + "-01")
+
+
+def next_calendar_month(first):
+    return (first.replace(day=28) + dt.timedelta(days=4)).replace(day=1)
+
+
+def sync_apple_calendar(month=None):
     if sys.platform != "darwin":
         raise RuntimeError("Apple Calendar sync requires macOS; use import-ics elsewhere")
-    start = now().replace(hour=0, minute=0, second=0, microsecond=0)
-    end = start + dt.timedelta(days=8)
+    first = calendar_month_start(month)
+    zone = ZoneInfo(config()["timezone"])
+    start = dt.datetime.combine(first, dt.time.min, zone)
+    end_day = next_calendar_month(first)
+    if first == now().date().replace(day=1):
+        end_day = max(end_day, now().date() + dt.timedelta(days=8))
+    end = dt.datetime.combine(end_day, dt.time.min, zone)
     cmd = ["osascript", "-l", "JavaScript", str(ROOT / "apple_calendar.js"), start.isoformat(), end.isoformat()]
     result = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
     if result.returncode:
@@ -323,9 +344,12 @@ def sync_apple_calendar():
         prepared.append(("apple-"+event_id, str(item["title"])[:500], item["start"], item["end"], "Apple Calendar: "+str(item["calendar"])[:100]))
     con = db()
     with con:
-        con.execute("delete from events where source like 'Apple Calendar:%'")
+        stale_ids = [row["id"] for row in con.execute("select id,start,end from events where source like 'Apple Calendar:%'")
+                     if iso(row["start"]) < end and iso(row["end"]) > start]
+        con.executemany("delete from events where id=?", ((value,) for value in stale_ids))
         con.execute("delete from events where source='demo'")
         con.executemany("insert into events values(?,?,?,?,?)", prepared)
+        con.execute("insert or replace into calendar_syncs values(?,?)", (first.strftime("%Y-%m"), now().isoformat()))
     con.close()
     return f"Synced {len(prepared)} Apple Calendar events (read-only)."
 
@@ -691,6 +715,9 @@ body{background:radial-gradient(circle at 50% -12%,#f7f0e2 0,#e7dac3 52%,#d8c8ad
 @media(max-width:600px){.app{padding:0}.sidebar{padding:8px 10px 6px}.nav-label{display:none!important}.main{min-height:calc(100vh - 64px);padding:0 18px 22px 30px;border-radius:0;border-left:0;border-right:0}.main:after{width:15px}.topbar{height:67px}.topbar .brand{font-size:15px}.brand-mark{width:30px;height:30px}.top-actions{gap:5px}.date-chip{display:none}.intro{padding:24px 0 19px;align-items:start}.intro h1{font-size:clamp(29px,8vw,39px)}.overview-links{grid-template-columns:1fr}.workspace-link{min-height:65px}.footer{display:block}}
 
 .mail-dialog{width:min(440px,calc(100vw - 32px));border:1px solid #d9cbb3;border-radius:18px;padding:0;background:#fffaf0;color:#31483e;box-shadow:0 25px 80px #172d2670}.mail-dialog::backdrop{background:#14251dcc;backdrop-filter:blur(4px)}.mail-dialog-inner{padding:27px 28px 25px}.mail-dialog-head{display:flex;justify-content:space-between;align-items:start;gap:14px}.mail-dialog h2{font:normal 29px Georgia,serif;letter-spacing:-.035em;margin:5px 0 8px}.mail-dialog p{font-size:13px;color:#766d5c;line-height:1.6;margin:0 0 20px}.mail-dialog label{display:block;font-size:11px;font-weight:750;letter-spacing:.04em;margin:14px 0 6px}.mail-dialog input{display:block;width:100%;height:44px;padding:0 12px;border:1px solid #cdbf9f;border-radius:9px;background:#fff;color:#233d32;font:14px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}.mail-dialog input:focus-visible{outline:3px solid #a8c5aa;outline-offset:2px}.mail-dialog .dialog-actions{display:flex;justify-content:flex-end;gap:9px;margin-top:22px}.mail-dialog .dialog-hint{font-size:11px;color:#887d69;margin:9px 0 0}.mail-dialog .dialog-hint a{text-decoration:underline}.dialog-close{background:none;border:0;color:#7f7565;font-size:25px;line-height:1;padding:0 2px}.mail-account{display:block;font-size:11px;color:#607465;margin-top:7px}
+.month-card{margin-bottom:18px;padding:25px 27px 18px;border:1px solid #e1d5c1;border-radius:17px;background:#fffdf8;box-shadow:0 9px 25px #6a5c4510}.month-toolbar{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-bottom:22px}.month-toolbar h2{margin:5px 0 2px;font:normal clamp(28px,3vw,38px) Georgia,serif;letter-spacing:-.04em;color:#2f4f43}.month-toolbar p{margin:0;color:#887e6d;font-size:11px}.month-controls{display:flex;align-items:center;gap:6px}.month-controls a{display:grid;place-items:center;min-width:34px;height:34px;padding:0 9px;border:1px solid #dfd3bd;border-radius:9px;background:#faf4e8;color:#456557;font-size:15px;font-weight:700}.month-controls a:hover{background:#e7eadf;text-decoration:none}.month-controls .month-today-link{font-size:11px}.calendar-weekdays,.calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}.calendar-weekdays{margin-bottom:7px;color:#9a8e79;text-align:center;font-size:10px;font-weight:800;letter-spacing:.13em}.calendar-grid{border-top:1px solid #e7dfd0;border-left:1px solid #e7dfd0;border-radius:10px;overflow:hidden}.calendar-day{display:flex;flex-direction:column;align-items:flex-start;gap:5px;min-width:0;min-height:91px;padding:10px;border-right:1px solid #e7dfd0;border-bottom:1px solid #e7dfd0;background:#fffdf8;transition:background .18s,box-shadow .18s}.calendar-day:hover{background:#f5f2e8;text-decoration:none}.calendar-day.is-outside{background:#f9f6ef;color:#b3a995}.calendar-day.is-selected{background:#edf3e9;box-shadow:inset 0 0 0 2px #7c9d86}.calendar-day.is-today{background:#faf1da}.calendar-day.is-today.is-selected{background:#f2edcf}.calendar-day-number{display:grid;place-items:center;width:27px;height:27px;border-radius:50%;font-size:12px;font-weight:750;color:#526359}.is-today .calendar-day-number{background:#b9894b;color:#fff;box-shadow:0 2px 8px #a4743b50}.calendar-event{display:block;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-left:3px solid #5c8b76;background:#eef3e9;padding:4px 6px;color:#36584b;font-size:10px;font-weight:700}.calendar-more{font-size:10px;color:#7c7568}.calendar-day-quiet{color:#c5bba8;font-size:15px;line-height:1}.calendar-legend{display:flex;justify-content:flex-end;gap:18px;margin-top:12px;color:#918773;font-size:10px}.calendar-legend span{display:inline-flex;align-items:center;gap:6px}.calendar-legend i{width:9px;height:9px;border-radius:50%;display:inline-block}.today-swatch{background:#b9894b}.event-swatch{background:#5c8b76}.selected-day-list .event-row{min-height:66px}
+@media(max-width:700px){.month-card{padding:18px 12px 14px}.month-toolbar{margin:0 5px 17px}.month-toolbar h2{font-size:29px}.calendar-day{min-height:65px;padding:5px 4px;gap:2px}.calendar-day-number{width:25px;height:25px}.calendar-event{font-size:0;width:7px;height:7px;border:0;border-radius:50%;padding:0;margin-left:9px;background:#5c8b76}.calendar-more{display:none}.calendar-day-quiet{display:none}.calendar-weekdays{font-size:9px;letter-spacing:0}}
+@media(max-width:420px){.month-toolbar{align-items:flex-start}.month-toolbar h2{font-size:25px}.month-controls a{min-width:28px;height:30px;padding:0 6px}.calendar-day{min-height:55px}.calendar-day-number{width:22px;height:22px;font-size:11px}.calendar-event{margin-left:8px}}
 
 """
 
@@ -859,7 +886,76 @@ def overview_clock(day):
             f"<div class='clock-zone'>{esc(zone)}</div></div>")
 
 
-def render(brief, notice="", page="/"):
+def calendar_month_view(today, month=None, day=None):
+    """Render a month grid from imported events; highlight today and the chosen day."""
+    try:
+        first = calendar_month_start(month)
+    except ValueError:
+        first = today.replace(day=1)
+    next_first = next_calendar_month(first)
+    previous = first - dt.timedelta(days=1)
+    selected = today if first.year == today.year and first.month == today.month else first
+    if day:
+        try:
+            choice = dt.date.fromisoformat(day)
+            if choice.year == first.year and choice.month == first.month:
+                selected = choice
+        except ValueError:
+            pass
+    month_key = first.strftime("%Y-%m")
+    con = db()
+    stored = [dict(row) for row in con.execute("select * from events where source!='demo'")]
+    synced = con.execute("select synced_at from calendar_syncs where month=?", (month_key,)).fetchone()
+    con.close()
+    by_day = {}
+    month_end = next_first - dt.timedelta(days=1)
+    for item in stored:
+        try:
+            starts, ends = iso(item["start"]), iso(item["end"])
+        except (ValueError, TypeError):
+            continue
+        if ends <= starts:
+            continue
+        current = max(starts.date(), first)
+        last = min((ends - dt.timedelta(microseconds=1)).date(), month_end)
+        while current <= last:
+            by_day.setdefault(current, []).append(item)
+            current += dt.timedelta(days=1)
+    for items in by_day.values():
+        items.sort(key=lambda item: iso(item["start"]))
+    esc = html.escape
+    weekdays = "".join(f"<span>{label}</span>" for label in ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"))
+    cells = []
+    for week in month_calendar.Calendar(firstweekday=0).monthdatescalendar(first.year, first.month):
+        for date in week:
+            inside = date.month == first.month
+            items = by_day.get(date, []) if inside else []
+            classes = "calendar-day"
+            if not inside: classes += " is-outside"
+            if date == today: classes += " is-today"
+            if date == selected: classes += " is-selected"
+            target = f"/calendar?month={date:%Y-%m}&day={date.isoformat()}"
+            label = f"{date:%A}, {date.day} {date:%B %Y}; {len(items)} {'event' if len(items) == 1 else 'events'}"
+            preview = f"<span class='calendar-event'>{esc(items[0]['title'])}</span>" if items else "<span class='calendar-day-quiet' aria-hidden='true'>·</span>"
+            more = f"<span class='calendar-more'>+{len(items)-1} more</span>" if len(items) > 1 else ""
+            cells.append(f"<a class='{classes}' href='{target}' aria-label='{esc(label, quote=True)}'"
+                         + (" aria-current='date'" if date == today else "")
+                         + f"><span class='calendar-day-number'>{date.day}</span>{preview}{more}</a>")
+    sync_text = ("Updated " + iso(synced["synced_at"]).strftime("%d %b, %H:%M")
+                 if synced else "Select Update calendar to load this month from Apple Calendar")
+    month_html = ("<section class='month-card' aria-label='Month calendar'><div class='month-toolbar'>"
+                  f"<div><span class='eyebrow'>MONTH VIEW</span><h2>{first:%B %Y}</h2><p>{sync_text}</p></div>"
+                  "<div class='month-controls'>"
+                  f"<a href='/calendar?month={previous:%Y-%m}' aria-label='Previous month'>←</a>"
+                  "<a class='month-today-link' href='/calendar'>Today</a>"
+                  f"<a href='/calendar?month={next_first:%Y-%m}' aria-label='Next month'>→</a></div></div>"
+                  f"<div class='calendar-weekdays'>{weekdays}</div><div class='calendar-grid'>{''.join(cells)}</div>"
+                  "<div class='calendar-legend'><span><i class='today-swatch'></i> Today</span><span><i class='event-swatch'></i> Event</span></div></section>")
+    unique_ids = {item["id"] for items in by_day.values() for item in items}
+    return month_html, by_day.get(selected, []), selected, month_key, len(unique_ids), bool(synced)
+
+
+def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
     esc = html.escape
     day = brief["day"]
     agent = brief.get("agent", {})
@@ -895,11 +991,11 @@ def render(brief, notice="", page="/"):
     nav = "".join(f"<a href='{path}' aria-label='{esc(label, quote=True)}'{active_attr(path)}><span class='bookmark-no' aria-hidden='true'>{index:02d}</span><span class='nav-icon' aria-hidden='true'>{icon}</span><span class='nav-text'>{esc(tab_labels.get(path, label))}</span></a>"
                   for index, (path, (label, icon)) in enumerate(PAGES.items(), 1))
 
-    def action_form(action, label, primary=False):
+    def action_form(action, label, primary=False, extra=""):
         loading = " onsubmit=\"const b=this.querySelector('button');b.disabled=true;b.classList.add('is-loading');b.querySelector('.button-label').textContent='Updating…'\"" if action == "/update" else ""
         icon = "<span class='button-icon' aria-hidden='true'>↻</span><span class='spinner' aria-hidden='true'></span>" if action == "/update" else ""
         return (f"<form method='post' action='{action}'{loading}><input type='hidden' name='csrf' value='{CSRF}'>"
-                f"<input type='hidden' name='page' value='{page}'><button class='button{' button-primary' if primary else ''}' type='submit'>"
+                f"<input type='hidden' name='page' value='{page}'>{extra}<button class='button{' button-primary' if primary else ''}' type='submit'>"
                 f"{icon}<span class='button-label'>{label}</span></button></form>")
 
     def qq_dialog():
@@ -950,11 +1046,23 @@ def render(brief, notice="", page="/"):
         content = hero + stats + link_grid
     elif page == "/calendar":
         title, subtitle, eyebrow = "Calendar", "Events from your Apple Calendar.", "CALENDAR"
-        actions = action_form("/update", "Update calendar", True)
-        content = banner("Today on your calendar", "Check events here, then use Schedule to plan around them.", "◫")
-        content += "<div class='page-layout'>" + section("Today's timeline", "Events in local time", f"{len(brief['events'])} events", f"<ul class='list'>{events}</ul>")
-        content += "<div class='page-stack'>" + section("At a glance", "Your calendar today", "TODAY", f"<div class='mini-stat'><span>Date</span><strong>{esc(display_date)}</strong></div><div class='mini-stat'><span>Events</span><strong>{len(brief['events'])}</strong></div><div class='mini-stat'><span>Available blocks</span><strong>{len(brief['plan'])}</strong></div><a class='side-action' href='/schedule'>View suggested schedule →</a>")
-        content += note("Read-only", "Events come from calendars visible in the macOS Calendar app. This page does not change them.") + "</div></div>"
+        month_html, selected_events, selected_date, month_key, month_count, synced = calendar_month_view(
+            dt.date.fromisoformat(day), calendar_month, calendar_day)
+        actions = action_form("/update", "Update calendar", True,
+                              f"<input type='hidden' name='month' value='{month_key}'>"
+                              f"<input type='hidden' name='day' value='{selected_date.isoformat()}'>")
+        content = banner("Your calendar", "Choose a day to see its events. Today is marked in gold.", "◫") + month_html
+        selected_rows = rows(selected_events, lambda x: (
+            f"<div class='event-row'><time class='event-time'>{'All day' if iso(x['start']).time() == dt.time.min and iso(x['end']).time() == dt.time.min else 'Continues' if iso(x['start']).date() < selected_date else iso(x['start']).strftime('%H:%M')}</time>"
+            f"<span class='timeline-dot'></span><div><div class='row-title'>{esc(x['title'])}</div><div class='row-meta'>{esc(x['source'])}</div></div></div>"))
+        selected_label = f"{selected_date:%A}, {selected_date.day} {selected_date:%B}"
+        content += "<div class='page-layout'>" + section(selected_label, "Events in local time", f"{len(selected_events)} {'event' if len(selected_events) == 1 else 'events'}", f"<ul class='list selected-day-list'>{selected_rows}</ul>")
+        content += "<div class='page-stack'>" + section("Month at a glance", "From your saved calendar events", month_key.upper(),
+            f"<div class='mini-stat'><span>Events this month</span><strong>{month_count}</strong></div>"
+            f"<div class='mini-stat'><span>Selected day</span><strong>{len(selected_events)} {'event' if len(selected_events) == 1 else 'events'}</strong></div>"
+            f"<div class='mini-stat'><span>Calendar status</span><strong>{'Updated' if synced else 'Update needed'}</strong></div>"
+            "<a class='side-action' href='/schedule'>View suggested schedule →</a>")
+        content += note("Read-only", "Events come from calendars visible in the macOS Calendar app. Daybook does not change them.") + "</div></div>"
         content += tarot_panel(dt.date.fromisoformat(day))
     elif page == "/inbox":
         title, subtitle, eyebrow = "Inbox & deadlines", "Dates found in your email.", "INBOX"
@@ -1014,13 +1122,17 @@ def serve(port):
     class Handler(BaseHTTPRequestHandler):
         def respond(self, code, body):
             raw=body.encode(); self.send_response(code); self.send_header("Content-Type","text/html; charset=utf-8"); self.send_header("Content-Length",str(len(raw))); self.send_header("Cache-Control","no-store"); self.end_headers(); self.wfile.write(raw)
-        def redirect_with_notice(self, page, note):
+        def redirect_with_notice(self, page, note, month=None, day=None):
             token = secrets.token_urlsafe(12)
             with FLASH_LOCK:
                 if len(FLASH) >= 64: FLASH.clear()
                 FLASH[token] = (page, note)
             self.send_response(303)
-            self.send_header("Location", f"{page}?notice={token}")
+            query = {"notice": token}
+            if page == "/calendar" and month:
+                query["month"] = month
+                if day: query["day"] = day
+            self.send_header("Location", page + "?" + urllib.parse.urlencode(query))
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
         def do_GET(self):
@@ -1030,7 +1142,9 @@ def serve(port):
             token = urllib.parse.parse_qs(url.query).get("notice", [""])[0]
             with FLASH_LOCK: saved = FLASH.pop(token, None) if token else None
             notice = saved[1] if saved and saved[0] == page else ""
-            self.respond(200,render(build_brief(), notice, page))
+            query = urllib.parse.parse_qs(url.query)
+            self.respond(200,render(build_brief(), notice, page,
+                                    query.get("month", [None])[0], query.get("day", [None])[0]))
         def do_POST(self):
             length = int(self.headers.get("Content-Length", "0"))
             if length > 10000: return self.respond(413,"Too large")
@@ -1043,7 +1157,9 @@ def serve(port):
                     note = sync_qq_mail(form.get("email", [""])[0], form.get("authorization_code", [""])[0])
                 elif self.path == "/refresh":
                     result=fetch_feeds(); note=f"Feeds checked: {result['items_seen']} items; {len(result['feed_errors'])} source errors"
-                elif self.path in ("/update", "/sync-calendar"): note=sync_apple_calendar()
+                elif self.path in ("/update", "/sync-calendar"):
+                    requested_month = form.get("month", [None])[0] if page == "/calendar" else None
+                    note = sync_apple_calendar(requested_month)
                 elif self.path == "/sync-gmail": note=sync_gmail()
                 elif self.path == "/draw-tarot":
                     if page != "/calendar": return self.respond(400, "Tarot draw belongs to Calendar")
@@ -1057,7 +1173,9 @@ def serve(port):
             except Exception as exc:
                 note = f"抽牌失败：{exc}" if self.path == "/draw-tarot" else f"Action failed: {exc}"
             build_brief(use_ai=self.path in ("/update", "/sync-calendar"))
-            self.redirect_with_notice(page, note)
+            self.redirect_with_notice(page, note,
+                                      form.get("month", [None])[0] if page == "/calendar" else None,
+                                      form.get("day", [None])[0] if page == "/calendar" else None)
         def log_message(self, fmt,*args): print(fmt%args)
     server=ThreadingHTTPServer(("127.0.0.1",port),Handler)
     print(f"Open http://127.0.0.1:{port}")

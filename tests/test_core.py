@@ -140,7 +140,7 @@ class CoreTests(unittest.TestCase):
                         self.assertIn("class='brand-name'>day<span class='brand-accent'>book</span>", markup)
                         self.assertEqual(markup.count("aria-current='page'"), 1)
                         self.assertIn(f"name='page' value='{page}'", markup)
-                self.assertIn("Today's timeline", agent.render(brief, page="/calendar"))
+                self.assertIn("class='month-card'", agent.render(brief, page="/calendar"))
                 self.assertNotIn("id='overview-clock'", agent.render(brief, page="/calendar"))
                 self.assertNotIn("News digest", agent.render(brief, page="/calendar"))
                 calendar = agent.render(brief, page="/calendar")
@@ -148,6 +148,46 @@ class CoreTests(unittest.TestCase):
                 self.assertIn("正在洗牌", calendar)
                 self.assertIn("section.replaceWith", calendar)
                 self.assertNotIn("正在洗牌", overview)
+
+    def test_month_calendar_highlights_today_and_shows_real_events(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"):
+                con = agent.db()
+                con.execute("insert into events values(?,?,?,?,?)", ("apple-one", "Study group <notes>", "2026-12-04T10:00:00+08:00", "2026-12-04T11:00:00+08:00", "Apple Calendar: School"))
+                con.execute("insert into events values(?,?,?,?,?)", ("demo-event-0", "AI seminar", "2026-12-04T13:00:00+08:00", "2026-12-04T14:00:00+08:00", "demo"))
+                con.commit(); con.close()
+                brief = agent.build_brief(dt.date(2026, 12, 4))
+                markup = agent.render(brief, page="/calendar", calendar_month="2026-12", calendar_day="2026-12-04")
+                self.assertIn("class='calendar-day is-today is-selected'", markup)
+                self.assertIn("aria-current='date'", markup)
+                self.assertIn("Study group &lt;notes&gt;", markup)
+                self.assertNotIn("<notes>", markup)
+                self.assertIn("href='/calendar?month=2027-01'", markup)
+                self.assertIn("Select Update calendar to load this month", markup)
+                month, selected, day, key, total, synced = agent.calendar_month_view(dt.date(2026, 12, 4), "2026-11")
+                self.assertEqual((day, key, total, synced), (dt.date(2026, 11, 1), "2026-11", 0, False))
+                self.assertEqual(selected, [])
+
+    def test_calendar_sync_replaces_only_requested_month(self):
+        event = {"id": "new", "title": "New December event", "calendar": "School",
+                 "start": "2026-12-12T02:00:00.000Z", "end": "2026-12-12T03:00:00.000Z"}
+        response = subprocess.CompletedProcess([], 0, json.dumps([event]), "")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"), patch.object(agent.subprocess, "run", return_value=response) as bridge:
+                con = agent.db()
+                con.execute("insert into events values(?,?,?,?,?)", ("old-dec", "Old December", "2026-12-10T10:00:00+08:00", "2026-12-10T11:00:00+08:00", "Apple Calendar: School"))
+                con.execute("insert into events values(?,?,?,?,?)", ("jan", "January event", "2027-01-20T10:00:00+08:00", "2027-01-20T11:00:00+08:00", "Apple Calendar: School"))
+                con.commit(); con.close()
+                agent.sync_apple_calendar("2026-12")
+                con = agent.db()
+                titles = [row[0] for row in con.execute("select title from events order by title")]
+                synced = con.execute("select month from calendar_syncs").fetchall()
+                con.close()
+                self.assertEqual(titles, ["January event", "New December event"])
+                self.assertEqual([row[0] for row in synced], ["2026-12"])
+                self.assertTrue(bridge.call_args.args[0][-2].startswith("2026-12-01"))
 
     def test_qq_mail_dialog_is_on_mail_pages_only(self):
         with tempfile.TemporaryDirectory() as temp:
