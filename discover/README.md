@@ -1,6 +1,6 @@
 # Discover
 
-For the leader's development review, start with the [English materials index](docs/submission_materials.md): code walkthrough, individually analyzed development failures, contribution statement with Codex disclosure, and a demo runbook. The PowerPoint, slide authoring source, presentation script and presentation-only reviews are delivered separately from this development PR. These materials retain the distinction between engineering checks and the pending actual participant evaluation. See the [historical independent materials review](docs/reviews/materials_review.md) for the original documentation review outcome.
+For the leader's development review, start with the [English materials index](docs/submission_materials.md): code walkthrough, individually analyzed development failures, contribution statement with Codex disclosure, and a demo runbook. The PowerPoint, slide authoring source, presentation script and presentation-only reviews are delivered separately from this development PR. These materials retain the distinction between engineering checks and the pending actual participant evaluation. The [historical independent materials review](https://github.com/marvelousbearz/personal-agent-capstone/blob/d54d26d7fbb2befef27d50a22a4609c1a2552b49/discover/docs/reviews/materials_review.md) is archived outside the current development tree; this immutable link preserves the original documentation review outcome.
 
 Hoon's isolated news and reading digest for the Personal Agent capstone. It normalizes supported public feeds or user-supplied newsletter/transcript files, ranks relevant recent stories, explains selections, and learns from Open, Useful, Skip and Undo. It uses only Python's standard library and makes no paid model calls.
 
@@ -58,7 +58,7 @@ Explicitly imported newsletter/transcript text survives a later feed preview of 
 
 See [evaluation protocol](docs/evaluation_protocol.md), [architecture](docs/architecture.md), [tool specification](docs/tool_spec.md), [requirements coverage](docs/requirements.md), and [leader handoff](docs/handoff.md).
 
-The [work plan](docs/work_plan.md) lists all 20 component tasks, the completed parallel-agent review process, the next integration/study cycle, and an AI-use disclosure draft.
+The [archived work plan](https://github.com/marvelousbearz/personal-agent-capstone/blob/d54d26d7fbb2befef27d50a22a4609c1a2552b49/discover/docs/work_plan.md) preserves the 20-task development history and AI-use disclosure draft. Both this plan and the historical materials review are preserved separately and excluded from the current branch files and PR diff; earlier Git history remains accessible through the immutable links. For current responsibilities, use the [pre-PR review](docs/pre_pr_review.md) and [leader handoff](docs/handoff.md).
 
 ## Verify
 

@@ -10,7 +10,7 @@ Prepared December 9, 2026, Asia/Singapore, for Hoon and the team leader. All aut
 | [Failure analysis](failure_analysis.md) | Trace observed/reproduced defects to root causes, fixes and regression evidence |
 | [Contribution statement](contribution_statement.md) | Prepare Teams.pdf with honest Codex attribution and unfilled team percentages |
 | [Demo runbook](demo_runbook.md) | Rehearse the labelled replay/live path with an unused demo profile |
-| [Independent materials review](reviews/materials_review.md) | Check the independent disposition and any remaining document limitations |
+| [Archived independent materials review](https://github.com/marvelousbearz/personal-agent-capstone/blob/d54d26d7fbb2befef27d50a22a4609c1a2552b49/discover/docs/reviews/materials_review.md) | Read the historical disposition in its immutable source revision; the separate archive is excluded from the current development tree |
 | [Latest responsibility review](pre_pr_review.md) | Keep incomplete course requirements visible |
 
 ## Evidence that may be quoted
