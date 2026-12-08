@@ -1,5 +1,7 @@
 # Discover work plan and next cycle
 
+December 9 direct-use update: [backtest and browser results](backtest_validation.md) cover 54 actual articles across five controlled local dates, with 87 replay assertions and 175 regression tests passing. Production browser actions and 21 HTTP checks passed. Independent review closed two verification-tool gaps; production behavior needed no new correction. [Human-study checklist](five_day_evaluation_checklist.md) and [blank record](five_day_evaluation_record.md) are ready but unfilled. Actual human evaluation and leader integration remain pending.
+
 December 9 current-input update: a current TLDR AI issue and NASA transcript with exact official video publication time now pass actual recommendation checks. Focused selection is 2/2; mixed ranks are 7/43 and 39/43, outside the ordinary top five. Corrected imported-text loss on feed refresh. Independent suite: 175/175; actual current-input checks: 24/24. See [current-source results](fresh_input_validation.md). Recurring collection, real participant evidence and leader integration remain pending.
 
 December 9 input/date follow-up: real EFF newsletter and MIT YouTube-associated VTT input are now verified in an isolated replay profile; historical or unknown dates remain excluded. Singapore midnight, cached Undo baselines and scheduler restart behavior have dedicated regressions. Reddit RSS retirement is an external unmet requirement. See [current evidence and remaining dependencies](input_date_validation.md); earlier pending-real-input statements below are historical.
@@ -16,7 +18,7 @@ Hoon is the student owner. The agents are implementation/review assistants, not 
 | D02 | Pin and inspect repository before execution | Baseline 4ba4af3; external security audit | Complete with documented coverage limits |
 | D03 | Define shared Discover data contracts | contracts.py, CONTRACT.md | Complete |
 | D04 | Parse RSS/RDF/Atom and normalize safe URLs | ingestion.py | Complete; mocked transport and real BBC/Guardian HTTPS verified |
-| D05 | Import permitted newsletters and transcripts with honest dates | ingestion.py, CLI | Real EFF issue and MIT VTT verified; current dated inputs for daily recommendations remain a separate need |
+| D05 | Import permitted newsletters and transcripts with honest dates | ingestion.py, CLI | Historical EFF/MIT and current TLDR/NASA inputs verified; recurring fresh inputs remain an operational task |
 | D06 | Deduplicate and retain source provenance | ingestion.py | Complete |
 | D07 | Keep state separate from the team database | service.py | Complete |
 | D08 | Rank the full eligible pool and explain selections | service.py | Complete |

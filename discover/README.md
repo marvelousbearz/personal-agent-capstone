@@ -6,6 +6,8 @@ Latest verification: [current newsletter/transcript recommendation results](docs
 
 **Release boundary:** this directory is new. The existing team application has not been edited. The leader must review and apply [integration.patch](integration.patch) to connect the team application. Until then, use the separate Discover preview.
 
+December 9 direct-use validation: [captured-news replay results](docs/backtest_validation.md) record 87 passing replay assertions, 175 passing regression tests, and actual browser feedback/refresh/Open checks. The five controlled dates preserve one real captured corpus; they are not five days of human evaluation. Use the [English checklist](docs/five_day_evaluation_checklist.md) and [blank record](docs/five_day_evaluation_record.md) for genuine future participant observations.
+
 ## Start
 
 From the repository root, with the team's existing Python 3.12 environment:

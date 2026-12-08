@@ -1,0 +1,169 @@
+{
+  "date": "2026-12-09",
+  "timezone": "Asia/Singapore",
+  "base_release": "a0bb6278d4a68c570707002b64087fadf999ab60",
+  "scope": "Discover verification tools and documentation; production unchanged",
+  "real_article_count": 54,
+  "corpus_sha256": "b692b433747fa1bf9268340c2131e322d6414fd3cfaad5ccccdf08661afd50dd",
+  "preserved_source_dates": true,
+  "replay_assertions": 87,
+  "regression_tests": 175,
+  "http_checks": 21,
+  "evidence_binding_checks": 6,
+  "preview_containment_probes": 4,
+  "browser_observations": 10,
+  "timeline": [
+    {
+      "date": "2026-12-09",
+      "controlled_clock": "2026-12-08T18:04:25.774716+00:00",
+      "eligible": 43,
+      "excluded": 11,
+      "overlap_count": 4,
+      "previous_day": null,
+      "publisher_arrivals": 0,
+      "publisher_updates": 0
+    },
+    {
+      "date": "2026-12-10",
+      "controlled_clock": "2026-12-09T18:04:25.774716+00:00",
+      "eligible": 42,
+      "excluded": 12,
+      "overlap_count": 3,
+      "previous_day": "2026-12-09",
+      "publisher_arrivals": 0,
+      "publisher_updates": 0
+    },
+    {
+      "date": "2026-12-11",
+      "controlled_clock": "2026-12-10T18:04:25.774716+00:00",
+      "eligible": 42,
+      "excluded": 12,
+      "overlap_count": 2,
+      "previous_day": "2026-12-10",
+      "publisher_arrivals": 0,
+      "publisher_updates": 0
+    },
+    {
+      "date": "2026-12-12",
+      "controlled_clock": "2026-12-11T18:04:25.774716+00:00",
+      "eligible": 42,
+      "excluded": 12,
+      "overlap_count": 3,
+      "previous_day": "2026-12-11",
+      "publisher_arrivals": 0,
+      "publisher_updates": 0
+    },
+    {
+      "date": "2026-12-13",
+      "controlled_clock": "2026-12-12T18:04:25.774716+00:00",
+      "eligible": 41,
+      "excluded": 13,
+      "overlap_count": 3,
+      "previous_day": "2026-12-12",
+      "publisher_arrivals": 0,
+      "publisher_updates": 0
+    }
+  ],
+  "human_observations": 0,
+  "paid_api_calls": 0,
+  "new_source_collection_requests": 0,
+  "browser_external_article_navigation": true,
+  "original_team_files_unchanged": [
+    {
+      "path": ".gitignore",
+      "sha256": "426e4cbfd3fd25f48c109a5fd6be8512e698223d8a85d2581554ca350ae29543",
+      "unchanged": true
+    },
+    {
+      "path": "README.md",
+      "sha256": "57b60107282b130bd3988ef457cf2ab34a8e297f72bdb2d9b59cb4186d5cadc0",
+      "unchanged": true
+    },
+    {
+      "path": "apple_calendar.js",
+      "sha256": "9c392c10d075fc0763e790a1be8fdb66704bf4da3fd7549e6a1c5f919087b0b1",
+      "unchanged": true
+    },
+    {
+      "path": "config.example.json",
+      "sha256": "cbda1f8d3d0130f6a93d6290e0aaec768882f09f1b24ed57afb7258392b2e52a",
+      "unchanged": true
+    },
+    {
+      "path": "evaluate.py",
+      "sha256": "378a34bcb5ad31810d24fb5fe183b147370ee2df2853b234d8536c53437b6d48",
+      "unchanged": true
+    },
+    {
+      "path": "evaluation/digest_ratings.csv",
+      "sha256": "446eb71626e7bec64ece95cdc66014e829679ccfe7c75b3b40e6f51d38b3d836",
+      "unchanged": true
+    },
+    {
+      "path": "evaluation/email_labels.csv",
+      "sha256": "c4149ac37451531d303ff0449ca2b000ae067cdb29ea685f032bfa8d84833b8c",
+      "unchanged": true
+    },
+    {
+      "path": "evaluation/failure_cases.csv",
+      "sha256": "6f63891ccce938592e49a77a3e6fd8df60e680536b920a62614749330f725d17",
+      "unchanged": true
+    },
+    {
+      "path": "personal_agent.py",
+      "sha256": "2071816d43d8beb561eab2e09f71740089bdd1c6e6c1e8ff7171ccf6291ee552",
+      "unchanged": true
+    },
+    {
+      "path": "pyproject.toml",
+      "sha256": "09d6696c1303e7395e27d3e41a13577f756dab0ee1ada2c18d85d07de681c517",
+      "unchanged": true
+    },
+    {
+      "path": "tests/test_core.py",
+      "sha256": "4a7f819a6a610d3e524d6bd4417e2dc143894987a8070346227fec26fcaaa387",
+      "unchanged": true
+    },
+    {
+      "path": "uv.lock",
+      "sha256": "deb73380abd1c065bb5af2921e416134e4ff151251c6d66143549b00679d496d",
+      "unchanged": true
+    }
+  ],
+  "post_browser_integrity": {
+    "source_database": true,
+    "source_batch": true,
+    "source_manifest": true,
+    "executed_code": true
+  },
+  "evidence_files": {
+    "data/discover-backtests/replay-bf8n47b6/backtest_report.json": "7ba9fd3f6f53296952e7d599c789aeed52fb28dd2843b7d23b4be39d5b4c775e",
+    "data/discover-checks/replay-preview-k1km3is5/replay_http_smoke.json": "744212db63a7f1523aee9ba654c80265badcb62b711e0a50eec63477cab02b1d",
+    "data/discover-checks/backtest_final_tests.json": "db9bf794dce3d2a28325063bbde95b3e8d084b25132225e3a89db4db466bd6f1",
+    "data/discover-checks/replay-preview-k1km3is5/browser_validation.json": "9746fce23794bbe6d8e609013354e57ceb4a682fa3ae3866f9383ecbed61638b"
+  },
+  "backtest_code_sha256": {
+    "contracts.py": "416b5ec18d99c8dd5c59de087d136e60ec59a15f46e24a8fb8664ecd887d2be5",
+    "ingestion.py": "ed4f46fd62fd6b4839606145f68d46b1f49a998eb6ec88149f7db8f833c2abee",
+    "service.py": "12c0d61c79f2768aa1c2794b447835b373ec1ef477461bb636019410e02cc14a",
+    "evaluation.py": "9196a43d855edf7b13c2a79e21c63beacac4e9bf0ac97b63dfa176343b6e8c7c",
+    "tools/fresh_input_check.py": "25f02a97627fb0c54885889cdb606f89db4ed1051b03d0cfa55ef1c2019e1077",
+    "tools/backtest_check.py": "0271c540bbf5e744fbcbbfa704e88713c0e65d56e0a7340aedc882f5bbd05451"
+  },
+  "preview_code_sha256": {
+    "contracts.py": "416b5ec18d99c8dd5c59de087d136e60ec59a15f46e24a8fb8664ecd887d2be5",
+    "ingestion.py": "ed4f46fd62fd6b4839606145f68d46b1f49a998eb6ec88149f7db8f833c2abee",
+    "service.py": "12c0d61c79f2768aa1c2794b447835b373ec1ef477461bb636019410e02cc14a",
+    "web.py": "4c29a655f87bbab80dbdb4e6639670fad777fc6e9f2024e0b61290fa2f287dcb",
+    "ui.py": "ed1669cf7ec45dde3f528def999e475486accaccfefbfeee819bca10310d22bc",
+    "tools/replay_preview.py": "058c7b86e6470753f656fec3654b4ce056db05bfe4429e61f429db7bdaacd504"
+  },
+  "limitations": [
+    "Future controlled dates are not observations of those dates",
+    "No new news was collected between replay dates",
+    "Feedback actions are deliberate automated tests, not user usefulness ratings",
+    "Python audit guard is not an OS sandbox",
+    "Assistant operations are not participant usefulness ratings.",
+    "One observed public article navigation does not verify future publisher availability."
+  ]
+}
