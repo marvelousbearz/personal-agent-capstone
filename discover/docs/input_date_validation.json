@@ -1,0 +1,607 @@
+{
+  "date": "2026-12-09",
+  "timezone": "Asia/Singapore",
+  "base_release": "88ba57bc00de5cd02d18ac2da107161fe5953d9a",
+  "collection": {
+    "path": "data/discover-input-checks/input-cpeb4l6b/collection.json",
+    "started_at": "2026-12-08T17:42:07.209078+00:00",
+    "completed_at": "2026-12-08T17:42:09.650503+00:00",
+    "code_sha256": {
+      "ingestion.py": "ed4f46fd62fd6b4839606145f68d46b1f49a998eb6ec88149f7db8f833c2abee",
+      "tools/source_input_check.py": "8b4c6d0180c9cdaf6b5cb89509012666eb73ed19dbddde147ca65a7202d9a320"
+    },
+    "captures": [
+      {
+        "id": "newsletter",
+        "url": "https://www.eff.org/effector/38/20",
+        "status": "ok",
+        "file": "newsletter-18dd3a21d011d7e10362cddf10d195f9df20e730e4627893d86f72b21f9ef247.raw",
+        "bytes": 104080,
+        "sha256": "18dd3a21d011d7e10362cddf10d195f9df20e730e4627893d86f72b21f9ef247",
+        "retrieved_at": "2026-12-08T17:42:07.779185+00:00"
+      },
+      {
+        "id": "newsletter_license",
+        "url": "https://www.eff.org/copyright",
+        "status": "ok",
+        "file": "newsletter_license-35f085d9f0e11a4d7e4a76fa7fd7fd5a8eead021cce40ab42df461c72e07e0ea.raw",
+        "bytes": 34538,
+        "sha256": "35f085d9f0e11a4d7e4a76fa7fd7fd5a8eead021cce40ab42df461c72e07e0ea",
+        "retrieved_at": "2026-12-08T17:42:08.129792+00:00"
+      },
+      {
+        "id": "lecture",
+        "url": "https://ocw.mit.edu/courses/6-034-artificial-intelligence-fall-2010/resources/lecture-1-introduction-and-scope/",
+        "status": "ok",
+        "file": "lecture-80367c375d46eea2be6f776776a845db4da2e8a8d490e8fe23c267e12c809ecf.raw",
+        "bytes": 80732,
+        "sha256": "80367c375d46eea2be6f776776a845db4da2e8a8d490e8fe23c267e12c809ecf",
+        "retrieved_at": "2026-12-08T17:42:08.280218+00:00"
+      },
+      {
+        "id": "transcript",
+        "url": "https://ocw.mit.edu/courses/6-034-artificial-intelligence-fall-2010/c392f6e074945c7488e5835ed9a74b7d_TjZBTDzGeGg.vtt",
+        "status": "ok",
+        "file": "transcript-7a632edda7e55190738414605cec04f6d274e0356df016983e7aa1add7939cb8.raw",
+        "bytes": 61681,
+        "sha256": "7a632edda7e55190738414605cec04f6d274e0356df016983e7aa1add7939cb8",
+        "retrieved_at": "2026-12-08T17:42:08.413773+00:00"
+      },
+      {
+        "id": "bbc",
+        "url": "https://feeds.bbci.co.uk/news/technology/rss.xml",
+        "status": "ok",
+        "file": "bbc-bb85eb2f54ab61a122c7f0bd376642c4de01dd72e2046c7f25335ac36b6f3482.raw",
+        "bytes": 15597,
+        "sha256": "bb85eb2f54ab61a122c7f0bd376642c4de01dd72e2046c7f25335ac36b6f3482",
+        "retrieved_at": "2026-12-08T17:42:08.587314+00:00"
+      },
+      {
+        "id": "guardian",
+        "url": "https://www.theguardian.com/technology/rss",
+        "status": "ok",
+        "file": "guardian-11371275e7ccbcc1688359d59f555ae6e6826626be24e51836de370b8eed1382.raw",
+        "bytes": 110152,
+        "sha256": "11371275e7ccbcc1688359d59f555ae6e6826626be24e51836de370b8eed1382",
+        "retrieved_at": "2026-12-08T17:42:09.649384+00:00"
+      }
+    ],
+    "denial_canaries": [
+      "unlisted DNS",
+      "private connection",
+      "unrelated read",
+      "outside write"
+    ],
+    "network_events": [
+      {
+        "at": "2026-12-08T17:42:07.210075+00:00",
+        "event": "dns_attempt",
+        "host": "www.eff.org",
+        "port": 443
+      },
+      {
+        "at": "2026-12-08T17:42:07.374761+00:00",
+        "event": "dns_validated",
+        "host": "www.eff.org",
+        "addresses": [
+          "2a04:4e42:25::201",
+          "151.101.156.201"
+        ]
+      },
+      {
+        "at": "2026-12-08T17:42:07.380752+00:00",
+        "event": "connect_attempt",
+        "destination": [
+          "2a04:4e42:25::201",
+          443,
+          0,
+          0
+        ]
+      },
+      {
+        "at": "2026-12-08T17:42:07.592556+00:00",
+        "event": "http_request",
+        "host": "www.eff.org",
+        "method": "GET",
+        "path": "/effector/38/20"
+      },
+      {
+        "at": "2026-12-08T17:42:07.681647+00:00",
+        "event": "http_response",
+        "host": "www.eff.org",
+        "status": 200,
+        "content_type": "text/html; charset=utf-8",
+        "server_date": "Tue, 08 Dec 2026 17:42:07 GMT"
+      },
+      {
+        "at": "2026-12-08T17:42:07.781699+00:00",
+        "event": "dns_attempt",
+        "host": "www.eff.org",
+        "port": 443
+      },
+      {
+        "at": "2026-12-08T17:42:07.783717+00:00",
+        "event": "dns_validated",
+        "host": "www.eff.org",
+        "addresses": [
+          "2a04:4e42:25::201",
+          "151.101.156.201"
+        ]
+      },
+      {
+        "at": "2026-12-08T17:42:07.785712+00:00",
+        "event": "connect_attempt",
+        "destination": [
+          "2a04:4e42:25::201",
+          443,
+          0,
+          0
+        ]
+      },
+      {
+        "at": "2026-12-08T17:42:08.046253+00:00",
+        "event": "http_request",
+        "host": "www.eff.org",
+        "method": "GET",
+        "path": "/copyright"
+      },
+      {
+        "at": "2026-12-08T17:42:08.094849+00:00",
+        "event": "http_response",
+        "host": "www.eff.org",
+        "status": 200,
+        "content_type": "text/html; charset=utf-8",
+        "server_date": "Tue, 08 Dec 2026 17:42:08 GMT"
+      },
+      {
+        "at": "2026-12-08T17:42:08.139023+00:00",
+        "event": "dns_attempt",
+        "host": "ocw.mit.edu",
+        "port": 443
+      },
+      {
+        "at": "2026-12-08T17:42:08.159869+00:00",
+        "event": "dns_validated",
+        "host": "ocw.mit.edu",
+        "addresses": [
+          "151.101.130.132",
+          "151.101.66.132",
+          "151.101.194.132",
+          "151.101.2.132"
+        ]
+      },
+      {
+        "at": "2026-12-08T17:42:08.159869+00:00",
+        "event": "connect_attempt",
+        "destination": [
+          "151.101.130.132",
+          443
+        ]
+      },
+      {
+        "at": "2026-12-08T17:42:08.199077+00:00",
+        "event": "http_request",
+        "host": "ocw.mit.edu",
+        "method": "GET",
+        "path": "/courses/6-034-artificial-intelligence-fall-2010/resources/lecture-1-introduction-and-scope/"
+      },
+      {
+        "at": "2026-12-08T17:42:08.217488+00:00",
+        "event": "http_response",
+        "host": "ocw.mit.edu",
+        "status": 200,
+        "content_type": "text/html",
+        "server_date": "Tue, 08 Dec 2026 17:42:08 GMT"
+      },
+      {
+        "at": "2026-12-08T17:42:08.287272+00:00",
+        "event": "dns_attempt",
+        "host": "ocw.mit.edu",
+        "port": 443
+      },
+      {
+        "at": "2026-12-08T17:42:08.287968+00:00",
+        "event": "dns_validated",
+        "host": "ocw.mit.edu",
+        "addresses": [
+          "151.101.130.132",
+          "151.101.66.132",
+          "151.101.194.132",
+          "151.101.2.132"
+        ]
+      },
+      {
+        "at": "2026-12-08T17:42:08.287968+00:00",
+        "event": "connect_attempt",
+        "destination": [
+          "151.101.130.132",
+          443
+        ]
+      },
+      {
+        "at": "2026-12-08T17:42:08.331044+00:00",
+        "event": "http_request",
+        "host": "ocw.mit.edu",
+        "method": "GET",
+        "path": "/courses/6-034-artificial-intelligence-fall-2010/c392f6e074945c7488e5835ed9a74b7d_TjZBTDzGeGg.vtt"
+      },
+      {
+        "at": "2026-12-08T17:42:08.391769+00:00",
+        "event": "http_response",
+        "host": "ocw.mit.edu",
+        "status": 200,
+        "content_type": "text/vtt",
+        "server_date": "Tue, 08 Dec 2026 17:42:08 GMT"
+      },
+      {
+        "at": "2026-12-08T17:42:08.414774+00:00",
+        "event": "dns_attempt",
+        "host": "feeds.bbci.co.uk",
+        "port": 443
+      },
+      {
+        "at": "2026-12-08T17:42:08.426922+00:00",
+        "event": "dns_validated",
+        "host": "feeds.bbci.co.uk",
+        "addresses": [
+          "23.220.64.154"
+        ]
+      },
+      {
+        "at": "2026-12-08T17:42:08.426922+00:00",
+        "event": "connect_attempt",
+        "destination": [
+          "23.220.64.154",
+          443
+        ]
+      },
+      {
+        "at": "2026-12-08T17:42:08.531359+00:00",
+        "event": "http_request",
+        "host": "feeds.bbci.co.uk",
+        "method": "GET",
+        "path": "/news/technology/rss.xml"
+      },
+      {
+        "at": "2026-12-08T17:42:08.577280+00:00",
+        "event": "http_response",
+        "host": "feeds.bbci.co.uk",
+        "status": 200,
+        "content_type": "text/xml; charset=utf-8",
+        "server_date": "Tue, 08 Dec 2026 17:42:08 GMT"
+      },
+      {
+        "at": "2026-12-08T17:42:08.587314+00:00",
+        "event": "dns_attempt",
+        "host": "www.theguardian.com",
+        "port": 443
+      },
+      {
+        "at": "2026-12-08T17:42:08.702004+00:00",
+        "event": "dns_validated",
+        "host": "www.theguardian.com",
+        "addresses": [
+          "2a04:4e42:25::367",
+          "151.101.157.111"
+        ]
+      },
+      {
+        "at": "2026-12-08T17:42:08.720152+00:00",
+        "event": "connect_attempt",
+        "destination": [
+          "2a04:4e42:25::367",
+          443,
+          0,
+          0
+        ]
+      },
+      {
+        "at": "2026-12-08T17:42:08.828829+00:00",
+        "event": "http_request",
+        "host": "www.theguardian.com",
+        "method": "GET",
+        "path": "/technology/rss"
+      },
+      {
+        "at": "2026-12-08T17:42:09.109372+00:00",
+        "event": "http_response",
+        "host": "www.theguardian.com",
+        "status": 302,
+        "content_type": null,
+        "server_date": "Tue, 08 Dec 2026 17:42:09 GMT"
+      },
+      {
+        "at": "2026-12-08T17:42:09.114113+00:00",
+        "event": "dns_attempt",
+        "host": "www.theguardian.com",
+        "port": 443
+      },
+      {
+        "at": "2026-12-08T17:42:09.116123+00:00",
+        "event": "dns_validated",
+        "host": "www.theguardian.com",
+        "addresses": [
+          "2a04:4e42:25::367",
+          "151.101.157.111"
+        ]
+      },
+      {
+        "at": "2026-12-08T17:42:09.118128+00:00",
+        "event": "connect_attempt",
+        "destination": [
+          "2a04:4e42:25::367",
+          443,
+          0,
+          0
+        ]
+      },
+      {
+        "at": "2026-12-08T17:42:09.239294+00:00",
+        "event": "http_request",
+        "host": "www.theguardian.com",
+        "method": "GET",
+        "path": "/uk/technology/rss"
+      },
+      {
+        "at": "2026-12-08T17:42:09.499174+00:00",
+        "event": "http_response",
+        "host": "www.theguardian.com",
+        "status": 200,
+        "content_type": "text/xml; charset=UTF-8",
+        "server_date": "Tue, 08 Dec 2026 17:42:09 GMT"
+      }
+    ]
+  },
+  "validation": {
+    "path": "data/discover-input-checks/input-cpeb4l6b/validation-o7zd1lzu/validation.json",
+    "sha256": "47ddc12d86357c51de8d029da5d7c5b2997d2a2106000cbbcb3112814a83633d",
+    "completed_at": "2026-12-08T17:42:15.367985+00:00",
+    "code_sha256": {
+      "ingestion.py": "ed4f46fd62fd6b4839606145f68d46b1f49a998eb6ec88149f7db8f833c2abee",
+      "service.py": "21ce506b9d367fea15196e6968fde133ef0af1017c3ad004b2d5b4f1aa91215c",
+      "__main__.py": "b53854a3e1da652a2743affe27df82ca7631d68187ce70285f4d32f34a14930b",
+      "ui.py": "ed1669cf7ec45dde3f528def999e475486accaccfefbfeee819bca10310d22bc",
+      "tools/source_input_check.py": "8b4c6d0180c9cdaf6b5cb89509012666eb73ed19dbddde147ca65a7202d9a320"
+    },
+    "imports": [
+      {
+        "id": "discover-7327c0e2fe1c5e5633a4541132605bf8b353fd49fce29a35a348be62c86b126e",
+        "kind": "newsletter",
+        "evidence_kind": "user_provided_newsletter",
+        "source_url": "https://www.eff.org/effector/38/20",
+        "published_at": "2026-11-11T18:23:22+00:00",
+        "fetched_at": "2026-12-08T17:42:07.779185+00:00",
+        "content_hash": "fa5434374378030fa72fa24aa0fa1003ad720da00b510bf31302949d6892878b",
+        "excerpt_characters": 2400,
+        "provenance": [
+          "Source: EFFector Volume 38, Issue 20: Medicare's AI Experiment",
+          "Source URL: https://www.eff.org/effector/38/20",
+          "Article URL: https://www.eff.org/effector/38/20",
+          "Evidence: user_provided_newsletter",
+          "Retrieved at: 2026-12-08T17:42:07.779185+00:00"
+        ]
+      },
+      {
+        "id": "discover-82c8fc1c2bad079e2182079c8c8ccbe68c2df6d3d7c239f4661ae3b7d700df18",
+        "kind": "transcript",
+        "evidence_kind": "user_provided_transcript",
+        "source_url": "https://www.youtube.com/watch?v=TjZBTDzGeGg",
+        "published_at": null,
+        "fetched_at": "2026-12-08T17:42:08.413773+00:00",
+        "content_hash": "44287159119ac2ebcfbcda4d609e919d0b3e6aff182d21a6fc52e78455190d23",
+        "excerpt_characters": 2399,
+        "provenance": [
+          "Source: MIT OpenCourseWare",
+          "Source URL: https://www.youtube.com/watch?v=TjZBTDzGeGg",
+          "Article URL: https://www.youtube.com/watch?v=TjZBTDzGeGg",
+          "Evidence: user_provided_transcript",
+          "Retrieved at: 2026-12-08T17:42:08.413773+00:00"
+        ]
+      }
+    ],
+    "preparation": {
+      "newsletter": "Only the official pane-effector-legacy-issue-body text; whitespace normalized, no invented email headers",
+      "newsletter_publication_evidence": {
+        "field": "article:published_time",
+        "value": "2026-11-11T10:23:22-08:00"
+      },
+      "newsletter_body_sha256": "447d25343a173d180366036a23ca00e2805005a4cbb8d62994eaf34d0e8e5428",
+      "transcript": "Unmodified publisher VTT passed to the production CLI importer",
+      "newsletter_license": "https://www.eff.org/copyright",
+      "transcript_license": "https://creativecommons.org/licenses/by-nc-sa/4.0/",
+      "transcript_attribution": "Patrick H. Winston, MIT OpenCourseWare, 6.034 Artificial Intelligence, Fall 2010, Lecture 1"
+    },
+    "checks": [
+      {
+        "check": "Publisher links the exact YouTube video and English VTT",
+        "passed": true
+      },
+      {
+        "check": "Publisher license notices captured",
+        "passed": true
+      },
+      {
+        "check": "Actual VTT imports as transcript speech",
+        "passed": true
+      },
+      {
+        "check": "Actual issue imports as a newsletter",
+        "passed": true
+      },
+      {
+        "check": "Verified issue publication time preserved; unverified video time remains unknown",
+        "passed": true
+      },
+      {
+        "check": "Excerpt bounds and original permalinks preserved",
+        "passed": true
+      },
+      {
+        "check": "Repeated real imports retain exactly one row per item",
+        "passed": true
+      },
+      {
+        "check": "RSS imports retain newsletter and transcript provenance",
+        "passed": true
+      },
+      {
+        "check": "Refresh through captured real feeds preserves imported records",
+        "passed": true
+      },
+      {
+        "check": "Historical issue and unknown-date transcript are truthfully excluded",
+        "passed": true
+      },
+      {
+        "check": "Real feed evidence still supplies five recommendations",
+        "passed": true
+      },
+      {
+        "check": "Midnight read is stale without changing saved bytes",
+        "passed": true
+      },
+      {
+        "check": "Stale comparison names the actual digest date",
+        "passed": true
+      },
+      {
+        "check": "Stale host adapter suppresses yesterday novelty",
+        "passed": true
+      },
+      {
+        "check": "Next local date compares the prior ordinary digest",
+        "passed": true
+      },
+      {
+        "check": "Unchanged real articles keep unchanged content hashes",
+        "passed": true
+      },
+      {
+        "check": "Missing local days use an explicit prior date",
+        "passed": true
+      },
+      {
+        "check": "Frozen real snapshots remain immutable",
+        "passed": true
+      },
+      {
+        "check": "Repeated CLI profile survives restart",
+        "passed": true
+      },
+      {
+        "check": "Replay lineage is permanently excluded from a participant study",
+        "passed": true
+      },
+      {
+        "check": "Offline validation makes no network requests",
+        "passed": true
+      }
+    ],
+    "all_checks_passed": true,
+    "refresh_scope": "Production refresh path using captured real payloads and original retrieval times; no new HTTP request",
+    "network_requests_during_validation": 0,
+    "real_wall_clock_rollover_observed": false,
+    "source_dates_changed": false,
+    "human_observations": 0,
+    "paid_api_calls": 0,
+    "study_eligible": false,
+    "reddit": "RSS retired; no approved API access; live requirement remains unmet",
+    "candidate_count": 41,
+    "excluded_count": 13,
+    "selected_count": 5,
+    "replay": true
+  },
+  "regression": {
+    "path": "data/discover-checks/input_date_independent_final.json",
+    "tests_run": 162,
+    "failures": 0,
+    "errors": 0,
+    "skips": 0,
+    "passed": true
+  },
+  "integration": {
+    "path": "data/discover-checks/input_date_integrated_final.json",
+    "tests_run": 21,
+    "failures": [
+      "test_qq_sync_reads_without_marking_mail_and_saves_code_locally (test_core.CoreTests.test_qq_sync_reads_without_marking_mail_and_saves_code_locally)"
+    ],
+    "errors": [
+      "test_apple_calendar_utc_event_appears_on_local_day (test_core.CoreTests.test_apple_calendar_utc_event_appears_on_local_day)",
+      "test_calendar_sync_replaces_only_requested_month (test_core.CoreTests.test_calendar_sync_replaces_only_requested_month)"
+    ],
+    "expected_existing_platform_failures": true,
+    "patch_applied": false
+  },
+  "original_team_files": [
+    {
+      "path": ".gitignore",
+      "sha256": "426e4cbfd3fd25f48c109a5fd6be8512e698223d8a85d2581554ca350ae29543",
+      "unchanged": true
+    },
+    {
+      "path": "README.md",
+      "sha256": "57b60107282b130bd3988ef457cf2ab34a8e297f72bdb2d9b59cb4186d5cadc0",
+      "unchanged": true
+    },
+    {
+      "path": "apple_calendar.js",
+      "sha256": "9c392c10d075fc0763e790a1be8fdb66704bf4da3fd7549e6a1c5f919087b0b1",
+      "unchanged": true
+    },
+    {
+      "path": "config.example.json",
+      "sha256": "cbda1f8d3d0130f6a93d6290e0aaec768882f09f1b24ed57afb7258392b2e52a",
+      "unchanged": true
+    },
+    {
+      "path": "evaluate.py",
+      "sha256": "378a34bcb5ad31810d24fb5fe183b147370ee2df2853b234d8536c53437b6d48",
+      "unchanged": true
+    },
+    {
+      "path": "evaluation/digest_ratings.csv",
+      "sha256": "446eb71626e7bec64ece95cdc66014e829679ccfe7c75b3b40e6f51d38b3d836",
+      "unchanged": true
+    },
+    {
+      "path": "evaluation/email_labels.csv",
+      "sha256": "c4149ac37451531d303ff0449ca2b000ae067cdb29ea685f032bfa8d84833b8c",
+      "unchanged": true
+    },
+    {
+      "path": "evaluation/failure_cases.csv",
+      "sha256": "6f63891ccce938592e49a77a3e6fd8df60e680536b920a62614749330f725d17",
+      "unchanged": true
+    },
+    {
+      "path": "personal_agent.py",
+      "sha256": "2071816d43d8beb561eab2e09f71740089bdd1c6e6c1e8ff7171ccf6291ee552",
+      "unchanged": true
+    },
+    {
+      "path": "pyproject.toml",
+      "sha256": "09d6696c1303e7395e27d3e41a13577f756dab0ee1ada2c18d85d07de681c517",
+      "unchanged": true
+    },
+    {
+      "path": "tests/test_core.py",
+      "sha256": "4a7f819a6a610d3e524d6bd4417e2dc143894987a8070346227fec26fcaaa387",
+      "unchanged": true
+    },
+    {
+      "path": "uv.lock",
+      "sha256": "deb73380abd1c065bb5af2921e416134e4ff151251c6d66143549b00679d496d",
+      "unchanged": true
+    }
+  ],
+  "new_software_installed": false,
+  "pushed": false,
+  "merged": false,
+  "limitations": [
+    "Reddit RSS retired; no approved API access",
+    "Historical newsletter and unverified transcript date do not qualify for current recommendations",
+    "Controlled-clock replay only; no actual local-date rollover observed",
+    "No participant ratings or completed five-day study",
+    "Leader/demo-machine integration pending"
+  ]
+}

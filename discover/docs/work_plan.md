@@ -1,5 +1,7 @@
 # Discover work plan and next cycle
 
+December 9 input/date follow-up: real EFF newsletter and MIT YouTube-associated VTT input are now verified in an isolated replay profile; historical or unknown dates remain excluded. Singapore midnight, cached Undo baselines and scheduler restart behavior have dedicated regressions. Reddit RSS retirement is an external unmet requirement. See [current evidence and remaining dependencies](input_date_validation.md); earlier pending-real-input statements below are historical.
+
 December 9 live-validation update: D04 and the RSS portion of the real-source feasibility cycle now have actual HTTPS evidence, plus native-browser feedback checks. The latest suite has 145 passing tests. See [live results and the remaining required tasks](live_validation.md). The original 132-test development milestone below is preserved as history; real multi-day participant evaluation is still pending.
 
 ## Completed component tasks
@@ -12,7 +14,7 @@ Hoon is the student owner. The agents are implementation/review assistants, not 
 | D02 | Pin and inspect repository before execution | Baseline 4ba4af3; external security audit | Complete with documented coverage limits |
 | D03 | Define shared Discover data contracts | contracts.py, CONTRACT.md | Complete |
 | D04 | Parse RSS/RDF/Atom and normalize safe URLs | ingestion.py | Complete; mocked transport and real BBC/Guardian HTTPS verified |
-| D05 | Import permitted newsletters and transcripts with explicit dates | ingestion.py, CLI | Complete; real permitted inputs pending |
+| D05 | Import permitted newsletters and transcripts with honest dates | ingestion.py, CLI | Real EFF issue and MIT VTT verified; current dated inputs for daily recommendations remain a separate need |
 | D06 | Deduplicate and retain source provenance | ingestion.py | Complete |
 | D07 | Keep state separate from the team database | service.py | Complete |
 | D08 | Rank the full eligible pool and explain selections | service.py | Complete |

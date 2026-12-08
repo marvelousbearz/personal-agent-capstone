@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from discover.contracts import Article, RefreshBatch, SourceStatus
+from discover.contracts import Article, RefreshBatch, Source, SourceStatus
 from discover.evaluation import comparison_prompt, evaluate_records, make_packet, validate_observation
 from discover.service import DiscoverService
 
@@ -333,6 +333,75 @@ class IndependentAcceptanceTests(unittest.TestCase):
                 self.assertEqual(result, 1)
                 self.assertIn("Discover command failed", stderr.getvalue())
                 self.assertFalse(fresh.exists())
+
+    def test_saved_ranking_reasons_are_time_anchored_without_mutating_evidence(self):
+        snapshot = self.snapshot()
+        frozen = self.service.get_snapshot(snapshot["snapshot_id"])
+        stored_bytes = self.service.path.read_bytes()
+        for elapsed, status in ((dt.timedelta(hours=8), "ready"),
+                                (dt.timedelta(days=2), "stale")):
+            with self.subTest(elapsed=elapsed):
+                view = self.service.get_discover_view(NOW + elapsed)
+                self.assertEqual(view["status"], status)
+                for displayed, original in zip(view["items"], frozen["items"]):
+                    self.assertIn(frozen["generated_at"], displayed["reason"])
+                    self.assertIn(original["reason"], displayed["reason"])
+                    for field in ("id", "score", "published_at", "fetched_at", "content_hash", "excerpt"):
+                        self.assertEqual(displayed[field], original[field])
+                self.assertEqual(self.service.get_snapshot(frozen["snapshot_id"]), frozen)
+                self.assertEqual(self.service.path.read_bytes(), stored_bytes)
+
+    def test_caption_control_changes_do_not_change_spoken_evidence_identity(self):
+        from discover.ingestion import import_transcript
+        source = Source("caption-fixture", "https://example.org/lecture", "Synthetic lecture", "transcript")
+        first = "WEBVTT English\n\nNOTE Editorial fixture.\n\n1\n00:00.000 --> 00:03.000\n<v Reader>The measured count is 2026.</v>\n"
+        second = "WEBVTT Revised captions\n\nSTYLE\n::cue { color: lime; }\n\nchanged-id\n00:00.500 --> 00:04.000 align:start\nThe measured <00:01.000>count is 2026.\n"
+        published = "2026-12-08T23:00:00+08:00"
+        before = import_transcript(first, source, NOW, "Synthetic lecture", published)[0]
+        after = import_transcript(second, source, NOW + dt.timedelta(hours=1), "Synthetic lecture", published)[0]
+        self.assertEqual(before.excerpt, "The measured count is 2026.")
+        for field in ("id", "excerpt", "content_hash", "published_at", "evidence_kind"):
+            self.assertEqual(getattr(before, field), getattr(after, field))
+        self.assertNotEqual(before.fetched_at, after.fetched_at)
+        self.assertEqual(before.provenance[:-1], after.provenance[:-1])
+        self.assertEqual(before.provenance[-1], "Retrieved at: " + before.fetched_at)
+        self.assertEqual(after.provenance[-1], "Retrieved at: " + after.fetched_at)
+        self.assertEqual(before.published_at, "2026-12-08T15:00:00+00:00")
+
+    def test_refresh_keeps_historical_imports_and_isolates_retired_reddit_failure(self):
+        from discover.ingestion import import_newsletter, import_transcript
+        newsletter_source = Source("historical", "https://example.org/issue", "Historical fixture", "newsletter")
+        transcript_source = Source("unknown-date", "https://example.org/lecture", "Lecture fixture", "transcript")
+        newsletter = import_newsletter(b"Historical newsletter evidence.", newsletter_source, NOW,
+                                       (NOW-dt.timedelta(days=20)).isoformat())[0]
+        transcript = import_transcript("WEBVTT\n\n00:00.000 --> 00:01.000\nSpoken lecture evidence.\n",
+                                       transcript_source, NOW, "Lecture fixture")[0]
+        self.service.ingest(RefreshBatch(articles=[newsletter, transcript]), NOW, replay=True)
+        originals = {item.id: self.service.get_article(item.id) for item in (newsletter, transcript)}
+        retired = Source("retired", "https://old.reddit.com/r/science/%2Erss/?limit=5", "Retired fixture", "reddit")
+        healthy = Source("healthy", "https://example.org/feed", "Healthy fixture", "rss")
+        payload = (b"<rss><channel><item><title>Current independent evidence</title>"
+                   b"<link>https://example.org/current</link><description>A current source excerpt.</description>"
+                   b"<pubDate>Wed, 09 Dec 2026 00:00:00 GMT</pubDate></item></channel></rss>")
+        calls = []
+        def fake_fetch(source):
+            calls.append(source.id)
+            return payload
+        refreshed = self.service.refresh_sources([retired, healthy], NOW+dt.timedelta(seconds=1), fetcher=fake_fetch)
+        self.assertEqual(calls, [healthy.id])
+        self.assertEqual(refreshed["status"], "partial")
+        snapshot = self.service.generate_digest(NOW+dt.timedelta(seconds=2))
+        self.assertEqual(len(snapshot["items"]), 1)
+        self.assertTrue(snapshot["replay"])
+        excluded = {item["id"]: item["exclusion_reason"] for item in snapshot["excluded_candidates"]}
+        self.assertEqual(excluded[newsletter.id], "older_than_14_days")
+        self.assertEqual(excluded[transcript.id], "missing_or_invalid_publication_time")
+        for item_id, original in originals.items():
+            self.assertEqual(self.service.get_article(item_id), original)
+        sources = {item["source_id"]: item for item in snapshot["sources"]}
+        self.assertEqual(sources["retired"]["status"], "error")
+        self.assertIn("2026-11-13", sources["retired"]["message"])
+        self.assertEqual(sources["healthy"]["status"], "ok")
 
     def test_undo_after_regeneration_restores_immediate_cached_view_not_study_evidence(self):
         first = self.snapshot()

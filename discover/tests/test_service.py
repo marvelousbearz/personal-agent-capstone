@@ -126,6 +126,103 @@ class DiscoverStateTests(unittest.TestCase):
         self.assertIn(second["day"], later["comparison_label"])
         self.assertNotIn("yesterday", later["comparison_label"])
 
+    def test_singapore_midnight_dates_cached_comparison_without_rewriting_evidence(self):
+        before = dt.datetime(2026, 12, 9, 15, 59, 59, tzinfo=UTC)
+        midnight = before + dt.timedelta(seconds=1)
+        prior = before - dt.timedelta(days=1)
+        self.seed([article("a", stamp=prior)], prior)
+        self.service.ingest(RefreshBatch(articles=[article("b", stamp=before)]), before, replay=True)
+        saved = self.service.generate_digest(before)
+        self.assertEqual(saved["day"], "2026-12-09")
+        self.assertEqual(saved["previous_day"], "2026-12-08")
+        self.assertTrue(next(item for item in self.service.legacy_news(before) if item["id"] == "b")["new_since_yesterday"])
+        stored_bytes = self.service.path.read_bytes()
+        view = self.service.get_discover_view(midnight)
+        self.assertEqual(view["day"], "2026-12-10")
+        self.assertEqual(view["snapshot_day"], saved["day"])
+        self.assertEqual(view["status"], "stale")
+        self.assertIn(saved["day"], view["comparison_label"])
+        self.assertIn(saved["previous_day"], view["comparison_label"])
+        self.assertNotIn("yesterday", view["comparison_label"])
+        self.assertTrue(all(not item["new_since_yesterday"] for item in self.service.legacy_news(midnight)))
+        self.assertEqual(self.service.get_snapshot(saved["snapshot_id"]), saved)
+        self.assertEqual(self.service.path.read_bytes(), stored_bytes)
+        fresh = self.service.generate_digest(midnight)
+        self.assertEqual(fresh["day"], "2026-12-10")
+        self.assertEqual(fresh["previous_day"], saved["day"])
+        self.assertEqual(fresh["previous_items"], saved["items"])
+        self.assertEqual(fresh["comparison_kind"], "yesterday")
+        self.assertTrue(all(item["change"] == "unchanged" for item in fresh["items"]))
+        self.assertTrue(fresh["replay"])
+
+    def test_stale_first_digest_has_no_relative_or_invented_comparison(self):
+        saved = self.seed([article("a")])
+        view = self.service.get_discover_view(AS_OF + dt.timedelta(days=1))
+        self.assertEqual(view["comparison_kind"], "first_run")
+        self.assertIn(saved["day"], view["comparison_label"])
+        self.assertIn("no previous comparison", view["comparison_label"])
+        self.assertNotIn("yesterday", view["comparison_label"])
+
+    def test_failed_same_day_refresh_cannot_claim_new_since_yesterday(self):
+        self.seed([article("a")])
+        tomorrow = AS_OF + dt.timedelta(days=1)
+        saved = self.seed([article("b", stamp=tomorrow)], tomorrow)
+        self.assertTrue(any(item["new_since_yesterday"] for item in self.service.legacy_news(tomorrow)))
+        failed_at = tomorrow + dt.timedelta(seconds=1)
+        self.service.ingest(RefreshBatch(statuses=[SourceStatus(SOURCE.id, SOURCE.name, SOURCE.url,
+            "error", failed_at.isoformat())]), failed_at)
+        view = self.service.get_discover_view(failed_at)
+        self.assertEqual(view["status"], "stale")
+        self.assertIn(saved["day"], view["comparison_label"])
+        self.assertIn(saved["previous_day"], view["comparison_label"])
+        self.assertNotIn("yesterday", view["comparison_label"])
+        self.assertTrue(all(not item["new_since_yesterday"] for item in self.service.legacy_news(failed_at)))
+        self.assertEqual(self.service.get_snapshot(saved["snapshot_id"]), saved)
+
+    def test_post_midnight_undo_is_not_the_previous_daily_digest(self):
+        before = dt.datetime(2026, 12, 9, 15, 59, 57, tzinfo=UTC)
+        first = self.seed([article("a", stamp=before), article("b", stamp=before)], before)
+        self.service.record_feedback("a", "skip", first["snapshot_id"], before + dt.timedelta(seconds=1))
+        ordinary = self.service.generate_digest(before + dt.timedelta(seconds=2), replay=True)
+        midnight = before + dt.timedelta(seconds=3)
+        self.service.record_feedback("a", "undo", ordinary["snapshot_id"], midnight)
+        revision = self.service.get_snapshot()
+        self.assertTrue(revision["cached_revision"])
+        self.assertTrue(revision["retained"])
+        self.assertEqual(revision["day"], ordinary["day"])
+        self.assertEqual({item["id"] for item in revision["items"]}, {"a", "b"})
+        self.assertEqual([item["id"] for item in ordinary["items"]], ["b"])
+        # The next ordinary digest must compare against the real prior-day
+        # selection, not a cached reading revision created on the new date.
+        next_day = self.service.generate_digest(midnight + dt.timedelta(seconds=1))
+        self.assertEqual(next_day["comparison_kind"], "yesterday")
+        self.assertEqual(next_day["previous_items"], ordinary["items"])
+        self.assertEqual({item["id"]: item["change"] for item in next_day["items"]},
+                         {"a": "new", "b": "unchanged"})
+        self.assertTrue(next_day["replay"])
+        self.assertEqual(self.service.get_snapshot(ordinary["snapshot_id"]), ordinary)
+        self.assertEqual(self.service.get_snapshot(revision["snapshot_id"]), revision)
+
+    def test_previous_digest_skips_either_revision_flag_and_names_real_gap(self):
+        saved = self.seed([article("a")])
+        for offset, flag in enumerate(("cached_revision", "retained"), start=1):
+            generated = AS_OF + dt.timedelta(days=offset)
+            revision = {**saved, "snapshot_id": flag, "day": generated.date().isoformat(),
+                        "generated_at": generated.isoformat(), flag: True}
+            con = self.service._write()
+            try:
+                with con:
+                    con.execute("INSERT INTO snapshots VALUES (?,?,?,?)", (revision["snapshot_id"],
+                        revision["day"], revision["generated_at"], json.dumps(revision)))
+            finally:
+                con.close()
+        after_gap = self.service.generate_digest(AS_OF + dt.timedelta(days=3), replay=True)
+        self.assertEqual(after_gap["previous_day"], saved["day"])
+        self.assertEqual(after_gap["previous_items"], saved["items"])
+        self.assertEqual(after_gap["comparison_kind"], "previous_available")
+        self.assertIn(saved["day"], after_gap["comparison_label"])
+        self.assertNotIn("yesterday", after_gap["comparison_label"])
+
     def test_feedback_actions_are_distinct_idempotent_and_reversible(self):
         snap = self.seed([article("a"), article("b")])
         sid = snap["snapshot_id"]
@@ -305,6 +402,42 @@ class DiscoverStateTests(unittest.TestCase):
         self.assertEqual(again["status"], "already_completed")
         self.assertEqual(calls, [SOURCE.id])
         self.assertEqual(self.service.get_snapshot(result["snapshot_id"])["trigger"], "scheduled")
+
+    def test_daily_schedule_survives_restart_and_exact_local_date_transition(self):
+        due = AS_OF - dt.timedelta(minutes=30)  # 07:30 in Singapore.
+        calls = []
+        def fetch(source):
+            calls.append(source.id)
+            return FEED
+        before = self.service.tick([SOURCE], due - dt.timedelta(minutes=1), fetcher=fetch, replay=True)
+        self.assertEqual(before["status"], "not_due")
+        self.assertEqual(calls, [])
+        self.assertFalse(self.root.exists())
+        first = self.service.tick([SOURCE], due, fetcher=fetch, replay=True)
+        self.assertEqual(first["status"], "generated")
+        self.assertEqual(first["day"], "2026-12-09")
+        saved = self.service.get_snapshot(first["snapshot_id"])
+        restarted = DiscoverService(self.root, interests=self.service.interests)
+        repeated = restarted.tick([SOURCE], due + dt.timedelta(seconds=1), fetcher=fetch)
+        self.assertEqual(repeated["status"], "already_completed")
+        self.assertEqual(repeated["snapshot_id"], first["snapshot_id"])
+        midnight = dt.datetime(2026, 12, 9, 16, 0, 0, tzinfo=UTC)
+        self.assertEqual(restarted.get_discover_view(midnight - dt.timedelta(seconds=1))["status"], "ready")
+        self.assertEqual(restarted.get_discover_view(midnight)["status"], "stale")
+        next_date = restarted.tick([SOURCE], midnight, fetcher=fetch)
+        self.assertEqual(next_date["status"], "not_due")
+        self.assertEqual(next_date["day"], "2026-12-10")
+        self.assertEqual(calls, [SOURCE.id])
+        second = restarted.tick([SOURCE], due + dt.timedelta(days=1), fetcher=fetch)
+        self.assertEqual(second["status"], "generated")
+        self.assertEqual(second["day"], "2026-12-10")
+        snapshot = restarted.get_snapshot(second["snapshot_id"])
+        self.assertEqual(snapshot["previous_day"], first["day"])
+        self.assertEqual(snapshot["previous_items"], saved["items"])
+        self.assertEqual(snapshot["comparison_kind"], "yesterday")
+        self.assertTrue(snapshot["replay"])
+        self.assertEqual(calls, [SOURCE.id, SOURCE.id])
+        self.assertEqual(restarted.get_snapshot(first["snapshot_id"]), saved)
 
     def test_failed_schedule_retries_and_does_not_claim_completion(self):
         due = AS_OF - dt.timedelta(minutes=30)

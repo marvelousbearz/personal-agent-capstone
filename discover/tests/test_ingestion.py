@@ -61,6 +61,47 @@ class IngestionTests(unittest.TestCase):
         self.assertEqual(article.kind, "reddit")
         self.assertIn("reddit.com", article.url)
 
+    def test_retired_reddit_rss_is_reported_before_any_fetch(self):
+        for host in ("reddit.com", "www.reddit.com", "old.reddit.com"):
+            for path in ("/r/MachineLearning/.rss", "/r/science/new.rss?limit=5", "/discover%2Erss/"):
+                source = Source("reddit", "https://" + host + path, "Reddit Science", "reddit")
+                with self.subTest(url=source.url), patch.object(ing, "_fetch_public") as transport:
+                    batch = ing.fetch_sources([source], NOW)
+                    transport.assert_not_called()
+                self.assertEqual(batch.statuses[0].status, "error")
+                self.assertIn("2026-11-13", batch.statuses[0].message)
+                self.assertIn("Approved Reddit access is required", batch.statuses[0].message)
+                self.assertEqual(batch.articles, [])
+        source = Source("reddit", "https://www.reddit.com/r/science/.rss", "Reddit Science", "reddit")
+        with self.assertRaisesRegex(ing.IngestionError, "2026-11-13"):
+            ing._fetch_public(source)
+        # Explicitly parsing retained/synthetic Atom is still supported.
+        self.assertEqual(len(ing.parse_feed(ATOM, source, NOW)), 1)
+
+    def test_reddit_retirement_does_not_affect_other_hosts_or_local_parsing(self):
+        urls = ("https://notreddit.com/feed.rss", "https://reddit.com.example.org/feed.rss",
+                "https://example.org/reddit.rss", "https://www.reddit.com/r/science/")
+        for url in urls:
+            transport = Mock(return_value=ATOM)
+            with self.subTest(url=url):
+                batch = ing.fetch_sources([replace(SOURCE, url=url)], NOW, fetcher=transport)
+                transport.assert_called_once()
+                self.assertEqual(batch.statuses[0].status, "ok")
+
+    def test_redirect_to_retired_reddit_rss_stops_before_second_dns_lookup(self):
+        public = (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 80))
+        response = Mock(status=302)
+        response.getheader.side_effect = lambda name, default=None: (
+            "https://www.reddit.com/r/science/.rss" if name == "Location" else default)
+        connection = Mock()
+        connection.getresponse.return_value = response
+        with patch.object(socket, "getaddrinfo", return_value=[public]) as resolver, \
+                patch.object(socket, "socket", return_value=Mock()), \
+                patch.object(ing.http.client, "HTTPConnection", return_value=connection):
+            with self.assertRaisesRegex(ing.IngestionError, "2026-11-13"):
+                ing._fetch_public(replace(SOURCE, url="http://example.org/feed"))
+        self.assertEqual(resolver.call_count, 1)
+
     def test_youtube_metadata_is_not_transcript(self):
         article = ing.parse_feed(YOUTUBE, replace(SOURCE, kind="youtube"), NOW)[0]
         self.assertEqual(article.evidence_kind, "video_metadata")
@@ -200,6 +241,66 @@ class IngestionTests(unittest.TestCase):
         self.assertEqual(article.kind, "transcript")
         self.assertEqual(article.evidence_kind, "user_provided_transcript")
         self.assertIn("Source URL: " + SOURCE.url, article.provenance)
+
+    def test_webvtt_extracts_speech_and_removes_control_metadata(self):
+        text = ("\ufeffWEBVTT English captions\r\nKind: captions\r\nLanguage: en\r\n\r\n"
+                "NOTE Editorial note must not enter the summary.\r\nHidden note.\r\n\r\n"
+                "STYLE\r\n::cue { color: lime; }\r\n\r\n"
+                "REGION\r\nid:main\r\nwidth:80%\r\n\r\n"
+                "17\r\n00:00:00.000 --> 00:00:02.000 align:start position:10%\r\n"
+                "<v Speaker>The measured count is 2026.</v>\r\n\r\n"
+                "named-cue\r\n00:02.000 --> 00:04.000\r\n"
+                "123\r\nThis <00:02.500>is <b>actual speech</b> &amp; evidence.\r\n")
+        article = ing.import_transcript(text, SOURCE, NOW, "Real transcript sample")[0]
+        self.assertEqual(article.excerpt, "The measured count is 2026. 123 This is actual speech & evidence.")
+        self.assertEqual(article.kind, "transcript")
+        self.assertEqual(article.evidence_kind, "user_provided_transcript")
+        self.assertIsNone(article.published_at)
+
+    def test_webvtt_spoken_numbers_and_metadata_words_are_not_removed(self):
+        text = ("WEBVTT\n\n00:00.000 --> 00:02.000\n"
+                "The notes say NOTE and STYLE.\n2026\n\n"
+                "00:01.000 --> 00:03.000\nThe overlapping speaker says REGION.\n")
+        article = ing.import_transcript(text, SOURCE, NOW, "Caption speech")[0]
+        self.assertEqual(article.excerpt,
+                         "The notes say NOTE and STYLE. 2026 The overlapping speaker says REGION.")
+
+    def test_malformed_webvtt_never_falls_back_to_plain_text(self):
+        documents = (
+            " WEBVTT\n\n00:00.000 --> 00:01.000\nSpeech.",
+            "webvtt\n\n00:00.000 --> 00:01.000\nSpeech.",
+            "WEBVTTbad\n\n00:00.000 --> 00:01.000\nSpeech.",
+            "WEBVTT\n00:00.000 --> 00:01.000\nSpeech.",
+            "WEBVTT\n\n00:61.000 --> 00:62.000\nSpeech.",
+            "WEBVTT\n\n00:02.000 --> 00:01.000\nSpeech.",
+            "WEBVTT\n\n00:01.000 --> 00:01.000\nSpeech.",
+            "WEBVTT\n\nUnexpected block without cue timings.",
+            "WEBVTT\n\n00:00.000 --> missing\nSpeech.",
+            "WEBVTT\n\n00:00.000 --> 00:01.000\nSpeech.\n00:02.000 --> 00:03.000\nMore speech.",
+            "WEBVTT\n\n00:02.000 --> 00:03.000\nSpeech.\n\n00:01.000 --> 00:02.000\nMore speech.",
+            "WEBVTT\n\n00:00.000 --> 00:01.000\nSpeech.\n\nSTYLE\n::cue {color:red;}",
+        )
+        for text in documents:
+            with self.subTest(text=text):
+                with self.assertRaisesRegex(ing.IngestionError, "WebVTT transcript is malformed"):
+                    ing.import_transcript(text, SOURCE, NOW, "Caption speech")
+
+    def test_empty_webvtt_and_caption_metadata_only_are_rejected(self):
+        for text in ("WEBVTT\n\n", "WEBVTT\n\nNOTE No spoken text here.\n",
+                     "WEBVTT\n\n00:00.000 --> 00:01.000\n<script>hidden()</script>"):
+            with self.subTest(text=text):
+                with self.assertRaisesRegex(ing.IngestionError, "no readable speech"):
+                    ing.import_transcript(text, SOURCE, NOW, "Caption speech")
+
+    def test_webvtt_retains_bounds_and_plain_text_compatibility(self):
+        text = "WEBVTT\n\n00:00.000 --> 00:01.000\n" + "Actual spoken evidence. " * 200
+        article = ing.import_transcript(text, SOURCE, NOW, "Caption speech")[0]
+        self.assertLessEqual(len(article.excerpt), 2400)
+        self.assertTrue(article.excerpt.startswith("Actual spoken evidence."))
+        with self.assertRaisesRegex(ing.IngestionError, "size limit"):
+            ing.import_transcript(text + "x" * ing.MAX_IMPORT_BYTES, SOURCE, NOW, "Caption speech")
+        plain = "The speaker discusses 00:01.000 and 2026 as literal examples."
+        self.assertEqual(ing.import_transcript(plain, SOURCE, NOW, "Plain transcript")[0].excerpt, plain)
 
     def test_imports_accept_explicit_aware_publication_time(self):
         article = ing.import_transcript("The speaker explains practical testing.", SOURCE, NOW,

@@ -387,8 +387,15 @@ class DiscoverService:
                     excluded.append({**article.to_dict(), "exclusion_reason": "conservative_duplicate"})
             profile, profile_version = self._profile(con)
             day = self._day(as_of)
-            previous_row = con.execute("SELECT payload FROM snapshots WHERE day<? AND generated_at<=? ORDER BY day DESC, generated_at DESC, rowid DESC LIMIT 1", (day, _stamp(as_of))).fetchone()
-            previous = json.loads(previous_row[0]) if previous_row else None
+            previous = None
+            previous_rows = con.execute("SELECT payload FROM snapshots WHERE day<? AND generated_at<=? ORDER BY day DESC, generated_at DESC, rowid DESC", (day, _stamp(as_of)))
+            for previous_row in previous_rows:
+                candidate = json.loads(previous_row[0])
+                # Saved-reading revisions keep their original content day.
+                # They are not a daily digest, even when Undo happens later.
+                if not candidate.get("cached_revision") and not candidate.get("retained"):
+                    previous = candidate
+                    break
             replay = bool(replay or self._meta(con, "replay_seen", False) or (previous and previous.get("replay")))
             if replay:
                 self._set_meta(con, "replay_seen", True)
@@ -467,11 +474,19 @@ class DiscoverService:
             skips = [item for item in state.values() if item["choice"] == "skip"]
             skips.sort(key=lambda item: (item["updated_at"], item["story_id"]), reverse=True)
             stale = bool(refresh.get("all_failed")) or snapshot["day"] != day
+            comparison_label = snapshot["comparison_label"]
+            for item in items:
+                item["reason"] = f"At digest generation on {snapshot['generated_at']}: {item['reason']}"
+            if stale:
+                comparison_label = (f"Cached digest from {snapshot['day']}; compared with the digest from {snapshot['previous_day']}."
+                                    if snapshot.get("previous_day") else
+                                    f"Cached digest from {snapshot['day']}; no previous comparison is available.")
             message = ("Source refresh failed; showing the last successful digest." if refresh.get("all_failed") else
                        "Showing a cached digest from " + snapshot["day"] + ". Refresh to update it." if snapshot["day"] != day else
                        "Some stories are hidden by your feedback. Undo a skip or generate a new digest." if len(items) < len(snapshot["items"]) else snapshot["message"])
             return {**snapshot, "status": "stale" if stale else "ready", "snapshot_day": snapshot["day"],
                     "day": day, "items": items, "sources": sources, "message": message,
+                    "comparison_label": comparison_label,
                     "undo_story_id": skips[0]["story_id"] if skips else None}
         finally:
             con.close()
@@ -591,5 +606,6 @@ class DiscoverService:
         """Adapt cached Discover items without touching the shared application DB."""
         view = self.get_discover_view(as_of)
         return [{**item, "source": item["source_name"], "published": item["published_at"],
-                 "new_since_yesterday": view.get("comparison_kind") == "yesterday" and item["change"] in ("new", "updated")}
+                 "new_since_yesterday": view.get("status") == "ready" and view.get("snapshot_day") == view["day"]
+                 and view.get("comparison_kind") == "yesterday" and item["change"] in ("new", "updated")}
                 for item in view["items"]]

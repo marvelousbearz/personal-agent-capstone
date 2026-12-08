@@ -1,6 +1,5 @@
 [
   {"id":"bbc-technology","name":"BBC Technology","url":"https://feeds.bbci.co.uk/news/technology/rss.xml","kind":"feed"},
   {"id":"guardian-technology","name":"The Guardian Technology","url":"https://www.theguardian.com/technology/rss","kind":"feed"},
-  {"id":"reddit-machinelearning","name":"Reddit Machine Learning","url":"https://www.reddit.com/r/MachineLearning/.rss","kind":"feed"},
   {"id":"youtube-configured-channel","name":"Team-configured YouTube channel","url":"https://www.youtube.com/feeds/videos.xml?channel_id=UCWN3xxRkmTPmbKwht9FuE5A","kind":"feed"}
 ]

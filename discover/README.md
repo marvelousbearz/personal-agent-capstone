@@ -2,7 +2,7 @@
 
 Hoon's isolated news and reading digest for the Personal Agent capstone. It normalizes supported public feeds or user-supplied newsletter/transcript files, ranks relevant recent stories, explains selections, and learns from Open, Useful, Skip and Undo. It uses only Python's standard library and makes no paid model calls.
 
-Latest verification: [real-news validation and remaining tasks](docs/live_validation.md). The actual BBC/Guardian run passed 13 end-to-end checks; 145 regression tests passed. This is technical evidence, separate from the required real daily participant study.
+Latest verification: [actual newsletter/transcript inputs and date boundaries](docs/input_date_validation.md). The earlier [live news flow](docs/live_validation.md) remains historical evidence. Technical input and replay checks are separate from the required real daily participant study.
 
 **Release boundary:** this directory is new. The existing team application has not been edited. The leader must review and apply [integration.patch](integration.patch) to connect the team application. Until then, use the separate Discover preview.
 
@@ -17,7 +17,7 @@ uv run python -m discover serve
 
 Open http://127.0.0.1:8766/discover. The first page is intentionally empty. **Refresh sources** explicitly downloads the feeds in `discover/sources.example.json`. GET requests only display cached data. External feeds may be unavailable; the page reports source health and retains the last successful digest.
 
-No API key is required. Do not add credentials to source URLs or files. The default sources are BBC Technology and The Guardian Technology, verified in the December 9 live run. The original Reddit/YouTube examples remain in `sources.optional.json`; the Reddit URL returned 404 in that run. Recheck provider availability on the demonstration machine.
+No API key is required. Do not add credentials to source URLs or files. The default sources are BBC Technology and The Guardian Technology, verified in the December 9 live run. `sources.optional.json` contains the YouTube metadata example. Reddit ended RSS support on November 13, 2026; `sources.retired.json` is a negative diagnostic example, not a working feed. Approved Reddit access remains an external prerequisite. Recheck active providers on the demonstration machine.
 
 The course uses uv. This implementation was verified using an existing bundled Python 3.12 runtime without installing packages or running uv sync. Follow the local security audit before introducing new external software.
 
@@ -32,13 +32,15 @@ uv run python -m discover import-newsletter path/to/consented-newsletter.eml --u
 uv run python -m discover import-transcript path/to/transcript.txt --url https://www.youtube.com/watch?v=VIDEO_ID --name "Video transcript" --source-id video --title "Original video title" --published-at 2026-12-09T00:00:00+00:00
 ```
 
-These URLs and paths are placeholders, not verified data. A newsletter uses its actual Date header, with optional `--published-at` as fallback. Transcripts need an explicit publication time. YouTube feeds contain **video metadata**, not transcripts; transcript text must be supplied separately with permission.
+These URLs and paths are placeholders, not verified data. A newsletter uses its actual Date header, with optional `--published-at` as fallback. Transcripts accept English plain text or WebVTT. Use a verified publication timestamp when available; missing timestamps stay unknown and cannot qualify for the current digest. YouTube feeds contain **video metadata**, not transcripts; permitted transcript material must be supplied separately.
 
 `daily` must remain running. It checks once every 30 seconds, generates at most one scheduled success per local date, and retries failed attempts after five minutes. It does not install a background service or an operating-system scheduled task. The preview and daily process may share the same data directory.
 
 Global options go before the command: `--data-dir path`, `--timezone Asia/Singapore`, `--as-of aware-ISO-time`. Use a separate data directory for fixtures or replay. Replayed evidence stays marked and cannot become prospective evaluation data. The Singapore timezone has an explicit UTC+08 fallback; other unavailable timezones fail with an error.
 
 Set interests with one comma-separated argument, for example `python -m discover --interests "AI,technology,research" serve`. Use the same option for refresh/daily/serve processes. Interests are configuration, not persisted GUI settings; the integrated host currently uses its default interests. Undo after a refresh appends a cached restoration revision without fetching sources or altering the earlier rated snapshot.
+
+Cached revisions are never selected as the previous ordinary daily digest. A stale view names the saved dates explicitly, and its host adapter does not claim fresh changes since yesterday. "New to this digest" compares the selected top five with the previous selected top five; it does not mean first published today.
 
 ## Workflows
 

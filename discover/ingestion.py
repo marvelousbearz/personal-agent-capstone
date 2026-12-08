@@ -324,6 +324,17 @@ def _http_status_message(status: int) -> str:
     return "HTTP " + str(status) + ": " + hints.get(status, fallback)
 
 
+def _reject_retired_reddit_feed(url: str) -> None:
+    """Reject the retired public RSS interface before any DNS or HTTP request."""
+    parts = urllib.parse.urlsplit(url)
+    host = parts.hostname or ""
+    path = urllib.parse.unquote(parts.path).rstrip("/").lower()
+    if (host == "reddit.com" or host.endswith(".reddit.com")) and path.endswith(".rss"):
+        raise IngestionError(
+            "Reddit RSS support ended on 2026-11-13. Approved Reddit access is required; "
+            "choose another public feed while access is unavailable.")
+
+
 class _DeadlineReader(io.RawIOBase):
     def __init__(self, owner):
         self.owner = owner
@@ -377,6 +388,7 @@ def _fetch_public(source: Source) -> bytes:
     deadline = time.monotonic() + FETCH_TIMEOUT
     visited = set()
     for _ in range(MAX_REDIRECTS + 1):
+        _reject_retired_reddit_feed(current)
         if current in visited:
             raise IngestionError("The source has a redirect loop.")
         visited.add(current)
@@ -476,6 +488,7 @@ def fetch_sources(sources, as_of: dt.datetime, fetcher=None) -> RefreshBatch:
             safe_url, source_name = source.url, source.name
             if source.kind not in ("feed", "rss", "atom", "reddit", "youtube"):
                 raise IngestionError("This source must be imported explicitly as text.")
+            _reject_retired_reddit_feed(source.url)
             if fetcher is None:
                 payload = transport(source)
             else:
@@ -536,12 +549,79 @@ Attachments are ignored. No URL in the message is fetched.
                      "user_provided_newsletter", kind="newsletter")]
 
 
+_VTT_TIMESTAMP = r"(?:[0-9]{2,}:)?[0-5][0-9]:[0-5][0-9]\.[0-9]{3}"
+_VTT_TIMING = re.compile(
+    r"^(" + _VTT_TIMESTAMP + r")[ \t]+-->[ \t]+(" + _VTT_TIMESTAMP +
+    r")(?:[ \t]+(?:[^\s:]+:[^\s]+)(?:[ \t]+[^\s:]+:[^\s]+)*)?[ \t]*$")
+_VTT_INLINE_TIMESTAMP = re.compile(r"<" + _VTT_TIMESTAMP + r">")
+
+
+def _transcript_text(text: str) -> str:
+    """Extract speech from WebVTT, retaining the existing plain-text interface.
+
+The reserved WEBVTT prefix is checked even when its casing or leading whitespace
+is invalid, so malformed caption files cannot silently become ordinary prose.
+"""
+    normalized = text.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+    if not normalized.lstrip().upper().startswith("WEBVTT"):
+        return text
+    malformed = "The supplied WebVTT transcript is malformed."
+    lines = normalized.split("\n")
+    if not re.fullmatch(r"WEBVTT(?:[ \t][^\n]*)?", lines[0]) or "-->" in lines[0]:
+        raise IngestionError(malformed)
+    separator = next((index for index, line in enumerate(lines[1:], 1) if not line.strip()), None)
+    if separator is None or any("-->" in line for line in lines[1:separator]):
+        raise IngestionError(malformed)
+    body = "\n".join(lines[separator + 1:]).strip("\n")
+    speech = []
+    previous_start = -1
+
+    def milliseconds(stamp):
+        fields = stamp.split(":")
+        seconds, fraction = fields[-1].split(".")
+        hours = int(fields[0]) if len(fields) == 3 else 0
+        return ((hours * 60 + int(fields[-2])) * 60 + int(seconds)) * 1000 + int(fraction)
+
+    for block in re.split(r"\n[ \t]*\n", body):
+        if not block.strip():
+            continue
+        cue = block.split("\n")
+        if re.match(r"^NOTE(?:[ \t]|$)", cue[0]):
+            continue
+        if cue[0] in ("STYLE", "REGION"):
+            if previous_start >= 0 or any("-->" in line for line in cue):
+                raise IngestionError(malformed)
+            continue
+        timing_index = 0 if "-->" in cue[0] else 1
+        if len(cue) <= timing_index:
+            raise IngestionError(malformed)
+        match = _VTT_TIMING.fullmatch(cue[timing_index])
+        if not match:
+            raise IngestionError(malformed)
+        try:
+            start, end = (milliseconds(value) for value in match.groups())
+        except ValueError:
+            raise IngestionError(malformed) from None
+        if start < previous_start or end <= start:
+            raise IngestionError(malformed)
+        previous_start = start
+        content = "\n".join(cue[timing_index + 1:])
+        if "-->" in content:
+            raise IngestionError(malformed)
+        speech.append(_VTT_INLINE_TIMESTAMP.sub("", content))
+    content = "\n".join(speech)
+    if not _plain(content, 2400):
+        raise IngestionError("The WebVTT transcript has no readable speech.")
+    return content
+
+
 def import_transcript(text: str, source: Source, as_of: dt.datetime, title: str,
                       published_at: str | None = None) -> list[Article]:
-    """Import supplied English transcript text with its original source URL."""
+    """Import supplied English plain text or WebVTT with its original source URL."""
     stamp, source = _reference(as_of), _source(source)
     if not isinstance(text, str) or not text.strip() or len(text.encode("utf-8")) > MAX_IMPORT_BYTES:
         raise IngestionError("The supplied transcript is empty or exceeds the size limit.")
+    text = _transcript_text(text)
     if not _plain(text, 2400):
         raise IngestionError("The transcript has no readable text.")
     return [_article(source, title, source.url, text, _explicit_published(published_at), stamp,

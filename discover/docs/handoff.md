@@ -1,5 +1,7 @@
 # Leader handoff
 
+Latest follow-up: [actual input and date validation](input_date_validation.md). Real public EFF newsletter and MIT VTT imports are verified; these historical inputs are not current recommendations or participant observations. Reddit RSS has been retired and approved access is unavailable. Date comparison fixes preserve ordinary daily baselines and immutable snapshots. Existing team files and the unapplied integration boundary are unchanged.
+
 ## Scope and ownership
 
 Authoring scope: Hoon's Discover component only. Baseline: `4ba4af338f0fbfec2bf5f794a2cdb7435d38bb8b`. Branch: `codex/discover`. All original tracked team files remain unchanged.
