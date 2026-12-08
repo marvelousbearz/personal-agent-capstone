@@ -8,10 +8,12 @@ import email
 import email.utils
 import hashlib
 import html
+import imaplib
 import json
 import os
 import re
 import secrets
+import ssl
 import sqlite3
 import subprocess
 import sys
@@ -31,18 +33,14 @@ ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "data"
 DB = DATA / "agent.sqlite3"
 TOKEN = DATA / "google_token.json"
-OUTLOOK_TOKEN = DATA / "microsoft_token.json"
+QQ_AUTH = DATA / "qq_mail.json"
 CONFIG = DATA / "config.json"
 KEY_FILE = ROOT / "API.txt"
 CSRF = secrets.token_urlsafe(32)
 FLASH = {}
 FLASH_LOCK = threading.Lock()
-OAUTH_PENDING = {}
-OAUTH_LOCK = threading.Lock()
 TAROT_LOCK = threading.Lock()
 SCOPES = "https://www.googleapis.com/auth/gmail.readonly"
-OUTLOOK_SCOPES = "openid profile User.Read Mail.Read offline_access"
-OUTLOOK_AUTH = "https://login.microsoftonline.com/common/oauth2/v2.0"
 DATE_RE = re.compile(r"\b(20\d{2}[-/](?:0?[1-9]|1[0-2])[-/](?:[0-2]?\d|3[01]))\b")
 KEYWORDS = ("deadline", "due", "submit", "payment", "renew", "expiry", "expire", "appointment", "截止", "到期", "缴费", "提交")
 TAROT_CARDS = (
@@ -119,10 +117,8 @@ def iso(value):
     return value.astimezone(ZoneInfo(config()["timezone"]))
 
 
-def request_json(url, token=None, data=None, extra_headers=None):
+def request_json(url, token=None, data=None):
     headers = {"User-Agent": "PersonalAgentCapstone/0.1", "Accept": "application/json"}
-    if extra_headers:
-        headers.update(extra_headers)
     if token:
         headers["Authorization"] = "Bearer " + token
     if data is not None:
@@ -217,106 +213,90 @@ def sync_gmail():
     return f"Synced {nmail} recent emails (read-only)."
 
 
-def outlook_client_id():
-    return os.environ.get("MICROSOFT_CLIENT_ID", "").strip() or config().get("microsoft_client_id", "").strip()
+def qq_connection():
+    if not QQ_AUTH.exists():
+        return {}
+    return json.loads(QQ_AUTH.read_text())
 
 
-def outlook_token():
-    if not OUTLOOK_TOKEN.exists():
-        raise RuntimeError("Outlook is not connected. Use Sync Outlook to sign in.")
-    tok = json.loads(OUTLOOK_TOKEN.read_text())
-    if tok.get("expires_at", 0) > time.time() + 60:
-        return tok["access_token"]
-    client_id = outlook_client_id()
-    if not client_id or not tok.get("refresh_token"):
-        raise RuntimeError("Outlook authorization expired. Connect it again.")
-    fresh = request_json(OUTLOOK_AUTH + "/token", data={
-        "client_id": client_id, "refresh_token": tok["refresh_token"],
-        "grant_type": "refresh_token", "scope": OUTLOOK_SCOPES})
-    tok.update(fresh)
-    tok["expires_at"] = time.time() + fresh.get("expires_in", 3600)
-    OUTLOOK_TOKEN.write_text(json.dumps(tok)); OUTLOOK_TOKEN.chmod(0o600)
-    return tok["access_token"]
-
-
-def outlook_account():
-    if not OUTLOOK_TOKEN.exists():
-        return ""
-    return json.loads(OUTLOOK_TOKEN.read_text()).get("email", "")
-
-
-def outlook_auth_url(email_address, redirect):
-    client_id = outlook_client_id()
-    if not client_id:
-        raise RuntimeError("Set MICROSOFT_CLIENT_ID in your environment or data/config.json before connecting Outlook.")
-    verifier = secrets.token_urlsafe(48)
-    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
-    state = secrets.token_urlsafe(24)
-    with OAUTH_LOCK:
-        OAUTH_PENDING.clear()
-        OAUTH_PENDING[state] = {"email": email_address, "verifier": verifier, "redirect": redirect, "created": time.time()}
-    params = {"client_id": client_id, "response_type": "code", "redirect_uri": redirect,
-              "scope": OUTLOOK_SCOPES, "response_mode": "query", "state": state,
-              "login_hint": email_address, "code_challenge": challenge, "code_challenge_method": "S256"}
-    return OUTLOOK_AUTH + "/authorize?" + urllib.parse.urlencode(params)
-
-
-def finish_outlook_auth(query):
-    state = query.get("state", [""])[0]
-    with OAUTH_LOCK:
-        pending = OAUTH_PENDING.pop(state, None)
-    if not pending or time.time() - pending["created"] > 600:
-        raise RuntimeError("Outlook sign-in expired. Select Sync Outlook and try again.")
-    if query.get("error"):
-        raise RuntimeError("Microsoft sign-in was cancelled or denied.")
-    code = query.get("code", [""])[0]
+def sync_qq_mail(address, authorization_code=""):
+    """Read recent QQ Inbox mail without changing message flags or sending mail."""
+    address = address.strip().lower()
+    if not re.fullmatch(r"[^\s@]+@(qq\.com|foxmail\.com|vip\.qq\.com)", address) or len(address) > 254:
+        raise ValueError("Enter a QQ, Foxmail, or VIP QQ email address.")
+    saved = qq_connection()
+    code = "".join(authorization_code.split()) if authorization_code else ""
+    if not code and saved.get("email") == address:
+        code = saved.get("authorization_code", "")
     if not code:
-        raise RuntimeError("Microsoft did not return an authorization code.")
-    tok = request_json(OUTLOOK_AUTH + "/token", data={
-        "client_id": outlook_client_id(), "code": code, "code_verifier": pending["verifier"],
-        "redirect_uri": pending["redirect"], "grant_type": "authorization_code", "scope": OUTLOOK_SCOPES})
-    profile = request_json("https://graph.microsoft.com/v1.0/me?$select=mail,userPrincipalName", tok["access_token"])
-    addresses = {str(profile.get(key, "")).lower() for key in ("mail", "userPrincipalName")}
-    if pending["email"].lower() not in addresses:
-        raise RuntimeError("The signed-in Microsoft account differs from the email entered. Try again with its primary address.")
-    previous_account = outlook_account()
-    if previous_account and previous_account.lower() != pending["email"].lower():
-        con = db()
-        try:
-            con.execute("delete from mail where source='Outlook'")
-            con.commit()
-        finally:
-            con.close()
-    tok["email"] = pending["email"]
-    tok["expires_at"] = time.time() + tok.get("expires_in", 3600)
-    DATA.mkdir(mode=0o700, exist_ok=True); DATA.chmod(0o700)
-    OUTLOOK_TOKEN.write_text(json.dumps(tok)); OUTLOOK_TOKEN.chmod(0o600)
-    return sync_outlook()
-
-
-def sync_outlook():
-    token = outlook_token()
-    since = (now() - dt.timedelta(days=30)).astimezone(dt.timezone.utc)
-    params = {"$top": "100", "$select": "id,subject,from,body,receivedDateTime",
-              "$orderby": "receivedDateTime desc"}
-    url = "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages?" + urllib.parse.urlencode(params)
-    response = request_json(url, token, extra_headers={"Prefer": 'outlook.body-content-type="text"'})
+        raise RuntimeError("Enter the QQ Mail authorization code, not your QQ password.")
+    if not re.fullmatch(r"[A-Za-z0-9]{16}", code):
+        raise ValueError("The QQ Mail authorization code should contain 16 letters or numbers.")
+    since = now() - dt.timedelta(days=30)
     rows = []
-    for item in response.get("value", []):
-        received = item.get("receivedDateTime", "")
-        if not received or dt.datetime.fromisoformat(received.replace("Z", "+00:00")) < since:
-            continue
-        sender = (item.get("from") or {}).get("emailAddress") or {}
-        body = (item.get("body") or {}).get("content") or ""
-        rows.append(("outlook:" + item["id"], sender.get("address", ""),
-                     item.get("subject") or "(No subject)", body[:20000], received, "Outlook"))
+    client = None
+    try:
+        client = imaplib.IMAP4_SSL("imap.qq.com", 993, ssl_context=ssl.create_default_context(), timeout=20)
+        try:
+            client.login(address, code)
+        except imaplib.IMAP4.error as exc:
+            raise RuntimeError("QQ Mail login failed. Enable IMAP and use a current authorization code.") from exc
+        status, _ = client.select("INBOX", readonly=True)
+        if status != "OK":
+            raise RuntimeError("QQ Mail Inbox could not be opened.")
+        status, matches = client.uid("search", None, "SINCE", since.strftime("%d-%b-%Y"))
+        if status != "OK":
+            raise RuntimeError("QQ Mail search failed.")
+        for uid in (matches[0].split() if matches and matches[0] else [])[-100:]:
+            status, size_data = client.uid("fetch", uid, "(RFC822.SIZE)")
+            if status != "OK":
+                continue
+            size_text = b" ".join(part if isinstance(part, bytes) else part[0] for part in size_data if part)
+            size_match = re.search(rb"RFC822\.SIZE\s+(\d+)", size_text)
+            if size_match and int(size_match.group(1)) > 2_000_000:
+                continue
+            status, message_data = client.uid("fetch", uid, "(BODY.PEEK[])")
+            if status != "OK":
+                continue
+            raw = next((part[1] for part in message_data if isinstance(part, tuple) and isinstance(part[1], bytes)), None)
+            if not raw:
+                continue
+            msg = email.message_from_bytes(raw, policy=policy.default)
+            try:
+                received = email.utils.parsedate_to_datetime(str(msg.get("Date", "")))
+                if received.tzinfo is None:
+                    received = received.replace(tzinfo=dt.timezone.utc)
+            except (ValueError, TypeError):
+                received = now()
+            if received < since:
+                continue
+            body = msg.get_body(preferencelist=("plain", "html"))
+            content = body.get_content() if body else ""
+            if body and body.get_content_type() == "text/html":
+                content = html.unescape(re.sub(r"<[^>]+>", " ", content))
+            mid = hashlib.sha256((address + "|" + uid.decode()).encode()).hexdigest()
+            rows.append(("qq:" + mid, str(msg.get("From", ""))[:500], str(msg.get("Subject", "(No subject)"))[:1000],
+                         content[:20000], received.isoformat(), "QQ Mail"))
+    except (OSError, TimeoutError) as exc:
+        raise RuntimeError("Could not reach QQ Mail. Check the network and try again.") from exc
+    finally:
+        if client is not None:
+            try:
+                client.logout()
+            except Exception:
+                pass
     con = db()
     try:
-        con.executemany("insert or replace into mail values(?,?,?,?,?,?)", rows)
-        con.commit()
+        with con:
+            con.execute("delete from mail where source='QQ Mail'")
+            con.executemany("insert into mail values(?,?,?,?,?,?)", rows)
     finally:
         con.close()
-    return f"Synced {len(rows)} recent Outlook emails (read-only)."
+    DATA.mkdir(mode=0o700, exist_ok=True); DATA.chmod(0o700)
+    with os.fdopen(os.open(QQ_AUTH, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as handle:
+        json.dump({"email": address, "authorization_code": code}, handle)
+    QQ_AUTH.chmod(0o600)
+    return f"Synced {len(rows)} recent QQ emails (read-only)."
 
 
 def sync_apple_calendar():
@@ -918,20 +898,24 @@ def render(brief, notice="", page="/"):
                 f"<input type='hidden' name='page' value='{page}'><button class='button{' button-primary' if primary else ''}' type='submit'>"
                 f"{icon}<span class='button-label'>{label}</span></button></form>")
 
-    def outlook_dialog():
-        account = outlook_account()
-        configured = bool(outlook_client_id())
-        setup = "" if configured else "<p class='dialog-hint'>Outlook sign-in is not ready on this device. Ask the app owner to finish setup.</p>"
+    def qq_dialog():
+        saved = qq_connection()
+        account = saved.get("email", "")
+        code_required = "" if saved.get("authorization_code") else " required"
         return ("<dialog id='mail-dialog' class='mail-dialog' aria-labelledby='mail-dialog-title'><div class='mail-dialog-inner'>"
-                "<div class='mail-dialog-head'><div><span class='eyebrow'>MAIL CONNECTION</span><h2 id='mail-dialog-title'>Sync Outlook</h2></div>"
+                "<div class='mail-dialog-head'><div><span class='eyebrow'>QQ MAIL</span><h2 id='mail-dialog-title'>Sync inbox</h2></div>"
                 "<form method='dialog'><button class='dialog-close' aria-label='Close'>×</button></form></div>"
-                "<p>Enter your Microsoft email address. Sign in with Microsoft the first time; later syncs use the saved connection.</p>"
-                "<form method='post' action='/connect-outlook'><input type='hidden' name='csrf' value='" + CSRF + "'>"
+                "<p>Connect your QQ inbox to find dates and reminders. Daybook only reads recent messages.</p>"
+                "<form method='post' action='/sync-qq-mail' onsubmit=\"const b=this.querySelector('button[type=submit]');b.disabled=true;b.textContent='Syncing…'\"><input type='hidden' name='csrf' value='" + CSRF + "'>"
                 "<input type='hidden' name='page' value='" + page + "'>"
-                "<label for='outlook-email'>Email address</label><input id='outlook-email' name='email' type='email' autocomplete='email' required value='" + esc(account, quote=True) + "' placeholder='you@outlook.com'>"
-                + setup + "<div class='dialog-actions'><button class='button button-primary' type='submit'" + ("" if configured else " disabled") + ">Continue →</button></div></form></div></dialog>")
+                "<label for='qq-email'>QQ email address</label><input id='qq-email' name='email' type='email' autocomplete='email' required value='" + esc(account, quote=True) + "' placeholder='you@qq.com'>"
+                "<label for='qq-code'>QQ Mail authorization code</label><input id='qq-code' name='authorization_code' type='password' autocomplete='off' inputmode='text'" + code_required + " placeholder='" + ("Leave blank to use saved code" if account else "16-character code") + "'>"
+                "<p class='dialog-hint'>Use the 16-character code from QQ Mail settings, not your QQ password. "
+                "<a href='https://help.mail.qq.com/detail/106/985' target='_blank' rel='noopener noreferrer'>How to get it ↗</a> "
+                "The code is saved only on this Mac after a successful sync.</p>"
+                "<div class='dialog-actions'><button class='button button-primary' type='submit'>Sync mail →</button></div></form></div></dialog>")
 
-    mail_sync_button = "<button class='button button-primary' type='button' onclick=\"document.getElementById('mail-dialog').showModal()\">Sync Outlook</button>"
+    mail_sync_button = "<button class='button button-primary' type='button' onclick=\"document.getElementById('mail-dialog').showModal()\">Sync QQ Mail</button>"
 
     hero = (f"<section class='hero hero-clock-layout' aria-labelledby='agent-heading'><div class='hero-content'><div class='hero-head'>"
             f"<span class='eyebrow' id='agent-heading'>TODAY'S NOTE</span>"
@@ -974,7 +958,7 @@ def render(brief, notice="", page="/"):
         content = banner("Dates from email", "Check the original message before you act on a date.", "✉")
         content += "<div class='page-layout'>" + section("Upcoming deadlines", "Within the next seven days", f"{len(brief['due'])} items", f"<ul class='list'>{due}</ul>")
         content += "<div class='page-stack'>" + section("Mail triage", "Latest imported messages", f"{brief['counts']['mail']} total", mail_table())
-        content += note("About Outlook", "Outlook access is read-only. You can also import EML files locally.") + "</div></div>" + outlook_dialog()
+        content += note("About QQ Mail", "Sync reads recent Inbox messages. You can also import EML files locally.") + "</div></div>" + qq_dialog()
     elif page == "/discover":
         title, subtitle, eyebrow = "Discover", "Recent links from your feeds.", "FEEDS"
         actions = action_form("/refresh", "Refresh feeds", True)
@@ -1002,9 +986,9 @@ def render(brief, notice="", page="/"):
         content = banner("Bills and renewals", "Dates found in email; check the source before acting.", "☼")
         content += "<div class='page-layout'>" + section("Reminders", "Renewals, bills and other notices", f"{len(brief['reminders'])} items", f"<ul class='list'>{reminders}</ul>")
         content += "<div class='page-stack'>" + section("Overlapping dates", "Deadlines on calendar event days", f"{len(brief['clashes'])} overlaps", f"<ul class='list'>{clashes}</ul>")
-        content += note("Check the source", "Dates found in email may be incomplete. Open the original message for details.") + "</div></div>" + outlook_dialog()
+        content += note("Check the source", "Dates found in email may be incomplete. Open the original message for details.") + "</div></div>" + qq_dialog()
 
-    notice_class = "notice error" if notice.startswith(("Action failed:", "Outlook sync failed:", "抽牌失败：")) else "notice"
+    notice_class = "notice error" if notice.startswith(("Action failed:", "抽牌失败：")) else "notice"
     top_date = "" if page == "/" else f"<span class='date-chip'>{esc(display_date)}</span>"
     page_script = CLOCK_SCRIPT if page == "/" else TAROT_SCRIPT if page == "/calendar" else ""
     heading_html = esc(title)
@@ -1014,7 +998,7 @@ def render(brief, notice="", page="/"):
 <main class='main'><header class='topbar'><a class='brand' href='/'><span class='brand-mark' aria-hidden='true'>✎</span><span class='brand-name'>day<span class='brand-accent'>book</span></span></a><div class='breadcrumb'><span class='folio'>PAGE {folio}</span><span aria-hidden='true'>·</span><strong>{esc(page_name)}</strong></div><div class='top-actions'>{top_date}<span class='avatar' aria-label='User {name}'>{name[:1].upper()}</span></div></header>
 <div class='intro'><div><div class='eyebrow'>{eyebrow}</div><h1>{heading_html}</h1><p>{subtitle}</p></div><div class='button-row'>{actions}</div></div>
 <p class='{notice_class}' role='status' aria-live='polite'>{esc(notice)}</p>{content}
-<footer class='footer'><span>Daybook · Your notes for today</span><span>Calendar and email access are read-only · Check dates against their source</span></footer></main></div>{page_script}</body></html>"""
+<footer class='footer'><span>Daybook · Your notes for today</span><span>Daybook reads calendar and mail · Check dates against their source</span></footer></main></div>{page_script}</body></html>"""
 
 
 def mail_table():
@@ -1038,13 +1022,6 @@ def serve(port):
         def do_GET(self):
             url = urllib.parse.urlsplit(self.path)
             page = url.path
-            if page == "/outlook/callback":
-                try:
-                    note = finish_outlook_auth(urllib.parse.parse_qs(url.query))
-                    build_brief()
-                except Exception as exc:
-                    note = f"Outlook sync failed: {exc}"
-                return self.redirect_with_notice("/inbox", note)
             if page not in PAGES: return self.respond(404,"Not found")
             token = urllib.parse.parse_qs(url.query).get("notice", [""])[0]
             with FLASH_LOCK: saved = FLASH.pop(token, None) if token else None
@@ -1058,22 +1035,8 @@ def serve(port):
             page = form.get("page", ["/"])[0]
             if page not in PAGES: page = "/"
             try:
-                if self.path == "/connect-outlook":
-                    address = form.get("email", [""])[0].strip()
-                    if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", address) or len(address) > 254:
-                        raise ValueError("Enter a valid email address.")
-                    if not outlook_client_id():
-                        raise RuntimeError("Microsoft sign-in is not configured on this device. Set MICROSOFT_CLIENT_ID or data/config.json first.")
-                    if outlook_account().lower() == address.lower() and outlook_client_id():
-                        note = sync_outlook()
-                    else:
-                        redirect = f"http://localhost:{port}/outlook/callback"
-                        auth_url = outlook_auth_url(address, redirect)
-                        self.send_response(303)
-                        self.send_header("Location", auth_url)
-                        self.send_header("Cache-Control", "no-store")
-                        self.end_headers()
-                        return
+                if self.path == "/sync-qq-mail":
+                    note = sync_qq_mail(form.get("email", [""])[0], form.get("authorization_code", [""])[0])
                 elif self.path == "/refresh":
                     result=fetch_feeds(); note=f"Feeds checked: {result['items_seen']} items; {len(result['feed_errors'])} source errors"
                 elif self.path in ("/update", "/sync-calendar"): note=sync_apple_calendar()
@@ -1111,9 +1074,9 @@ def scheduler():
                 if TOKEN.exists():
                     try: sync_gmail()
                     except Exception as exc: print("Gmail sync failed:", exc)
-                if OUTLOOK_TOKEN.exists():
-                    try: sync_outlook()
-                    except Exception as exc: print("Outlook sync failed:", exc)
+                if QQ_AUTH.exists():
+                    try: sync_qq_mail(qq_connection().get("email", ""))
+                    except Exception as exc: print("QQ Mail sync failed:", exc)
                 fetch_feeds(); build_brief(use_ai=True); print("Generated",stamp.date())
             except Exception as exc: print("Brief generation failed:",exc)
         time.sleep(30)

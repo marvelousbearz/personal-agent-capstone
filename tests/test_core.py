@@ -136,62 +136,69 @@ class CoreTests(unittest.TestCase):
                 self.assertIn("section.replaceWith", calendar)
                 self.assertNotIn("正在洗牌", overview)
 
-    def test_outlook_dialog_is_on_mail_pages_only(self):
+    def test_qq_mail_dialog_is_on_mail_pages_only(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"), patch.object(agent, "OUTLOOK_TOKEN", root / "microsoft_token.json"), patch.dict(os.environ, {"MICROSOFT_CLIENT_ID": ""}):
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"), patch.object(agent, "QQ_AUTH", root / "qq_mail.json"):
                 brief = agent.build_brief(dt.date(2026, 12, 4))
                 for page in ("/inbox", "/life-admin"):
                     markup = agent.render(brief, page=page)
                     self.assertIn("id='mail-dialog'", markup)
-                    self.assertIn("action='/connect-outlook'", markup)
+                    self.assertIn("action='/sync-qq-mail'", markup)
                     self.assertIn("name='email' type='email'", markup)
-                    self.assertIn("Sync Outlook", markup)
-                    self.assertNotIn("Sync Gmail", markup)
-                    self.assertNotIn("name='client_id'", markup)
-                    self.assertIn("Ask the app owner to finish setup", markup)
-                    self.assertIn("type='submit' disabled", markup)
+                    self.assertIn("name='authorization_code' type='password'", markup)
+                    self.assertIn("Sync QQ Mail", markup)
+                    self.assertNotIn("Sync Outlook", markup)
                 self.assertNotIn("id='mail-dialog'", agent.render(brief))
-                with patch.dict(os.environ, {"MICROSOFT_CLIENT_ID": "11111111-1111-1111-1111-111111111111"}):
-                    connected = agent.render(brief, page="/inbox")
-                self.assertNotIn("type='submit' disabled", connected)
-                self.assertNotIn("Ask the app owner to finish setup", connected)
+                (root / "qq_mail.json").write_text(json.dumps({"email": "user@qq.com", "authorization_code": "a" * 16}))
+                saved_markup = agent.render(brief, page="/inbox")
+                self.assertIn("value='user@qq.com'", saved_markup)
+                self.assertIn("Leave blank to use saved code", saved_markup)
 
-    def test_outlook_sync_imports_recent_mail_as_plain_text(self):
+    def test_qq_sync_reads_without_marking_mail_and_saves_code_locally(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            token_file = root / "microsoft_token.json"
-            token_file.write_text(json.dumps({"access_token": "mock-token", "expires_at": 9999999999, "email": "user@outlook.com"}))
-            recent = agent.now().astimezone(dt.timezone.utc).isoformat()
-            old = (agent.now() - dt.timedelta(days=40)).astimezone(dt.timezone.utc).isoformat()
-            response = {"value": [
-                {"id": "one", "subject": "Project due", "from": {"emailAddress": {"address": "a@example.com"}}, "body": {"content": "Submit 2026-12-10"}, "receivedDateTime": recent},
-                {"id": "old", "subject": "Old", "from": {"emailAddress": {"address": "b@example.com"}}, "body": {"content": "Old"}, "receivedDateTime": old}]}
-            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"), patch.object(agent, "OUTLOOK_TOKEN", token_file), patch.object(agent, "request_json", return_value=response) as get:
-                self.assertIn("Synced 1 recent Outlook emails", agent.sync_outlook())
-                self.assertEqual(get.call_args.kwargs["extra_headers"]["Prefer"], 'outlook.body-content-type="text"')
+            auth_file = root / "qq_mail.json"
+            recent = agent.now().strftime("%a, %d %b %Y %H:%M:%S %z")
+            old = (agent.now() - dt.timedelta(days=40)).strftime("%a, %d %b %Y %H:%M:%S %z")
+            messages = {
+                b"1": ("Project due", recent),
+                b"2": ("Old notice", old),
+            }
+            client = unittest.mock.MagicMock()
+            client.select.return_value = ("OK", [b"2"])
+            def imap_uid(command, *args):
+                if command == "search": return ("OK", [b"1 2"])
+                uid, field = args
+                if field == "(RFC822.SIZE)": return ("OK", [b"1 (RFC822.SIZE 180)"])
+                subject, received = messages[uid]
+                raw = f"From: sender@example.org\r\nSubject: {subject}\r\nDate: {received}\r\n\r\nSubmit by 2026-12-10".encode()
+                return ("OK", [(b"1 (BODY[])", raw)])
+            client.uid.side_effect = imap_uid
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"), patch.object(agent, "QQ_AUTH", auth_file), patch.object(agent.imaplib, "IMAP4_SSL", return_value=client) as connect:
+                self.assertIn("Synced 1 recent QQ emails", agent.sync_qq_mail("user@qq.com", "a" * 16))
+                self.assertIn("Synced 1 recent QQ emails", agent.sync_qq_mail("user@qq.com"))
                 con = agent.db()
-                rows = con.execute("select id,subject,body,source from mail").fetchall()
+                rows = con.execute("select subject,body,source from mail").fetchall()
                 con.close()
-            self.assertEqual([tuple(row) for row in rows], [("outlook:one", "Project due", "Submit 2026-12-10", "Outlook")])
+                self.assertEqual([tuple(row) for row in rows], [("Project due", "Submit by 2026-12-10", "QQ Mail")])
+                self.assertEqual(json.loads(auth_file.read_text())["email"], "user@qq.com")
+                self.assertEqual(auth_file.stat().st_mode & 0o777, 0o600)
+            client.select.assert_called_with("INBOX", readonly=True)
+            self.assertTrue(all(call.args[2] != "(BODY[])" for call in client.uid.call_args_list if call.args[0] == "fetch"))
+            self.assertTrue(any(call.args[2] == "(BODY.PEEK[])" for call in client.uid.call_args_list if call.args[0] == "fetch"))
+            self.assertEqual(connect.call_args.args[:2], ("imap.qq.com", 993))
 
-    def test_outlook_oauth_matches_entered_account_before_saving_token(self):
+    def test_qq_sync_does_not_save_failed_authorization_code(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            token_file = root / "microsoft_token.json"
-            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"), patch.object(agent, "OUTLOOK_TOKEN", token_file), patch.dict(os.environ, {"MICROSOFT_CLIENT_ID": "11111111-1111-1111-1111-111111111111"}):
-                url = agent.outlook_auth_url("user@outlook.com", "http://localhost:8765/outlook/callback")
-                state = agent.urllib.parse.parse_qs(agent.urllib.parse.urlsplit(url).query)["state"][0]
-                self.assertIn("code_challenge=", url)
-                with patch.object(agent, "request_json", side_effect=[{"access_token": "mock", "refresh_token": "refresh", "expires_in": 3600}, {"mail": "other@outlook.com"}]):
-                    with self.assertRaisesRegex(RuntimeError, "differs"):
-                        agent.finish_outlook_auth({"state": [state], "code": ["code"]})
-                self.assertFalse(token_file.exists())
-                url = agent.outlook_auth_url("user@outlook.com", "http://localhost:8765/outlook/callback")
-                state = agent.urllib.parse.parse_qs(agent.urllib.parse.urlsplit(url).query)["state"][0]
-                with patch.object(agent, "request_json", side_effect=[{"access_token": "mock", "refresh_token": "refresh", "expires_in": 3600}, {"mail": "user@outlook.com"}]), patch.object(agent, "sync_outlook", return_value="Synced 1 recent Outlook emails (read-only)."):
-                    agent.finish_outlook_auth({"state": [state], "code": ["code"]})
-                self.assertEqual(json.loads(token_file.read_text())["email"], "user@outlook.com")
+            client = unittest.mock.MagicMock()
+            client.login.side_effect = agent.imaplib.IMAP4.error("bad credentials")
+            auth_file = root / "qq_mail.json"
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"), patch.object(agent, "QQ_AUTH", auth_file), patch.object(agent.imaplib, "IMAP4_SSL", return_value=client):
+                with self.assertRaisesRegex(RuntimeError, "authorization code"):
+                    agent.sync_qq_mail("user@qq.com", "b" * 16)
+            self.assertFalse(auth_file.exists())
 
     def test_daily_tarot_redraws_and_keeps_calendar_private(self):
         day = dt.date(2026, 12, 7)

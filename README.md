@@ -1,6 +1,6 @@
 # Personal Agent (SC6117 Track 1)
 
-A local, single-user morning brief with a glanceable first screen and expandable detail. It combines Apple Calendar events, email deadline candidates, RSS news, an arXiv learning radar, suggested study/exercise blocks, and life-admin reminders. The Apple Calendar bridge only reads events; Outlook and optional Gmail connections use read-only scopes. The app never sends mail or changes a calendar.
+A local, single-user morning brief with a glanceable first screen and expandable detail. It combines Apple Calendar events, email deadline candidates, RSS news, an arXiv learning radar, suggested study/exercise blocks, and life-admin reminders. The Apple Calendar bridge only reads events; QQ Mail sync reads the Inbox through IMAP, and optional Gmail access uses a read-only scope. The app never sends mail or changes a calendar.
 
 ## Quick start
 
@@ -28,11 +28,11 @@ The interface is branded Daybook. Overview features a prominent live clock besid
 
 The Calendar page also has a **Daily Tarot** card. Click the card to draw one of the 22 Major Arcana cards and request a short Chinese reading from the OpenAI API. Click the revealed card again to redraw; each redraw picks a different card from the immediately previous one and makes a new API call. The card shuffles while the request runs, then flips to reveal the result in place; reduced-motion preferences are respected. The latest successful reading for the date is stored in local SQLite, so reopening the page shows that reading without another API call. A failed redraw keeps the previous reading. Only the date, card name, and card symbolism are sent for this feature; calendar events and email are not included. The reading is for entertainment and reflection, not factual prediction or professional advice. A configured `OPENAI_API_KEY` is required; the UI shows a setup hint when it is missing.
 
-## Outlook connection (Inbox and Life admin)
+## QQ Mail connection (Inbox and Life admin)
 
-Select **Sync Outlook** in either page. Enter your Outlook or Microsoft 365 email address in the dialog, then sign in on Microsoft's page the first time. Users never enter an application ID or email password in the dialog. The OAuth token is saved in owner-only `data/microsoft_token.json`; later syncs only need the email address. The app imports up to 100 Inbox messages from the last 30 days using delegated `User.Read`, `Mail.Read`, and `offline_access` scopes.
+Select **Sync QQ Mail** in either page. Enter your QQ email address and its 16-character **authorization code**. First, [enable IMAP and generate the code in QQ Mail settings](https://help.mail.qq.com/detail/106/985). This is a third-party client credential, not your QQ account password. Daybook connects to `imap.qq.com:993` over TLS, opens the Inbox in read-only mode, and reads at most 100 messages from the past 30 days. It uses `BODY.PEEK[]` so syncing does not mark messages as read. Messages over 2 MB are skipped.
 
-The app owner must configure Microsoft sign-in once before anyone can connect. [Register an app with Microsoft](https://learn.microsoft.com/en-us/graph/auth-register-app-v2), choose an account audience that includes your personal Microsoft account or work/school account as appropriate, and add a **Mobile and desktop applications** redirect URI of `http://localhost/outlook/callback` plus delegated Microsoft Graph `User.Read` and `Mail.Read` permissions. Put the resulting **Application (client) ID** in local `data/config.json` as `{"microsoft_client_id": "YOUR-CLIENT-ID"}` or set `MICROSOFT_CLIENT_ID` in the server environment, then restart the app. The port is supplied by the running local server and [ignored for localhost redirect matching](https://learn.microsoft.com/en-us/entra/identity-platform/reply-url). A work/school administrator may need to allow consent. Outlook sign-in requires network access.
+After a successful sync, the address and authorization code are saved locally in owner-only `data/qq_mail.json` so later syncs do not require re-entry. This file is excluded from Git and the ZIP. The code can grant broader mailbox access to other clients, so keep it private and revoke it in QQ Mail settings if the device is lost. Daybook itself only reads; it never uses SMTP. The local scheduler also refreshes the saved QQ mailbox.
 
 ## Optional Gmail connection
 
@@ -68,7 +68,7 @@ It prints a draft for review; no send endpoint exists. The model is instructed n
 |---|---|---|
 | Scheduled, short-first brief | Local scheduler, glance card, source-grounded AI priority, detail sections | Process must remain running; no push delivery |
 | Calendar and approval | macOS Calendar read-only sync plus ICS import; suggestions only | No confirmed calendar write flow |
-| A Inbox/deadlines | Outlook/Gmail/EML import, rule triage, ISO and English month dates, OpenAI reply draft | No PDF extraction; accuracy unmeasured; rule triage is limited |
+| A Inbox/deadlines | QQ Mail/Gmail/EML import, rule triage, ISO and English month dates, OpenAI reply draft | No PDF extraction; accuracy unmeasured; rule triage is limited |
 | B News/social digest | Configurable RSS, duplicate title suppression, recency label, useful/skip feedback | Newsletter/YouTube transcript parsing and cross-source semantic deduplication incomplete |
 | C AI learning radar | arXiv AI/CL feeds and interest-ranked reading path | Model/tool and leaderboard sources incomplete |
 | D Time planner | Calendar-aware deep-work cap and exercise blocks | No persistent tasks, deadline buffers, sleep planning or slip replanning |
