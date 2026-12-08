@@ -1,10 +1,12 @@
 # Discover release review
 
+Historical initial-release review for `aac5b04`. The 132-test and internal-score figures below describe that release, not the latest code or a professor's grade. See the [current pre-PR audit](pre_pr_review.md), [later source validation](fresh_input_validation.md), and [direct-use review](reviews/backtest_review.md). Reddit feed-format parsing did not establish working Reddit access; the later verified RSS retirement remains an unmet source requirement.
+
 **Orchestrator decision: accepted for controlled component handoff.** All identified in-scope P1/P2 findings were corrected and retested. The independent engineering assessment is **92/100**, using the explicit internal rubric in [the independent review](reviews/independent_review.md). This is not a predicted course grade or a statement that the whole capstone is complete.
 
 ## Delivered behavior
 
-- Public RSS/RDF/Atom ingestion, including Reddit and YouTube metadata; separate permitted newsletter and transcript imports.
+- Public RSS/RDF/Atom format ingestion and YouTube metadata; separate permitted newsletter and transcript imports. Working Reddit access was not verified in this initial release.
 - Conservative deduplication, source provenance and publication-date validation.
 - Explainable personalized top-five selection, accurate prior-day comparisons, feedback and Undo.
 - Private SQLite storage, immutable evidence snapshots and owner-bound daily scheduler leases.

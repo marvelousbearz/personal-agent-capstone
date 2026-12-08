@@ -132,6 +132,33 @@ class IngestionTests(unittest.TestCase):
         naive_date = RSS.replace(b"Wed, 09 Dec 2026 08:00:00 +0000", b"2026-12-09T08:00:00")
         self.assertIsNone(ing.parse_feed(naive_date, SOURCE, NOW)[0].published_at)
 
+    def test_extreme_publication_offsets_do_not_discard_healthy_feed_entries(self):
+        for published in ("0001-01-01T00:00:00+14:00", "9999-12-31T23:59:59-12:00"):
+            with self.subTest(published=published):
+                extreme = ("<item><title>Unrepresentable publication time</title>"
+                           "<link>https://example.org/extreme-date</link><pubDate>"
+                           + published + "</pubDate></item>").encode()
+                feed = RSS.replace(b"</channel>", extreme + b"</channel>")
+                batch = ing.fetch_sources([SOURCE], NOW, fetcher=lambda _: feed)
+                self.assertEqual(batch.statuses[0].status, "ok")
+                self.assertEqual(batch.statuses[0].item_count, 2)
+                items = {article.url: article for article in batch.articles}
+                self.assertEqual(items["https://example.org/article?id=1"].published_at,
+                                 "2026-12-09T08:00:00+00:00")
+                self.assertIsNone(items["https://example.org/extreme-date"].published_at)
+
+    def test_explicit_import_dates_reject_utc_rollover_with_actionable_error(self):
+        for published in ("0001-01-01T00:00:00+14:00", "9999-12-31T23:59:59-12:00"):
+            for kind in ("newsletter", "transcript"):
+                with self.subTest(published=published, kind=kind):
+                    with self.assertRaisesRegex(ing.IngestionError, "representable UTC value"):
+                        if kind == "newsletter":
+                            ing.import_newsletter(b"A report about practical testing.", SOURCE, NOW,
+                                                  published_at=published)
+                        else:
+                            ing.import_transcript("A report about practical testing.", SOURCE, NOW,
+                                                  "Practical testing", published_at=published)
+
     def test_naive_reference_time_is_rejected(self):
         for operation in (
             lambda: ing.parse_feed(RSS, SOURCE, dt.datetime(2026, 12, 9)),

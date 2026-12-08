@@ -1,18 +1,18 @@
 # Discover tool specification
 
-These are implementation tools for Module B. This table describes the isolated component, not the team's complete agent.
+These are implementation tools for Module B. This table describes the isolated component, not the team's complete agent. Its explicit scope column supplies the "what it does not do" field required by Capstone Project Spec v2, page 4.
 
-| Tool | Purpose | Input | Output | Side effects | Failure handling |
-| --- | --- | --- | --- | --- | --- |
-| refresh_sources | Read approved public feeds | Sources and aware reference time | Article batch and per-source statuses | Public HTTP(S), private Discover store update | Per-source redacted error; prior good data retained |
-| import-feed | Import a permitted RSS/Atom file | Local file, public source URL/name/ID | Normalized articles and digest | Reads named file; writes private store | 2 MB cap, invalid XML/URLs rejected |
-| import-newsletter | Import consented newsletter content | Local EML/text, public permalink, actual date | Excerpt evidence and digest | Reads named file; writes private store | No mailbox access; unknown dates excluded |
-| import-transcript | Import permitted transcript text | Text file, original video URL, title, publication time | Explicit transcript evidence and digest | Reads named file; writes private store | No automatic transcript scraping; unknown dates excluded |
-| generate_digest | Rank current evidence | Reference time and trigger | Immutable top-five snapshot, generic baseline, exclusions | Appends private snapshot | Preserves previous success after failed-all refresh |
-| get_discover_view | Show saved digest | Reference time | Presentation-ready cached data | None | Honest empty, sparse, stale and source-error states |
-| record_feedback | Learn explicit interaction | Story ID, snapshot ID, action, event ID | Saved preference / original URL | Writes private feedback | Rejects invalid snapshot membership; idempotent events |
-| tick | Generate scheduled morning digest | Sources, timezone-aware time, brief time | Not due, completed, retry or error status | Private lease, refresh and snapshot | Owner-bound lease completion and retry delay |
-| snapshot | Freeze evaluation evidence | Snapshot ID, full code commit SHA | JSON evidence | Optional new output file only | Refuses overwrite; preserves replay lineage |
-| comparison-prompt | Prepare a fair plain-model prompt | Frozen snapshot | Neutral prompt with same source evidence | None | Does not expose treatment scores or reasons |
-| evaluation-packet | Prepare an unscored human task | Snapshot, actual model JSON/metadata, participant ID | Frozen, hashed packet | New output file | Validates identities, dates and baseline; replay rejected |
-| evaluate | Summarize real observations | Directory of observation JSON | Counts, means, misses, validity status | None | Rejects invalid evidence; empty set produces no score |
+| Tool | Purpose | Input | Output | What it does not do | Side effects | Failure handling |
+| --- | --- | --- | --- | --- | --- | --- |
+| refresh_sources | Read approved public feeds | Sources and aware reference time | Article batch and per-source statuses | Does not access accounts, bypass provider restrictions, or obtain transcripts from video metadata | Public HTTP(S), private Discover store update | Per-source redacted error; prior good data retained |
+| import-feed | Import a permitted RSS/Atom file | Local file, public source URL/name/ID | Normalized articles and digest | Does not fetch linked full articles or prove the file's authenticity | Reads named file; writes private store | 2 MB cap, invalid XML/URLs rejected |
+| import-newsletter | Import consented newsletter content | Local EML/text, public permalink, actual date | Excerpt evidence and digest | Does not read a mailbox, obtain consent, or infer a missing publication date from import time | Reads named file; writes private store | Unknown dates excluded; bounded input and public URL validation |
+| import-transcript | Import permitted transcript text | Text/WebVTT file, original video URL, title, publication time | Explicit transcript evidence and digest | Does not download video, scrape captions, or turn a description into a transcript | Reads named file; writes private store | Unknown dates excluded; invalid or empty transcript rejected |
+| generate_digest | Rank current evidence | Reference time and trigger | Immutable top-five snapshot, generic baseline, exclusions | Does not fetch new evidence, call a model, or guarantee five eligible stories | Appends private snapshot | Preserves previous success after failed-all refresh |
+| get_discover_view | Show saved digest | Reference time | Presentation-ready cached data | Does not fetch, generate a new digest, or write shared or private state | None | Honest empty, sparse, stale and source-error states |
+| record_feedback | Learn explicit interaction | Story ID, snapshot ID, action, event ID | Saved preference / original URL | Does not infer satisfaction ratings, rewrite historical snapshots, or alter teammate modules | Writes private feedback and any cached Undo revision | Rejects invalid snapshot membership; idempotent events |
+| tick | Generate scheduled morning digest | Sources, timezone-aware time, brief time | Not due, completed, retry or error status | Does not install an OS scheduler, keep a stopped process alive, or run the team's complete morning brief | Private lease, refresh and snapshot | Owner-bound lease completion and retry delay |
+| snapshot | Freeze evaluation evidence | Snapshot ID, full code commit SHA | JSON evidence | Does not authenticate the supplied commit or make replay evidence eligible for a human study | Optional new output file only | Refuses overwrite; preserves replay lineage |
+| comparison-prompt | Prepare a fair plain-model prompt | Frozen snapshot | Neutral prompt with same source evidence | Does not call a model or supply the baseline's answer | None | Does not expose treatment scores or reasons |
+| evaluation-packet | Prepare an unscored human task | Snapshot, actual model JSON/metadata, participant ID | Frozen, hashed packet | Does not create ratings, authenticate a participant/model service, or complete an observation | New output file | Validates identities, dates and baseline; replay rejected |
+| evaluate | Summarize real observations | Directory of observation JSON | Counts, means, misses, validity status | Does not collect observations, invent missing values, or certify overall course completion | None | Rejects invalid evidence; empty set produces no score |

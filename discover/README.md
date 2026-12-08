@@ -2,7 +2,7 @@
 
 Hoon's isolated news and reading digest for the Personal Agent capstone. It normalizes supported public feeds or user-supplied newsletter/transcript files, ranks relevant recent stories, explains selections, and learns from Open, Useful, Skip and Undo. It uses only Python's standard library and makes no paid model calls.
 
-Latest verification: [current newsletter/transcript recommendation results](docs/fresh_input_validation.md). Actual TLDR and NASA inputs appear in the focused two-item view; mixed-feed ranks are reported honestly. The [earlier input/date checks](docs/input_date_validation.md) and [live news flow](docs/live_validation.md) remain historical evidence. Technical checks are separate from the required real daily participant study.
+Start the leader review with the [pre-PR responsibility audit](docs/pre_pr_review.md) and [handoff](docs/handoff.md). The [captured-news replay and direct-use results](docs/backtest_validation.md) and [current newsletter/transcript results](docs/fresh_input_validation.md) preserve dated evidence. Actual TLDR and NASA inputs appear in the focused two-item view; mixed-feed ranks are reported honestly. Technical checks are separate from the required real daily participant study.
 
 **Release boundary:** this directory is new. The existing team application has not been edited. The leader must review and apply [integration.patch](integration.patch) to connect the team application. Until then, use the separate Discover preview.
 

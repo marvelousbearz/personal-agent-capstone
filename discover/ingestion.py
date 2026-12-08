@@ -188,7 +188,12 @@ def _published(value: str | None) -> str | None:
     # An unknown timezone is not silently inferred from the importing machine.
     if stamp.tzinfo is None or stamp.utcoffset() is None:
         return None
-    return stamp.astimezone(dt.timezone.utc).isoformat()
+    try:
+        return stamp.astimezone(dt.timezone.utc).isoformat()
+    except (ValueError, OverflowError):
+        # A valid local date near a calendar boundary can overflow in UTC.
+        # Keep it unknown instead of discarding the source's healthy entries.
+        return None
 
 
 def _explicit_published(value: str | None) -> str | None:
@@ -200,7 +205,7 @@ def _explicit_published(value: str | None) -> str | None:
             raise ValueError
         return stamp.astimezone(dt.timezone.utc).isoformat()
     except (AttributeError, TypeError, ValueError, OverflowError):
-        raise IngestionError("The publication time must be an ISO datetime with a timezone.") from None
+        raise IngestionError("The publication time must be a valid ISO datetime with a timezone and a representable UTC value.") from None
 
 
 def _article(source: Source, title: str, url: str, excerpt: str, published: str | None,

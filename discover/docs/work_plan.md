@@ -1,12 +1,14 @@
 # Discover work plan and next cycle
 
+Current review and remaining-owner checklist: [pre-PR responsibility audit](pre_pr_review.md) and [leader handoff](handoff.md). The dated milestones below preserve earlier evidence and test counts; they are not all the latest release.
+
 December 9 direct-use update: [backtest and browser results](backtest_validation.md) cover 54 actual articles across five controlled local dates, with 87 replay assertions and 175 regression tests passing. Production browser actions and 21 HTTP checks passed. Independent review closed two verification-tool gaps; production behavior needed no new correction. [Human-study checklist](five_day_evaluation_checklist.md) and [blank record](five_day_evaluation_record.md) are ready but unfilled. Actual human evaluation and leader integration remain pending.
 
 December 9 current-input update: a current TLDR AI issue and NASA transcript with exact official video publication time now pass actual recommendation checks. Focused selection is 2/2; mixed ranks are 7/43 and 39/43, outside the ordinary top five. Corrected imported-text loss on feed refresh. Independent suite: 175/175; actual current-input checks: 24/24. See [current-source results](fresh_input_validation.md). Recurring collection, real participant evidence and leader integration remain pending.
 
 December 9 input/date follow-up: real EFF newsletter and MIT YouTube-associated VTT input are now verified in an isolated replay profile; historical or unknown dates remain excluded. Singapore midnight, cached Undo baselines and scheduler restart behavior have dedicated regressions. Reddit RSS retirement is an external unmet requirement. See [current evidence and remaining dependencies](input_date_validation.md); earlier pending-real-input statements below are historical.
 
-December 9 live-validation update: D04 and the RSS portion of the real-source feasibility cycle now have actual HTTPS evidence, plus native-browser feedback checks. The latest suite has 145 passing tests. See [live results and the remaining required tasks](live_validation.md). The original 132-test development milestone below is preserved as history; real multi-day participant evaluation is still pending.
+Historical December 9 live-validation milestone: D04 and the RSS portion of the real-source feasibility cycle gained actual HTTPS evidence, plus native-browser feedback checks. That release had 145 passing tests. See [the recorded live results](live_validation.md). The original 132-test development milestone below is also historical; real multi-day participant evaluation is still pending.
 
 ## Completed component tasks
 
@@ -41,12 +43,12 @@ Ingestion/evaluation, state/UI, and independent security/acceptance review ran i
 
 The independent reviewer measured 131 passing tests; root added a response-header regression and measured the final 132 passing tests. This sequence is preserved rather than rewriting earlier results. No feedback score or failure-case count was invented to meet the course requirements.
 
-## Next cycle: real-source feasibility
+## Next cycle: recurring inputs and integration
 
-Hoon provides approved public feeds and permitted files, with original source URLs and actual publication dates. Run the real-source smoke check in a reviewed environment. Preserve successful and failed source statuses; require at least five eligible stories before starting a full daily comparison. If feeds are unavailable, replace them only with approved public feeds and disclose the change. Do not represent synthetic previews as a live digest.
+BBC/Guardian, dated newsletter and transcript feasibility checks are complete in the reviewed environment. Hoon still needs recurring permitted inputs and checks on the actual demonstration machine. Preserve successful and failed source statuses; require at least five eligible stories before a full daily comparison. Resolve approved Reddit access or agree on its course treatment. Do not represent technical previews as participant evidence.
 
 Parallel work after that checkpoint:
-- Hoon validates article/source/date evidence and demonstrates feedback.
+- Hoon reproduces the verified source/date/feedback path on the demonstration machine and explains the implementation.
 - The leader reviews the proposed shared patch and owns integration changes.
 - A consenting participant completes daily ratings using the frozen packet.
 - Other owners test their modules and provide genuine failures/contribution notes.

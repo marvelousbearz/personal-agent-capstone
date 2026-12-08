@@ -12,6 +12,8 @@ On each actual local date, the same participant reviews three five-item digests 
 
 Record usefulness and novelty from 1 to 5, a written explanation for each digest, important missed stories, and category-level usefulness where applicable. Five repeated records on one date do not count as five days. Five people on one date also do not satisfy five days for one user. Fewer than five eligible items cannot form a complete daily comparison packet; record the shortage as a limitation rather than fabricating extra items.
 
+Spec v2, page 5 requires a per-category breakdown in the final evaluation report. Agree on meaningful categories before scoring and collect applicable category records with their actual denominators. The validator permits a missing category field; that structural allowance does not waive the report requirement. If no category evidence was collected, report it as missing rather than treating the requirement as complete.
+
 The working schedule uses Asia/Singapore. Presentation materials are due December 10, 2026 at 17:00, the presentation is December 11 at 18:30, and final submission is December 13 at 23:59. These are the course schedule used by this project; confirm the official announcement's applicable timezone because the original PDF does not explicitly state one.
 
 If real collection starts on December 9, the earliest five local observation dates are December 9 through December 13 inclusive. Five days cannot be completed for the December 10 material deadline. Present the actual partial count and planned remaining observations. If a day is missed, report the shortfall. Do not backdate records, rate historical archives as if used on those days, or claim future observations.
@@ -26,21 +28,38 @@ Snapshots are append-only. A new refresh or feedback event must not overwrite th
 
 ## Daily commands
 
-Run these commands from the repository root using the existing reviewed Python environment. The examples below use PowerShell. The default data directory stores only the isolated `discover.sqlite3` database for this component; it does not read the team's API key, mailbox or calendar.
+Run these commands from the repository root using the existing reviewed Python environment. The examples below use PowerShell. Before the first observation, reserve a fresh `data/discover-study/live-state` directory that has never held replay, demonstration or automated-feedback data. Reuse that study state on subsequent actual dates. Do not use the default data directory or copy a technical-check database into the study. Discover does not read the team's API key, mailbox or calendar.
+
+Agree on the participant's actual interests and permitted sources before collection. Save the reviewed source configuration as `data/discover-study/sources.json`; the bundled example feeds are examples, not evidence of participant approval. Keep the same interests, timezone and data directory on **every state-dependent command**, including optional imports, UI use and the daily runner. The following PowerShell arguments must be initialized in each new shell with the same approved values. The Singapore date calculation below is specific to this study's timezone.
+
+If using `serve` or `daily` for this study, pass `@studyArgs` before the subcommand and `--sources data/discover-study/sources.json` after it, as with `refresh`. Do not mix the standalone demonstration profile with the study profile.
 
 Refresh explicitly from the configured public feeds, then freeze the latest snapshot. Run this on the actual observation date, without `--as-of`:
 
 ```powershell
+$studyInterests = Read-Host 'Enter the participant-approved comma-separated interests'
+$studyArgs = @('--data-dir', 'data/discover-study/live-state', '--timezone', 'Asia/Singapore', '--interests', $studyInterests)
 $studyDate = (Get-Date).ToUniversalTime().AddHours(8).ToString('yyyy-MM-dd')
 $releaseCommit = (git rev-parse HEAD).Trim()
-uv run python -m discover refresh
-uv run python -m discover snapshot --code-commit $releaseCommit --output "data/discover-study/snapshots/$studyDate.json"
+if ($LASTEXITCODE -ne 0) { throw 'Could not identify the reviewed release commit.' }
+uv run python -m discover @studyArgs refresh --sources data/discover-study/sources.json
+if ($LASTEXITCODE -ne 0) { throw 'Refresh failed; inspect the failure before continuing.' }
+uv run python -m discover @studyArgs snapshot --code-commit $releaseCommit --output "data/discover-study/snapshots/$studyDate.json"
+if ($LASTEXITCODE -ne 0) { throw 'Snapshot export failed; preserve existing evidence and inspect the cause.' }
 $snapshot = Get-Content -LiteralPath "data/discover-study/snapshots/$studyDate.json" -Raw | ConvertFrom-Json
-$prompt = (uv run python -m discover comparison-prompt --id $snapshot.snapshot_id) -join "`n"
-[IO.File]::WriteAllText((Join-Path (Get-Location) "data/discover-study/snapshots/$studyDate-prompt.txt"), $prompt, [Text.UTF8Encoding]::new($false))
+$prompt = (uv run python -m discover @studyArgs comparison-prompt --id $snapshot.snapshot_id) -join "`n"
+if ($LASTEXITCODE -ne 0) { throw 'Comparison prompt export failed.' }
+$promptPath = Join-Path (Get-Location) "data/discover-study/snapshots/$studyDate-prompt.txt"
+$promptStream = [IO.File]::Open($promptPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
+try {
+    $promptBytes = [Text.UTF8Encoding]::new($false).GetBytes($prompt)
+    $promptStream.Write($promptBytes, 0, $promptBytes.Length)
+} finally {
+    $promptStream.Dispose()
+}
 ```
 
-The snapshot command refuses to overwrite an existing output file. If an export must be repeated, use a new revision filename and retain the old evidence. Reuse the same snapshot ID for the prompt and packet; do not generate a newer digest between them and accidentally select that instead.
+The snapshot and prompt exports refuse to overwrite an existing output file. If an export must be repeated, use new revision filenames consistently and retain the old evidence. Check source statuses and the frozen snapshot before proceeding: it must be ready, not replayed or retained, have at least five eligible candidates, and contain five Discover items. A successful command alone does not establish a complete study day. Reuse the same snapshot ID for the prompt and packet; do not generate a newer digest between them and accidentally select that instead.
 
 Send the exported prompt unchanged to the chosen plain model. Use the same model/configuration each day where possible and record changes. Do not send private account credentials. The comparison prompt contains supplied public-source evidence and the participant's profile; obtain consent for that profile context before pasting it into an external service.
 
@@ -61,10 +80,11 @@ The raw response must be a JSON object containing `items`. A different prompt, e
 Create the unscored packet after the actual model response:
 
 ```powershell
-uv run python -m discover evaluation-packet "data/discover-study/snapshots/$studyDate.json" "data/discover-study/snapshots/$studyDate-model.json" --participant participant-01 --output "data/discover-study/observations/$studyDate.json"
+uv run python -m discover @studyArgs evaluation-packet "data/discover-study/snapshots/$studyDate.json" "data/discover-study/snapshots/$studyDate-model.json" --participant participant-01 --output "data/discover-study/packets/$studyDate.json"
+if ($LASTEXITCODE -ne 0) { throw 'Packet creation failed; preserve the source/model records and inspect the cause.' }
 ```
 
-`participant-01` must consistently refer to the same consenting person. Use another pseudonym for a different person. The packet begins with missing ratings and `human_confirmed: false`; it is not a completed observation.
+`participant-01` must consistently refer to the same consenting person. Use another pseudonym for a different person. The packet begins with missing ratings and `human_confirmed: false`; it is not a completed observation. Preserve this original unscored file under `packets/`. Complete the observation fields in a separate working copy using the participant's actual answers, and put only that completed record in `observations/`.
 
 Have a facilitator present the three digests in the packet's `presentation_order`, labelled A/B/C using `blind_labels`. Show each item's source title/link, summary and reason with consistent formatting. Hide system names, scores, treatment metadata and the label mapping while the participant rates them. The packet's raw JSON contains the mapping, so directly showing that JSON to the participant is not a blind comparison. Record any unblinded presentation as a study limitation.
 
@@ -80,10 +100,12 @@ Only the actual participant supplies the ratings and explanations. The facilitat
 
 Keep `synthetic` and `retrospective` false only for genuine prospective observations. Do not alter frozen snapshots, candidate evidence, system outputs or model metadata to make a record pass.
 
+Keep exactly one selected completed record per participant/date in `data/discover-study/observations/`. Keep unscored packets in `packets/` and superseded revisions in `archive/`, outside the completed-observation directory. The evaluator reads every JSON file in the directory; retaining both an original and a revision there causes duplicate participant/date rejection. Never delete the original evidence to hide a failed attempt.
+
 Validate and summarize the completed observation directory:
 
 ```powershell
-uv run python -m discover evaluate data/discover-study/observations
+uv run python -m discover @studyArgs evaluate data/discover-study/observations
 ```
 
 This reports rejected records, valid counts per participant, means and paired daily differences. An empty valid set reports unavailable results, not zero performance. Future observations are rejected against the actual current time by default. Tests may supply a fixed cutoff explicitly, but that does not authorize future or backdated human-study evidence.

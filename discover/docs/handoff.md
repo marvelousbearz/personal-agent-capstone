@@ -1,55 +1,55 @@
 # Leader handoff
 
-Direct-use follow-up: [captured-news replay and browser evidence](backtest_validation.md) passed 87 replay assertions, 175 regression tests and 21 HTTP checks, plus independent evidence/containment checks. Chrome actions verified Useful, Skip, Refresh, Undo, original-article navigation and return. Only Discover tools/docs changed in this cycle; production ranking and original team files are unchanged. Five controlled dates are technical replay, not a completed human study. [Blank study forms](five_day_evaluation_checklist.md) are available.
+Hoon owns Discover, the Track 1 Module B news and social digest. Start with the [pre-PR responsibility audit](pre_pr_review.md), [requirements coverage](requirements.md), and [component README](../README.md). The component is ready for Draft PR review; the complete capstone and human evaluation are not finished.
 
-Current-source follow-up: [recommendation evidence](fresh_input_validation.md) verifies actual current TLDR and NASA transcript inputs. Both appear in the focused two-input view; in the mixed 43-candidate view they rank 7 and 39 and are not in the top five. No ranking weight or timestamp was changed to force selection. Feed refreshes now preserve explicit imported text instead of replacing it with previews. Independent regression passes 175/175 and current-input checks pass 24/24; the known host platform failures and all remaining participant/integration dependencies remain explicit.
+## Scope and integration boundary
 
-Latest follow-up: [actual input and date validation](input_date_validation.md). Real public EFF newsletter and MIT VTT imports are verified; these historical inputs are not current recommendations or participant observations. Reddit RSS has been retired and approved access is unavailable. Date comparison fixes preserve ordinary daily baselines and immutable snapshots. Existing team files and the unapplied integration boundary are unchanged.
+The reviewed base is `4ba4af338f0fbfec2bf5f794a2cdb7435d38bb8b`. Proposed files are confined to `discover/`; original framework, teammate code, dependencies and evaluation CSVs remain unchanged. The owned branch is `codex/discover`.
 
-## Scope and ownership
+Run independently with `python -m discover serve`. Merging this directory alone does not connect the existing team UI. [integration.patch](../integration.patch) contains proposed shared changes and remains unapplied. The leader owns its review and application. The leader brief requires group notice before any eventual merge; a draft is not a merge, and no group message is sent automatically.
 
-Authoring scope: Hoon's Discover component only. Baseline: `4ba4af338f0fbfec2bf5f794a2cdb7435d38bb8b`. Branch: `codex/discover`. All original tracked team files remain unchanged.
+## Implemented and verified
 
-Live-validation update: see [actual source results and remaining work](live_validation.md). BBC/Guardian defaults now pass real collection and feedback checks. Safe HTTP diagnostics, BBC RSS URL normalization, immediate cached Undo and comma-separated CLI interests are included. Original Reddit/YouTube examples remain optional; Reddit returned 404. BBC IDs can differ from older tracker-bearing URLs, so do not claim seamless migration of old study feedback.
+- RSS/RDF/Atom ingestion, explicit newsletter/transcript imports, conservative deduplication and source provenance.
+- Explainable top-five ranking, immutable daily snapshots, prior-day comparisons, Open/Useful/Skip/Undo, and isolated SQLite state.
+- Independent daily process with leases, retry, failure retention and honest empty/stale/sparse states.
+- English UI and generic/plain-model evaluation tooling that separates technical replay from human observations.
 
-The component runs independently using `python -m discover serve`. Shared integration is supplied as `discover/integration.patch` and is **not applied**. The leader owns integration and merge coordination.
+The current guarded Discover suite passes **177/177** after fixing an extreme publication timestamp that could discard a healthy feed. The preserved captured corpus passes **87/87** replay assertions. Proposed integration in memory remains **18/21**, with the same three original Windows failures below. Exact version boundaries and evidence are in the [pre-PR audit](pre_pr_review.md).
 
-## Integrate on a review branch
+Earlier source checks verified BBC/Guardian, a dated TLDR issue and a NASA transcript. Both imports appear in a focused two-item view; mixed-pool ranks are 7 and 39 among 43, outside the top five. No forced placement or invented timestamp was used. [Browser evidence](backtest_validation.md) records Useful, Skip, refresh, Undo and original-article navigation. These are technical observations, not participant ratings.
 
-1. Compare the current team revision with the pinned baseline. Do not force an old patch onto changed shared code.
-2. Review the diff in `discover/integration.patch`: new import; cached Discover news adapter in `build_brief`; Discover-only rendering and early GET/POST routes in `serve`. Learning's `choose_stories` and shared feed collection are unchanged.
-3. Run `git apply --check discover/integration.patch`. Apply only after ownership review with `git apply discover/integration.patch`.
-4. Run the Discover checks, original team checks and a complete demo-machine smoke test. The generated in-memory integration tests help before application; they do not replace the real integrated run.
-5. Start `python -m discover daily --time 07:30` in a process that remains running. This component does not install an OS scheduler. Ensure the team's morning briefing occurs after Discover refresh or explicitly coordinate its time.
-6. Verify Overview uses the cached digest; Discover refresh does not fetch Learning; opening Discover does not write the shared briefs table; all protected pages still work.
+## Review and integrate on a branch
 
-The host integration follows the existing CSRF handling. The standalone server has additional Host/Origin/form-size controls. The original host server's broader security and request-parsing behavior remain leader-owned.
+1. Recheck the current team revision before applying the pinned patch; do not force it onto changed framework code.
+2. Review the proposed import, cached news adapter and Discover-only GET/POST routes. Learning collection and the shared briefs database are outside this component's ownership.
+3. Run `git apply --check discover/integration.patch`. Apply only as a separate leader-owned integration change.
+4. Run Discover checks and an integrated smoke test on the demonstration machine. Verify Overview reads cached news and other modules still work.
+5. Configure actual interests and permitted sources consistently. Run `python -m discover daily --time 07:30` with the same data directory as the UI and keep it running. It installs no OS scheduler.
+6. Verify actual successive-date operation, source failures and restart. Coordinate refresh before the shared morning brief, and announce any eventual merge in the group.
 
-## Known team-level issues
+## Remaining owners
 
-- The original scheduler uses shared brief rows as completion evidence, and page requests can create those rows. Discover avoids that mechanism, but the leader must review the shared morning-brief behavior.
-- The baseline original test suite has two Apple Calendar failures on Windows and one POSIX permissions assertion failure. These are pre-existing; do not silently change another owner's code. Verify Apple Calendar on the leader's Mac.
-- A clean Windows environment may need timezone data for other modules. Discover has a documented Singapore fallback. This change does not alter team dependencies.
-- Some existing teammate UI content is non-English. New Discover work is English; global translation requires the corresponding owner's coordination.
-- Live RSS availability was verified in this environment; demonstration-machine source checks, the remaining named source types, real participant consent/ratings and final submission remain pending.
-
-## Work sequence
-
-| Owner | Next action | Completion evidence |
+| Owner | Task | Completion evidence |
 | --- | --- | --- |
-| Hoon | Run source smoke test; inspect actual top-five evidence | Source statuses, snapshot ID, real input provenance |
-| Hoon + consenting participant | Complete actual daily comparison, December 9–13 if feasible | One validated observation per actual local date |
-| Leader | Review and apply integration on a branch | Scoped diff, app smoke test, no protected-page regression |
-| Each module owner | Validate own module and share genuine failures | Reproducible evidence and attribution |
-| Leader + Hoon | Prepare interim slides before December 10, 17:00 | Actual sample size and limitations stated |
-| Team | Demo December 11; complete final package by December 13, 23:59 | Presented slides preserved; later evaluation results separate |
+| Hoon + leader | Resolve Reddit access and course acceptance of permitted manual newsletter/transcript imports | Working permitted source or explicit course-approved scope decision |
+| Hoon | Maintain recurring current inputs; reproduce the target-machine demo | Source/date checks, configured interests and reproducible commands |
+| Hoon + participant | At least five actual daily comparisons with generic and plain-model outputs | Frozen inputs, actual model replies, ratings, important misses and category results |
+| Leader | Apply/test shared integration and coordinate merge | Scoped integration diff, group notice, successful target-machine user path |
+| Hoon + team | Contributions, tools, analyzed failures, slides and demo evidence | Complete team documents and accessible repository/demo links |
 
-## Prepared coordination message — not sent
+Use the [English checklist](five_day_evaluation_checklist.md), [blank record](five_day_evaluation_record.md), and [evaluation protocol](evaluation_protocol.md). Start with fresh study state and keep completed observations separate from unscored packets. Five simulated dates do not replace five actual dates.
 
-> Discover is ready for component review on the codex/discover branch. All existing team files are unchanged. The discover/ package includes feed/file ingestion, personalized digest ranking, feedback, daily snapshots, a standalone UI, tests and evaluation tooling. Actual BBC/Guardian collection and feedback checks passed, and all 145 regression tests passed. The shared integration is an unapplied patch for your review. Please coordinate changes to personal_agent.py and verify the integrated demo on your Mac before merging. Real five-day participant ratings, remaining named input types and demonstration-machine checks remain separate completion tasks. No API key, raw publisher feed body or participant data is included.
+## Known limits
 
-## Merge and data precautions
+- Approved current Reddit access is not implemented or verified. Parsing its feed format alone does not satisfy that named input.
+- TLDR/NASA technical preparation helpers extract fixed public HTML before local import. Permission and acceptance under the course's official-API/RSS wording are not inferred from accessibility.
+- Ranking is deterministic and summaries are source excerpts. Discover makes no paid model calls. The team must demonstrate its overall agent and actual plain-model comparison separately.
+- Two original Apple Calendar tests fail on Windows and one original test assumes POSIX permissions. These predate Discover; verify the Mac path without modifying another owner's files here.
+- The host's broader request handling, shared scheduler and non-English teammate content remain with the corresponding owners.
 
-Do not copy `data/`, local audit profiles or private evaluation inputs into Git. No key file is needed. A key was disclosed in the earlier chat; its owner should rotate it. This package neither stores nor uses that key.
+## Prepared coordination message - not sent
 
-A passing component review is an internal engineering acceptance, not a predicted professor score or a claim that the whole team project is ready for submission.
+> Discover is ready for Draft PR review on codex/discover. The new discover/ component preserves all original team files and includes ingestion, reading lists, feedback, daily snapshots, a standalone UI and evaluation tools. The latest suite passes 177 tests and captured-news replay passes 87 assertions. Shared integration is proposed only and needs your review on the demonstration machine. Actual five-day human comparisons, approved Reddit access, source-policy decisions and final team deliverables remain open. No API key, raw publisher body, database or participant record is included.
+
+No key is needed for Discover. Keep private inputs and state out of Git. The evidence establishes component behavior within its tested scope; it is not a professor's grade or complete capstone acceptance.
