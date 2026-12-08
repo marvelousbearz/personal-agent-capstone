@@ -31,13 +31,18 @@ ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "data"
 DB = DATA / "agent.sqlite3"
 TOKEN = DATA / "google_token.json"
+OUTLOOK_TOKEN = DATA / "microsoft_token.json"
 CONFIG = DATA / "config.json"
 KEY_FILE = ROOT / "API.txt"
 CSRF = secrets.token_urlsafe(32)
 FLASH = {}
 FLASH_LOCK = threading.Lock()
+OAUTH_PENDING = {}
+OAUTH_LOCK = threading.Lock()
 TAROT_LOCK = threading.Lock()
 SCOPES = "https://www.googleapis.com/auth/gmail.readonly"
+OUTLOOK_SCOPES = "openid profile User.Read Mail.Read offline_access"
+OUTLOOK_AUTH = "https://login.microsoftonline.com/common/oauth2/v2.0"
 DATE_RE = re.compile(r"\b(20\d{2}[-/](?:0?[1-9]|1[0-2])[-/](?:[0-2]?\d|3[01]))\b")
 KEYWORDS = ("deadline", "due", "submit", "payment", "renew", "expiry", "expire", "appointment", "截止", "到期", "缴费", "提交")
 TAROT_CARDS = (
@@ -114,8 +119,10 @@ def iso(value):
     return value.astimezone(ZoneInfo(config()["timezone"]))
 
 
-def request_json(url, token=None, data=None):
+def request_json(url, token=None, data=None, extra_headers=None):
     headers = {"User-Agent": "PersonalAgentCapstone/0.1", "Accept": "application/json"}
+    if extra_headers:
+        headers.update(extra_headers)
     if token:
         headers["Authorization"] = "Bearer " + token
     if data is not None:
@@ -208,6 +215,117 @@ def sync_gmail():
         con.execute("insert or replace into mail values(?,?,?,?,?,?)", (item["id"], heads.get("from", ""), heads.get("subject", ""), body[:20000], received, "Gmail")); nmail += 1
     con.commit(); con.close()
     return f"Synced {nmail} recent emails (read-only)."
+
+
+def outlook_client_id():
+    return os.environ.get("MICROSOFT_CLIENT_ID", "").strip() or config().get("microsoft_client_id", "").strip()
+
+
+def save_outlook_client_id(value):
+    if not re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", value):
+        raise ValueError("Enter the Microsoft application's Client ID (a UUID).")
+    DATA.mkdir(mode=0o700, exist_ok=True); DATA.chmod(0o700)
+    settings = json.loads(CONFIG.read_text()) if CONFIG.exists() else {}
+    settings["microsoft_client_id"] = value
+    CONFIG.write_text(json.dumps(settings, indent=2)); CONFIG.chmod(0o600)
+
+
+def outlook_token():
+    if not OUTLOOK_TOKEN.exists():
+        raise RuntimeError("Outlook is not connected. Use Sync Outlook to sign in.")
+    tok = json.loads(OUTLOOK_TOKEN.read_text())
+    if tok.get("expires_at", 0) > time.time() + 60:
+        return tok["access_token"]
+    client_id = outlook_client_id()
+    if not client_id or not tok.get("refresh_token"):
+        raise RuntimeError("Outlook authorization expired. Connect it again.")
+    fresh = request_json(OUTLOOK_AUTH + "/token", data={
+        "client_id": client_id, "refresh_token": tok["refresh_token"],
+        "grant_type": "refresh_token", "scope": OUTLOOK_SCOPES})
+    tok.update(fresh)
+    tok["expires_at"] = time.time() + fresh.get("expires_in", 3600)
+    OUTLOOK_TOKEN.write_text(json.dumps(tok)); OUTLOOK_TOKEN.chmod(0o600)
+    return tok["access_token"]
+
+
+def outlook_account():
+    if not OUTLOOK_TOKEN.exists():
+        return ""
+    return json.loads(OUTLOOK_TOKEN.read_text()).get("email", "")
+
+
+def outlook_auth_url(email_address, redirect):
+    client_id = outlook_client_id()
+    if not client_id:
+        raise RuntimeError("Set MICROSOFT_CLIENT_ID in your environment or data/config.json before connecting Outlook.")
+    verifier = secrets.token_urlsafe(48)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+    state = secrets.token_urlsafe(24)
+    with OAUTH_LOCK:
+        OAUTH_PENDING.clear()
+        OAUTH_PENDING[state] = {"email": email_address, "verifier": verifier, "redirect": redirect, "created": time.time()}
+    params = {"client_id": client_id, "response_type": "code", "redirect_uri": redirect,
+              "scope": OUTLOOK_SCOPES, "response_mode": "query", "state": state,
+              "login_hint": email_address, "code_challenge": challenge, "code_challenge_method": "S256"}
+    return OUTLOOK_AUTH + "/authorize?" + urllib.parse.urlencode(params)
+
+
+def finish_outlook_auth(query):
+    state = query.get("state", [""])[0]
+    with OAUTH_LOCK:
+        pending = OAUTH_PENDING.pop(state, None)
+    if not pending or time.time() - pending["created"] > 600:
+        raise RuntimeError("Outlook sign-in expired. Select Sync Outlook and try again.")
+    if query.get("error"):
+        raise RuntimeError("Microsoft sign-in was cancelled or denied.")
+    code = query.get("code", [""])[0]
+    if not code:
+        raise RuntimeError("Microsoft did not return an authorization code.")
+    tok = request_json(OUTLOOK_AUTH + "/token", data={
+        "client_id": outlook_client_id(), "code": code, "code_verifier": pending["verifier"],
+        "redirect_uri": pending["redirect"], "grant_type": "authorization_code", "scope": OUTLOOK_SCOPES})
+    profile = request_json("https://graph.microsoft.com/v1.0/me?$select=mail,userPrincipalName", tok["access_token"])
+    addresses = {str(profile.get(key, "")).lower() for key in ("mail", "userPrincipalName")}
+    if pending["email"].lower() not in addresses:
+        raise RuntimeError("The signed-in Microsoft account differs from the email entered. Try again with its primary address.")
+    previous_account = outlook_account()
+    if previous_account and previous_account.lower() != pending["email"].lower():
+        con = db()
+        try:
+            con.execute("delete from mail where source='Outlook'")
+            con.commit()
+        finally:
+            con.close()
+    tok["email"] = pending["email"]
+    tok["expires_at"] = time.time() + tok.get("expires_in", 3600)
+    DATA.mkdir(mode=0o700, exist_ok=True); DATA.chmod(0o700)
+    OUTLOOK_TOKEN.write_text(json.dumps(tok)); OUTLOOK_TOKEN.chmod(0o600)
+    return sync_outlook()
+
+
+def sync_outlook():
+    token = outlook_token()
+    since = (now() - dt.timedelta(days=30)).astimezone(dt.timezone.utc)
+    params = {"$top": "100", "$select": "id,subject,from,body,receivedDateTime",
+              "$orderby": "receivedDateTime desc"}
+    url = "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages?" + urllib.parse.urlencode(params)
+    response = request_json(url, token, extra_headers={"Prefer": 'outlook.body-content-type="text"'})
+    rows = []
+    for item in response.get("value", []):
+        received = item.get("receivedDateTime", "")
+        if not received or dt.datetime.fromisoformat(received.replace("Z", "+00:00")) < since:
+            continue
+        sender = (item.get("from") or {}).get("emailAddress") or {}
+        body = (item.get("body") or {}).get("content") or ""
+        rows.append(("outlook:" + item["id"], sender.get("address", ""),
+                     item.get("subject") or "(No subject)", body[:20000], received, "Outlook"))
+    con = db()
+    try:
+        con.executemany("insert or replace into mail values(?,?,?,?,?,?)", rows)
+        con.commit()
+    finally:
+        con.close()
+    return f"Synced {len(rows)} recent Outlook emails (read-only)."
 
 
 def sync_apple_calendar():
@@ -597,6 +715,8 @@ body{background:radial-gradient(circle at 50% -12%,#f7f0e2 0,#e7dac3 52%,#d8c8ad
 @media(max-width:850px){.app{display:flex;flex-direction:column;padding:12px 14px 20px}.sidebar{order:0;position:sticky;top:0;z-index:20;width:100%;padding:0 0 9px;background:#e7ddca;height:auto}.bookmark-nav{width:100%}.nav-label{margin:0 0 4px 4px;font-size:9px}.nav{display:flex;gap:5px;overflow-x:auto;padding:3px 2px 7px;scrollbar-width:thin}.nav a{flex:0 0 auto;width:auto;min-height:40px;padding:7px 12px;border:1px solid #d5c7ae;border-radius:9px;font-size:11px;white-space:nowrap}.nav a:hover,.nav a.active,.nav a.active:hover{transform:translateY(-2px)}.nav-icon{font-size:14px}.main{order:1;min-height:calc(100vh - 90px);padding:0 29px 25px 47px;border-radius:13px}.topbar{height:71px}.intro{padding:26px 0 22px}}
 @media(max-width:600px){.app{padding:0}.sidebar{padding:8px 10px 6px}.nav-label{display:none!important}.main{min-height:calc(100vh - 64px);padding:0 18px 22px 30px;border-radius:0;border-left:0;border-right:0}.main:after{width:15px}.topbar{height:67px}.topbar .brand{font-size:15px}.brand-mark{width:30px;height:30px}.top-actions{gap:5px}.date-chip{display:none}.intro{padding:24px 0 19px;align-items:start}.intro h1{font-size:clamp(29px,8vw,39px)}.overview-links{grid-template-columns:1fr}.workspace-link{min-height:65px}.footer{display:block}}
 
+.mail-dialog{width:min(440px,calc(100vw - 32px));border:1px solid #d9cbb3;border-radius:18px;padding:0;background:#fffaf0;color:#31483e;box-shadow:0 25px 80px #172d2670}.mail-dialog::backdrop{background:#14251dcc;backdrop-filter:blur(4px)}.mail-dialog-inner{padding:27px 28px 25px}.mail-dialog-head{display:flex;justify-content:space-between;align-items:start;gap:14px}.mail-dialog h2{font:normal 29px Georgia,serif;letter-spacing:-.035em;margin:5px 0 8px}.mail-dialog p{font-size:13px;color:#766d5c;line-height:1.6;margin:0 0 20px}.mail-dialog label{display:block;font-size:11px;font-weight:750;letter-spacing:.04em;margin:14px 0 6px}.mail-dialog input{display:block;width:100%;height:44px;padding:0 12px;border:1px solid #cdbf9f;border-radius:9px;background:#fff;color:#233d32;font:14px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}.mail-dialog input:focus-visible{outline:3px solid #a8c5aa;outline-offset:2px}.mail-dialog .dialog-actions{display:flex;justify-content:flex-end;gap:9px;margin-top:22px}.mail-dialog .dialog-hint{font-size:11px;color:#887d69;margin:9px 0 0}.mail-dialog .dialog-hint a{text-decoration:underline}.dialog-close{background:none;border:0;color:#7f7565;font-size:25px;line-height:1;padding:0 2px}.mail-account{display:block;font-size:11px;color:#607465;margin-top:7px}
+
 """
 
 
@@ -807,6 +927,23 @@ def render(brief, notice="", page="/"):
                 f"<input type='hidden' name='page' value='{page}'><button class='button{' button-primary' if primary else ''}' type='submit'>"
                 f"{icon}<span class='button-label'>{label}</span></button></form>")
 
+    def outlook_dialog():
+        account = outlook_account()
+        setup = "" if outlook_client_id() else ("<label for='microsoft-client-id'>Microsoft application ID · first time only</label>"
+            "<input id='microsoft-client-id' name='client_id' inputmode='text' autocomplete='off' required placeholder='xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx'>"
+            "<p class='dialog-hint'>Create a free Microsoft app registration with Mail.Read permission and a desktop redirect URI. "
+            "<a href='https://learn.microsoft.com/en-us/graph/auth-register-app-v2' target='_blank' rel='noopener noreferrer'>Setup guide ↗</a></p>")
+        return ("<dialog id='mail-dialog' class='mail-dialog' aria-labelledby='mail-dialog-title'><div class='mail-dialog-inner'>"
+                "<div class='mail-dialog-head'><div><span class='eyebrow'>MAIL CONNECTION</span><h2 id='mail-dialog-title'>Sync Outlook</h2></div>"
+                "<form method='dialog'><button class='dialog-close' aria-label='Close'>×</button></form></div>"
+                "<p>Enter your Microsoft email address. Sign in with Microsoft the first time; later syncs use the saved connection.</p>"
+                "<form method='post' action='/connect-outlook'><input type='hidden' name='csrf' value='" + CSRF + "'>"
+                "<input type='hidden' name='page' value='" + page + "'>"
+                "<label for='outlook-email'>Email address</label><input id='outlook-email' name='email' type='email' autocomplete='email' required value='" + esc(account, quote=True) + "' placeholder='you@outlook.com'>"
+                + setup + "<div class='dialog-actions'><button class='button button-primary' type='submit'>Continue →</button></div></form></div></dialog>")
+
+    mail_sync_button = "<button class='button button-primary' type='button' onclick=\"document.getElementById('mail-dialog').showModal()\">Sync Outlook</button>"
+
     hero = (f"<section class='hero hero-clock-layout' aria-labelledby='agent-heading'><div class='hero-content'><div class='hero-head'>"
             f"<span class='eyebrow' id='agent-heading'>TODAY'S NOTE</span>"
             f"</div>{agent_html}<div class='hero-bottom'><span class='hero-pill'>◫ &nbsp; {len(brief['events'])} calendar events</span>"
@@ -844,11 +981,11 @@ def render(brief, notice="", page="/"):
         content += tarot_panel(dt.date.fromisoformat(day))
     elif page == "/inbox":
         title, subtitle, eyebrow = "Inbox & deadlines", "Dates found in your email.", "INBOX"
-        actions = action_form("/sync-gmail", "Sync Gmail", True)
+        actions = mail_sync_button
         content = banner("Dates from email", "Check the original message before you act on a date.", "✉")
         content += "<div class='page-layout'>" + section("Upcoming deadlines", "Within the next seven days", f"{len(brief['due'])} items", f"<ul class='list'>{due}</ul>")
         content += "<div class='page-stack'>" + section("Mail triage", "Latest imported messages", f"{brief['counts']['mail']} total", mail_table())
-        content += note("About Gmail", "Gmail access is optional and read-only. You can also import EML files locally.") + "</div></div>"
+        content += note("About Outlook", "Outlook access is read-only. You can also import EML files locally.") + "</div></div>" + outlook_dialog()
     elif page == "/discover":
         title, subtitle, eyebrow = "Discover", "Recent links from your feeds.", "FEEDS"
         actions = action_form("/refresh", "Refresh feeds", True)
@@ -872,13 +1009,13 @@ def render(brief, notice="", page="/"):
         content += note("Preview only", "These blocks are suggestions. Nothing is added to Apple Calendar.") + "</div></div>"
     else:
         title, subtitle, eyebrow = "Life admin", "Bills, renewals, and other dates from email.", "REMINDERS"
-        actions = action_form("/sync-gmail", "Sync inbox", True)
+        actions = mail_sync_button
         content = banner("Bills and renewals", "Dates found in email; check the source before acting.", "☼")
         content += "<div class='page-layout'>" + section("Reminders", "Renewals, bills and other notices", f"{len(brief['reminders'])} items", f"<ul class='list'>{reminders}</ul>")
         content += "<div class='page-stack'>" + section("Overlapping dates", "Deadlines on calendar event days", f"{len(brief['clashes'])} overlaps", f"<ul class='list'>{clashes}</ul>")
-        content += note("Check the source", "Dates found in email may be incomplete. Open the original message for details.") + "</div></div>"
+        content += note("Check the source", "Dates found in email may be incomplete. Open the original message for details.") + "</div></div>" + outlook_dialog()
 
-    notice_class = "notice error" if notice.startswith(("Action failed:", "抽牌失败：")) else "notice"
+    notice_class = "notice error" if notice.startswith(("Action failed:", "Outlook sync failed:", "抽牌失败：")) else "notice"
     top_date = "" if page == "/" else f"<span class='date-chip'>{esc(display_date)}</span>"
     page_script = CLOCK_SCRIPT if page == "/" else TAROT_SCRIPT if page == "/calendar" else ""
     heading_html = esc(title)
@@ -888,7 +1025,7 @@ def render(brief, notice="", page="/"):
 <main class='main'><header class='topbar'><a class='brand' href='/'><span class='brand-mark' aria-hidden='true'>✎</span><span class='brand-name'>day<span class='brand-accent'>book</span></span></a><div class='breadcrumb'><span class='folio'>PAGE {folio}</span><span aria-hidden='true'>·</span><strong>{esc(page_name)}</strong></div><div class='top-actions'>{top_date}<span class='avatar' aria-label='User {name}'>{name[:1].upper()}</span></div></header>
 <div class='intro'><div><div class='eyebrow'>{eyebrow}</div><h1>{heading_html}</h1><p>{subtitle}</p></div><div class='button-row'>{actions}</div></div>
 <p class='{notice_class}' role='status' aria-live='polite'>{esc(notice)}</p>{content}
-<footer class='footer'><span>Daybook · Your notes for today</span><span>Calendar and Gmail are read-only · Check dates against their source</span></footer></main></div>{page_script}</body></html>"""
+<footer class='footer'><span>Daybook · Your notes for today</span><span>Calendar and email access are read-only · Check dates against their source</span></footer></main></div>{page_script}</body></html>"""
 
 
 def mail_table():
@@ -900,9 +1037,25 @@ def serve(port):
     class Handler(BaseHTTPRequestHandler):
         def respond(self, code, body):
             raw=body.encode(); self.send_response(code); self.send_header("Content-Type","text/html; charset=utf-8"); self.send_header("Content-Length",str(len(raw))); self.send_header("Cache-Control","no-store"); self.end_headers(); self.wfile.write(raw)
+        def redirect_with_notice(self, page, note):
+            token = secrets.token_urlsafe(12)
+            with FLASH_LOCK:
+                if len(FLASH) >= 64: FLASH.clear()
+                FLASH[token] = (page, note)
+            self.send_response(303)
+            self.send_header("Location", f"{page}?notice={token}")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
         def do_GET(self):
             url = urllib.parse.urlsplit(self.path)
             page = url.path
+            if page == "/outlook/callback":
+                try:
+                    note = finish_outlook_auth(urllib.parse.parse_qs(url.query))
+                    build_brief()
+                except Exception as exc:
+                    note = f"Outlook sync failed: {exc}"
+                return self.redirect_with_notice("/inbox", note)
             if page not in PAGES: return self.respond(404,"Not found")
             token = urllib.parse.parse_qs(url.query).get("notice", [""])[0]
             with FLASH_LOCK: saved = FLASH.pop(token, None) if token else None
@@ -916,7 +1069,24 @@ def serve(port):
             page = form.get("page", ["/"])[0]
             if page not in PAGES: page = "/"
             try:
-                if self.path == "/refresh":
+                if self.path == "/connect-outlook":
+                    address = form.get("email", [""])[0].strip()
+                    if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", address) or len(address) > 254:
+                        raise ValueError("Enter a valid email address.")
+                    client_id = form.get("client_id", [""])[0].strip()
+                    if client_id:
+                        save_outlook_client_id(client_id)
+                    if outlook_account().lower() == address.lower() and outlook_client_id():
+                        note = sync_outlook()
+                    else:
+                        redirect = f"http://localhost:{port}/outlook/callback"
+                        auth_url = outlook_auth_url(address, redirect)
+                        self.send_response(303)
+                        self.send_header("Location", auth_url)
+                        self.send_header("Cache-Control", "no-store")
+                        self.end_headers()
+                        return
+                elif self.path == "/refresh":
                     result=fetch_feeds(); note=f"Feeds checked: {result['items_seen']} items; {len(result['feed_errors'])} source errors"
                 elif self.path in ("/update", "/sync-calendar"): note=sync_apple_calendar()
                 elif self.path == "/sync-gmail": note=sync_gmail()
@@ -932,14 +1102,7 @@ def serve(port):
             except Exception as exc:
                 note = f"抽牌失败：{exc}" if self.path == "/draw-tarot" else f"Action failed: {exc}"
             build_brief(use_ai=self.path in ("/update", "/sync-calendar"))
-            token = secrets.token_urlsafe(12)
-            with FLASH_LOCK:
-                if len(FLASH) >= 64: FLASH.clear()
-                FLASH[token] = (page, note)
-            self.send_response(303)
-            self.send_header("Location", f"{page}?notice={token}")
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
+            self.redirect_with_notice(page, note)
         def log_message(self, fmt,*args): print(fmt%args)
     server=ThreadingHTTPServer(("127.0.0.1",port),Handler)
     print(f"Open http://127.0.0.1:{port}")
@@ -960,6 +1123,9 @@ def scheduler():
                 if TOKEN.exists():
                     try: sync_gmail()
                     except Exception as exc: print("Gmail sync failed:", exc)
+                if OUTLOOK_TOKEN.exists():
+                    try: sync_outlook()
+                    except Exception as exc: print("Outlook sync failed:", exc)
                 fetch_feeds(); build_brief(use_ai=True); print("Generated",stamp.date())
             except Exception as exc: print("Brief generation failed:",exc)
         time.sleep(30)

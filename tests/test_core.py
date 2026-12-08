@@ -136,6 +136,56 @@ class CoreTests(unittest.TestCase):
                 self.assertIn("section.replaceWith", calendar)
                 self.assertNotIn("正在洗牌", overview)
 
+    def test_outlook_dialog_is_on_mail_pages_only(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"), patch.object(agent, "OUTLOOK_TOKEN", root / "microsoft_token.json"):
+                brief = agent.build_brief(dt.date(2026, 12, 4))
+                for page in ("/inbox", "/life-admin"):
+                    markup = agent.render(brief, page=page)
+                    self.assertIn("id='mail-dialog'", markup)
+                    self.assertIn("action='/connect-outlook'", markup)
+                    self.assertIn("name='email' type='email'", markup)
+                    self.assertIn("Sync Outlook", markup)
+                    self.assertNotIn("Sync Gmail", markup)
+                self.assertNotIn("id='mail-dialog'", agent.render(brief))
+
+    def test_outlook_sync_imports_recent_mail_as_plain_text(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            token_file = root / "microsoft_token.json"
+            token_file.write_text(json.dumps({"access_token": "mock-token", "expires_at": 9999999999, "email": "user@outlook.com"}))
+            recent = agent.now().astimezone(dt.timezone.utc).isoformat()
+            old = (agent.now() - dt.timedelta(days=40)).astimezone(dt.timezone.utc).isoformat()
+            response = {"value": [
+                {"id": "one", "subject": "Project due", "from": {"emailAddress": {"address": "a@example.com"}}, "body": {"content": "Submit 2026-12-10"}, "receivedDateTime": recent},
+                {"id": "old", "subject": "Old", "from": {"emailAddress": {"address": "b@example.com"}}, "body": {"content": "Old"}, "receivedDateTime": old}]}
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"), patch.object(agent, "OUTLOOK_TOKEN", token_file), patch.object(agent, "request_json", return_value=response) as get:
+                self.assertIn("Synced 1 recent Outlook emails", agent.sync_outlook())
+                self.assertEqual(get.call_args.kwargs["extra_headers"]["Prefer"], 'outlook.body-content-type="text"')
+                con = agent.db()
+                rows = con.execute("select id,subject,body,source from mail").fetchall()
+                con.close()
+            self.assertEqual([tuple(row) for row in rows], [("outlook:one", "Project due", "Submit 2026-12-10", "Outlook")])
+
+    def test_outlook_oauth_matches_entered_account_before_saving_token(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            token_file = root / "microsoft_token.json"
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"), patch.object(agent, "OUTLOOK_TOKEN", token_file), patch.dict(os.environ, {"MICROSOFT_CLIENT_ID": "11111111-1111-1111-1111-111111111111"}):
+                url = agent.outlook_auth_url("user@outlook.com", "http://localhost:8765/outlook/callback")
+                state = agent.urllib.parse.parse_qs(agent.urllib.parse.urlsplit(url).query)["state"][0]
+                self.assertIn("code_challenge=", url)
+                with patch.object(agent, "request_json", side_effect=[{"access_token": "mock", "refresh_token": "refresh", "expires_in": 3600}, {"mail": "other@outlook.com"}]):
+                    with self.assertRaisesRegex(RuntimeError, "differs"):
+                        agent.finish_outlook_auth({"state": [state], "code": ["code"]})
+                self.assertFalse(token_file.exists())
+                url = agent.outlook_auth_url("user@outlook.com", "http://localhost:8765/outlook/callback")
+                state = agent.urllib.parse.parse_qs(agent.urllib.parse.urlsplit(url).query)["state"][0]
+                with patch.object(agent, "request_json", side_effect=[{"access_token": "mock", "refresh_token": "refresh", "expires_in": 3600}, {"mail": "user@outlook.com"}]), patch.object(agent, "sync_outlook", return_value="Synced 1 recent Outlook emails (read-only)."):
+                    agent.finish_outlook_auth({"state": [state], "code": ["code"]})
+                self.assertEqual(json.loads(token_file.read_text())["email"], "user@outlook.com")
+
     def test_daily_tarot_redraws_and_keeps_calendar_private(self):
         day = dt.date(2026, 12, 7)
         reading = {"energy": "<script>alert(1)</script> 今天适合慢下来观察。",
