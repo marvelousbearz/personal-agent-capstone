@@ -139,7 +139,7 @@ class CoreTests(unittest.TestCase):
     def test_outlook_dialog_is_on_mail_pages_only(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"), patch.object(agent, "OUTLOOK_TOKEN", root / "microsoft_token.json"):
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"), patch.object(agent, "OUTLOOK_TOKEN", root / "microsoft_token.json"), patch.dict(os.environ, {"MICROSOFT_CLIENT_ID": ""}):
                 brief = agent.build_brief(dt.date(2026, 12, 4))
                 for page in ("/inbox", "/life-admin"):
                     markup = agent.render(brief, page=page)
@@ -148,7 +148,14 @@ class CoreTests(unittest.TestCase):
                     self.assertIn("name='email' type='email'", markup)
                     self.assertIn("Sync Outlook", markup)
                     self.assertNotIn("Sync Gmail", markup)
+                    self.assertNotIn("name='client_id'", markup)
+                    self.assertIn("Ask the app owner to finish setup", markup)
+                    self.assertIn("type='submit' disabled", markup)
                 self.assertNotIn("id='mail-dialog'", agent.render(brief))
+                with patch.dict(os.environ, {"MICROSOFT_CLIENT_ID": "11111111-1111-1111-1111-111111111111"}):
+                    connected = agent.render(brief, page="/inbox")
+                self.assertNotIn("type='submit' disabled", connected)
+                self.assertNotIn("Ask the app owner to finish setup", connected)
 
     def test_outlook_sync_imports_recent_mail_as_plain_text(self):
         with tempfile.TemporaryDirectory() as temp:

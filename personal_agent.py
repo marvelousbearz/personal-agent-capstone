@@ -221,15 +221,6 @@ def outlook_client_id():
     return os.environ.get("MICROSOFT_CLIENT_ID", "").strip() or config().get("microsoft_client_id", "").strip()
 
 
-def save_outlook_client_id(value):
-    if not re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", value):
-        raise ValueError("Enter the Microsoft application's Client ID (a UUID).")
-    DATA.mkdir(mode=0o700, exist_ok=True); DATA.chmod(0o700)
-    settings = json.loads(CONFIG.read_text()) if CONFIG.exists() else {}
-    settings["microsoft_client_id"] = value
-    CONFIG.write_text(json.dumps(settings, indent=2)); CONFIG.chmod(0o600)
-
-
 def outlook_token():
     if not OUTLOOK_TOKEN.exists():
         raise RuntimeError("Outlook is not connected. Use Sync Outlook to sign in.")
@@ -929,10 +920,8 @@ def render(brief, notice="", page="/"):
 
     def outlook_dialog():
         account = outlook_account()
-        setup = "" if outlook_client_id() else ("<label for='microsoft-client-id'>Microsoft application ID · first time only</label>"
-            "<input id='microsoft-client-id' name='client_id' inputmode='text' autocomplete='off' required placeholder='xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx'>"
-            "<p class='dialog-hint'>Create a free Microsoft app registration with Mail.Read permission and a desktop redirect URI. "
-            "<a href='https://learn.microsoft.com/en-us/graph/auth-register-app-v2' target='_blank' rel='noopener noreferrer'>Setup guide ↗</a></p>")
+        configured = bool(outlook_client_id())
+        setup = "" if configured else "<p class='dialog-hint'>Outlook sign-in is not ready on this device. Ask the app owner to finish setup.</p>"
         return ("<dialog id='mail-dialog' class='mail-dialog' aria-labelledby='mail-dialog-title'><div class='mail-dialog-inner'>"
                 "<div class='mail-dialog-head'><div><span class='eyebrow'>MAIL CONNECTION</span><h2 id='mail-dialog-title'>Sync Outlook</h2></div>"
                 "<form method='dialog'><button class='dialog-close' aria-label='Close'>×</button></form></div>"
@@ -940,7 +929,7 @@ def render(brief, notice="", page="/"):
                 "<form method='post' action='/connect-outlook'><input type='hidden' name='csrf' value='" + CSRF + "'>"
                 "<input type='hidden' name='page' value='" + page + "'>"
                 "<label for='outlook-email'>Email address</label><input id='outlook-email' name='email' type='email' autocomplete='email' required value='" + esc(account, quote=True) + "' placeholder='you@outlook.com'>"
-                + setup + "<div class='dialog-actions'><button class='button button-primary' type='submit'>Continue →</button></div></form></div></dialog>")
+                + setup + "<div class='dialog-actions'><button class='button button-primary' type='submit'" + ("" if configured else " disabled") + ">Continue →</button></div></form></div></dialog>")
 
     mail_sync_button = "<button class='button button-primary' type='button' onclick=\"document.getElementById('mail-dialog').showModal()\">Sync Outlook</button>"
 
@@ -1073,9 +1062,8 @@ def serve(port):
                     address = form.get("email", [""])[0].strip()
                     if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", address) or len(address) > 254:
                         raise ValueError("Enter a valid email address.")
-                    client_id = form.get("client_id", [""])[0].strip()
-                    if client_id:
-                        save_outlook_client_id(client_id)
+                    if not outlook_client_id():
+                        raise RuntimeError("Microsoft sign-in is not configured on this device. Set MICROSOFT_CLIENT_ID or data/config.json first.")
                     if outlook_account().lower() == address.lower() and outlook_client_id():
                         note = sync_outlook()
                     else:

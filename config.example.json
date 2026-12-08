@@ -4,6 +4,7 @@
   "name": "Student",
   "learning_level": "intermediate",
   "reply_voice": "concise and polite",
+  "microsoft_client_id": "",
   "learning_interests": ["AI agents", "evaluation", "multimodal AI"],
   "deep_work_hours_per_day": 4,
   "exercise_days": [1, 3, 5],
