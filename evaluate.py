@@ -2,10 +2,9 @@
 import csv
 import datetime as dt
 import json
-import sys
 from pathlib import Path
 
-from personal_agent import iso, mail_analysis
+from personal_agent import mail_analysis
 
 
 def dates(value):
@@ -50,30 +49,10 @@ def evaluate_digest(path):
             "missed_important": [r["missed_important"] for r in valid if r.get("missed_important")]}
 
 
-def evaluate_plan(path):
-    brief = json.loads(Path(path).read_text())
-    events = brief.get("events", [])
-    plan = brief.get("plan", [])
-    overlaps = []
-    for block in plan:
-        start, end = iso(block["start"]), iso(block["end"])
-        for event in events:
-            try:
-                a, b = iso(event["start"]), iso(event["end"])
-                if start < b and end > a: overlaps.append({"block": block, "event": event["title"]})
-            except (KeyError, ValueError, TypeError): pass
-    study_hours = sum((dt.datetime.fromisoformat(b["end"])-dt.datetime.fromisoformat(b["start"])).total_seconds()/3600 for b in plan if b["kind"].startswith("Study"))
-    return {"calendar_overlaps": overlaps, "study_hours": study_hours,
-            "exercise_blocks": sum(b["kind"] == "Exercise" for b in plan),
-            "note": "Deadline timing and exercise compliance require human labels; this is only a structural check"}
-
-
 def main():
     root = Path(__file__).resolve().parent
     result = {"email": evaluate_email(root / "evaluation" / "email_labels.csv"),
               "digest": evaluate_digest(root / "evaluation" / "digest_ratings.csv")}
-    if len(sys.argv) > 1:
-        result["plan"] = evaluate_plan(sys.argv[1])
     print(json.dumps(result, indent=2, ensure_ascii=False))
 
 

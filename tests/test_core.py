@@ -9,7 +9,6 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from zoneinfo import ZoneInfo
 
 import personal_agent as agent
 
@@ -92,18 +91,6 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(result["category"], "action")
         self.assertEqual(result["dates"], [dt.date(2026, 12, 10), dt.date(2026, 12, 11)])
 
-    def test_planner_respects_calendar_and_deep_work_cap(self):
-        day = dt.date(2026, 12, 7)
-        zone = ZoneInfo("Asia/Singapore")
-        busy_start = dt.datetime(2026, 12, 7, 9, tzinfo=zone)
-        event = {"start": busy_start.isoformat(), "end": (busy_start + dt.timedelta(hours=2)).isoformat()}
-        with patch.object(agent, "config", return_value={"timezone": "Asia/Singapore", "deep_work_hours_per_day": 4, "exercise_days": [0]}):
-            blocks = agent.plan_day([event], [], day)
-        study = [b for b in blocks if b["kind"].startswith("Study")]
-        self.assertLessEqual(len(study) * 2, 4)
-        self.assertTrue(all(b["start"] >= event["end"] or b["end"] <= event["start"] for b in blocks))
-        self.assertTrue(any(b["kind"] == "Exercise" for b in blocks))
-
     def test_ics_import_is_idempotent(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -141,7 +128,7 @@ class CoreTests(unittest.TestCase):
                     agent.seed_demo()
 
     def test_agent_priority_must_match_source_item(self):
-        brief = {"day": "2026-12-04", "events": [{"id": "event-1", "title": "Project meeting", "start": "2026-12-04T10:00:00+08:00", "source": "Apple Calendar"}], "due": [], "plan": []}
+        brief = {"day": "2026-12-04", "events": [{"id": "event-1", "title": "Project meeting", "start": "2026-12-04T10:00:00+08:00", "source": "Apple Calendar"}], "due": []}
         with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}):
             with patch.object(agent, "openai_text", return_value='{"priority_id":"event:event-1","reason":"It is today","next_step":"Review the agenda"}'):
                 result = agent.agent_recommendation(brief)
@@ -178,6 +165,10 @@ class CoreTests(unittest.TestCase):
                 self.assertIn("id='overview-clock'", overview)
                 self.assertIn("data-timezone='Asia/Singapore'", overview)
                 self.assertIn("Friday, 4 December", overview)
+                self.assertEqual(len(agent.PAGES), 6)
+                self.assertNotIn("/schedule", agent.PAGES)
+                self.assertNotIn("href='/schedule'", overview)
+                self.assertNotIn("plan", brief)
                 self.assertNotIn("data-greeting", overview)
                 self.assertNotIn("Today's timeline", overview)
                 for page, (label, _) in agent.PAGES.items():
@@ -191,6 +182,7 @@ class CoreTests(unittest.TestCase):
                 self.assertNotIn("id='overview-clock'", agent.render(brief, page="/calendar"))
                 self.assertNotIn("News digest", agent.render(brief, page="/calendar"))
                 calendar = agent.render(brief, page="/calendar")
+                self.assertNotIn("href='/schedule'", calendar)
                 self.assertIn("tarot-ghost-one", calendar)
                 self.assertIn("正在洗牌", calendar)
                 self.assertIn("section.replaceWith", calendar)
