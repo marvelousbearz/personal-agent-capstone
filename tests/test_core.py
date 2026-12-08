@@ -76,9 +76,22 @@ class CoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"), patch.object(agent.subprocess, "run", return_value=response):
+                con = agent.db()
+                con.execute("insert into events values(?,?,?,?,?)", ("demo-event-0", "AI seminar", "2026-12-04T10:00:00+08:00", "2026-12-04T11:00:00+08:00", "demo"))
+                con.commit(); con.close()
                 self.assertIn("1 Apple Calendar events", agent.sync_apple_calendar())
                 brief = agent.build_brief(dt.date(2026, 12, 4))
                 self.assertEqual([e["title"] for e in brief["events"]], ["Midnight meeting"])
+
+    def test_demo_seed_refuses_to_mix_with_real_data(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"):
+                con = agent.db()
+                con.execute("insert into events values(?,?,?,?,?)", ("real", "Real event", "2026-12-04T10:00:00+08:00", "2026-12-04T11:00:00+08:00", "Apple Calendar: Personal"))
+                con.commit(); con.close()
+                with self.assertRaisesRegex(RuntimeError, "cannot be mixed"):
+                    agent.seed_demo()
 
     def test_agent_priority_must_match_source_item(self):
         brief = {"day": "2026-12-04", "events": [{"id": "event-1", "title": "Project meeting", "start": "2026-12-04T10:00:00+08:00", "source": "Apple Calendar"}], "due": [], "plan": []}
@@ -176,6 +189,9 @@ class CoreTests(unittest.TestCase):
                 return ("OK", [(b"1 (BODY[])", raw)])
             client.uid.side_effect = imap_uid
             with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"), patch.object(agent, "QQ_AUTH", auth_file), patch.object(agent.imaplib, "IMAP4_SSL", return_value=client) as connect:
+                con = agent.db()
+                con.execute("insert into mail values(?,?,?,?,?,?)", ("demo-mail-0", "demo@example.org", "Sample due", "Sample", recent, "demo"))
+                con.commit(); con.close()
                 self.assertIn("Synced 1 recent QQ emails", agent.sync_qq_mail("user@qq.com", "a" * 16))
                 self.assertIn("Synced 1 recent QQ emails", agent.sync_qq_mail("user@qq.com"))
                 con = agent.db()

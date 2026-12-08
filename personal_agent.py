@@ -209,6 +209,7 @@ def sync_gmail():
         body = mail_body(msg.get("payload", {})) or msg.get("snippet", "")
         received = dt.datetime.fromtimestamp(int(msg["internalDate"])/1000, dt.timezone.utc).isoformat()
         con.execute("insert or replace into mail values(?,?,?,?,?,?)", (item["id"], heads.get("from", ""), heads.get("subject", ""), body[:20000], received, "Gmail")); nmail += 1
+    con.execute("delete from mail where source='demo'")
     con.commit(); con.close()
     return f"Synced {nmail} recent emails (read-only)."
 
@@ -289,6 +290,7 @@ def sync_qq_mail(address, authorization_code=""):
     try:
         with con:
             con.execute("delete from mail where source='QQ Mail'")
+            con.execute("delete from mail where source='demo'")
             con.executemany("insert into mail values(?,?,?,?,?,?)", rows)
     finally:
         con.close()
@@ -322,6 +324,7 @@ def sync_apple_calendar():
     con = db()
     with con:
         con.execute("delete from events where source like 'Apple Calendar:%'")
+        con.execute("delete from events where source='demo'")
         con.executemany("insert into events values(?,?,?,?,?)", prepared)
     con.close()
     return f"Synced {len(prepared)} Apple Calendar events (read-only)."
@@ -371,6 +374,7 @@ def fetch_feeds():
                 kind = "paper" if "arxiv.org" in url else "news"
                 con.execute("insert or ignore into stories values(?,?,?,?,?,?,?)", (sid, title, link, item.findtext("pubDate") or "", url, re.sub("<[^>]+>", "", item.findtext("description") or "")[:600], kind)); count += 1
         except Exception as exc: errors.append(f"{url}: {exc}")
+    con.execute("delete from stories where source='demo'")
     con.commit(); con.close()
     return {"items_seen": count, "feed_errors": errors}
 
@@ -1084,6 +1088,10 @@ def scheduler():
 
 def seed_demo():
     con=db(); d=now().date(); tz=ZoneInfo(config()["timezone"])
+    if any(con.execute(f"select 1 from {table} where source!='demo' limit 1").fetchone()
+           for table in ("events", "mail", "stories")):
+        con.close()
+        raise RuntimeError("Demo data cannot be mixed with real data. Use a fresh data directory for the demo.")
     for i,(title,hour) in enumerate((("AI seminar",10),("Project meeting",15))):
         start=dt.datetime.combine(d,dt.time(hour),tz)
         con.execute("insert or replace into events values(?,?,?,?,?)",(f"demo-event-{i}",title,start.isoformat(),(start+dt.timedelta(hours=1)).isoformat(),"demo"))

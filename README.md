@@ -8,11 +8,10 @@ Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/). From this directory:
 
 ```bash
 uv sync
-uv run python personal_agent.py seed-demo
 uv run python personal_agent.py serve
 ```
 
-Open <http://127.0.0.1:8765>. `seed-demo` uses clearly marked synthetic data. To generate a brief as JSON: `uv run python personal_agent.py brief`. Keep `uv run python personal_agent.py schedule` running to generate a brief daily at the time in `data/config.json` (default 07:30, Asia/Singapore). The local scheduler is process based; arrange for it to start at login for unattended use.
+Open <http://127.0.0.1:8765>. To generate a brief as JSON: `uv run python personal_agent.py brief`. Keep `uv run python personal_agent.py schedule` running to generate a brief daily at the time in `data/config.json` (default 07:30, Asia/Singapore). The local scheduler is process based; arrange for it to start at login for unattended use. For a separate demo using synthetic data, run `uv run python personal_agent.py seed-demo` only in a fresh data directory; the command refuses to mix demo data with real events, mail, or feeds.
 
 For AI features, put the complete OpenAI API key in `API.txt` beside `personal_agent.py`, with no other text. The app reads that file whenever it starts, so reopening the webpage needs no key entry. `API.txt` is ignored by Git and takes precedence over an old `OPENAI_API_KEY` shell value. Restart a running server after editing the file. Keep the file private because it contains a plaintext credential.
 
