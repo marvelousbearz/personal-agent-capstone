@@ -1,5 +1,7 @@
 # Independent review of Discover explanation and presentation materials
 
+Maintenance note: this historical review covers the earlier six-document handoff. Presentation-only files have since been moved out of the current development PR into a separate local handoff. The hashes below identify the originally reviewed versions, before later index and link edits; this note does not claim a new independent review. Code explanations, failure analysis, functional evidence and contribution records remain in this repository.
+
 Reviewed December 9, 2026, Asia/Singapore. **Accepted as an English component handoff and presentation-content pack.** No unresolved P0, P1 or P2 documentation finding remains within the reviewed scope. This acceptance does not certify a finished deck, an actual rehearsal, course completion or a professor's grade.
 
 The reviewer did not author the six source documents. The reviewer inspected their code and evidence, reported two precision findings, and checked the authors' corrections. This report is the reviewer's only file edit. Shared production files, teammate modules, main, dependencies and credentials were not modified or used.
@@ -9,7 +11,7 @@ The reviewer did not author the six source documents. The reviewer inspected the
 - [Code walkthrough](../code_walkthrough.md), checked against ingestion, service, HTTP, UI, integration, evaluation and CLI behavior.
 - [Failure analysis](../failure_analysis.md), checked against historical independent reports, retained before/after result records and current test methods.
 - [Contribution statement](../contribution_statement.md), checked for defensible ownership, Git milestones and explicit Codex attribution.
-- [Presentation content](../presentation_pack.md), checked for supported figures, realistic timing assumptions, audience-facing disclosures, source links and proposed use in the leader's deck.
+- Presentation content (`presentation_pack.md`, now delivered separately), checked for supported figures, realistic timing assumptions, audience-facing disclosures, source links and proposed use in the leader's deck.
 - [Demo runbook](../demo_runbook.md), checked against the two preview helper interfaces, standalone CLI, current local replay-profile availability and documented course video limits.
 - [Materials index](../submission_materials.md), plus the added links in [Discover README](../../README.md) and [leader handoff](../handoff.md).
 

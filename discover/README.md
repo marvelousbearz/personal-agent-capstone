@@ -1,6 +1,6 @@
 # Discover
 
-For Hoon's explanation and presentation, start with the [English materials index](docs/submission_materials.md): code walkthrough, individually analyzed development failures, contribution statement with Codex disclosure, five-slide content and speaker notes, and a demo runbook. These materials retain the distinction between engineering checks and the pending actual participant evaluation. See the [independent materials review](docs/reviews/materials_review.md) for the documentation review outcome.
+For the leader's development review, start with the [English materials index](docs/submission_materials.md): code walkthrough, individually analyzed development failures, contribution statement with Codex disclosure, and a demo runbook. The PowerPoint, slide authoring source, presentation script and presentation-only reviews are delivered separately from this development PR. These materials retain the distinction between engineering checks and the pending actual participant evaluation. See the [historical independent materials review](docs/reviews/materials_review.md) for the original documentation review outcome.
 
 Hoon's isolated news and reading digest for the Personal Agent capstone. It normalizes supported public feeds or user-supplied newsletter/transcript files, ranks relevant recent stories, explains selections, and learns from Open, Useful, Skip and Undo. It uses only Python's standard library and makes no paid model calls.
 

@@ -1,6 +1,6 @@
-# Discover explanation and presentation materials
+# Discover engineering and contribution materials
 
-Prepared December 9, 2026, Asia/Singapore, for Hoon and the team leader. All authored materials are English. This folder supplies Discover content for the team deliverables. The [final editable six-slide PowerPoint](../presentation/pptx/Discover_Module_Presentation.pptx) and its review records are included separately under `discover/presentation/`; see the merge guide below. Final team PDFs, the merged team PowerPoint, a recorded video and human evaluation remain incomplete.
+Prepared December 9, 2026, Asia/Singapore, for Hoon and the team leader. All authored materials are English. This development PR includes implementation explanations, functional verification and contribution records. The final six-slide PowerPoint, slide source, presentation script, merge guide and presentation-only review records are preserved in a separate local handoff for delivery to the leader. They are excluded from the current branch files and PR diff. Earlier Git history is retained. Final team PDFs, the merged team PowerPoint, a recorded video and human evaluation remain incomplete.
 
 ## Read and reuse
 
@@ -9,12 +9,6 @@ Prepared December 9, 2026, Asia/Singapore, for Hoon and the team leader. All aut
 | [Code walkthrough](code_walkthrough.md) | Understand the implementation, exact ranking rules, state and boundaries |
 | [Failure analysis](failure_analysis.md) | Trace observed/reproduced defects to root causes, fixes and regression evidence |
 | [Contribution statement](contribution_statement.md) | Prepare Teams.pdf with honest Codex attribution and unfilled team percentages |
-| [Presentation content](presentation_pack.md) | Copy five component slides, speaker notes, source notes and Q&A into the leader's deck |
-| [Final PPTX and merge guide](../presentation/README.md) | Download the reviewed PowerPoint and insert body slides 2–6 into the leader's presentation |
-| [Initial independent deck review](reviews/presentation_review.md) | Check the original saved slides and the evidence behind the figures |
-| [Native PowerPoint review](../presentation/review/powerpoint_ui_review.md) | Confirm final slide appearance, notes and corrected wrapping |
-| [Independent PPTX file review](../presentation/review/independent_file_review.md) | Confirm editable content, exact notes/citations and package integrity |
-| [Publication manifest](../presentation/review/publication_manifest.json) | Check the uploaded presentation files and hashes |
 | [Demo runbook](demo_runbook.md) | Rehearse the labelled replay/live path with an unused demo profile |
 | [Independent materials review](reviews/materials_review.md) | Check the independent disposition and any remaining document limitations |
 | [Latest responsibility review](pre_pr_review.md) | Keep incomplete course requirements visible |
@@ -37,7 +31,7 @@ Use the code explanation in Documentation.pdf, with the existing [six-column too
 
 The contribution statement covers Hoon's assignment and disclosed automated work. Contribution percentages require team agreement and must total 100% across the team. No unaided human implementation or personal testing is inferred from the Git author.
 
-The presentation pack omits unconfirmed group numbers, student IDs and public demo URLs. Add verified team details and incorporate the component into the leader's complete request walkthrough. Use the same presented deck in the final submission. Prepare the separately required videos and final six named artifacts at team level.
+The separately delivered presentation pack omits unconfirmed group numbers, student IDs and public demo URLs. Add verified team details and incorporate the component into the leader's complete request walkthrough. Use the same presented deck in the final submission. Prepare the separately required videos and final six named artifacts at team level.
 
 ## Next actions
 

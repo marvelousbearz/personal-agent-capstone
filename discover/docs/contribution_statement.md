@@ -17,7 +17,7 @@ Repository evidence: [Draft PR #1](https://github.com/marvelousbearz/personal-ag
 | Interface and feedback | English standalone UI, Open/Useful/Skip/Undo, source health, stale and sparse views | [UI](../ui.py), [web adapter](../web.py), [dated direct-use record](backtest_validation.md) |
 | Evaluation integrity | Frozen candidate pool, generic newest-five baseline, neutral plain-model prompt, replay exclusion and observation validation | [Evaluation](../evaluation.py), [protocol](evaluation_protocol.md). Actual participant/model comparisons remain pending |
 | Engineering verification | Reviewed corrections, regression coverage, real-input technical capture, controlled-date replay and preserved evidence hashes | [Latest pre-PR verification](pre_pr_verification.json), [failure analysis](failure_analysis.md) |
-| Collaboration and handoff | Explicit file ownership, independent correction loop, unapplied integration proposal, English explanations and presentation content | [Contract](../CONTRACT.md), [handoff](handoff.md), [presentation pack](presentation_pack.md) |
+| Collaboration and handoff | Explicit file ownership, independent correction loop, unapplied integration proposal, English explanations and separately delivered presentation content | [Contract](../CONTRACT.md), [handoff](handoff.md), [materials index](submission_materials.md) |
 
 ## Traceable development milestones
 
