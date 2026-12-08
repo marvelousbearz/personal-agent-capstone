@@ -23,7 +23,11 @@ class CoreTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "already have"):
                     agent.adopt_pet("fox", "Other")
                 brief = agent.build_brief(dt.date(2026, 12, 4))
-                self.assertIn("name='message'", agent.render(brief))
+                overview = agent.render(brief)
+                self.assertIn("name='message'", overview)
+                self.assertIn("class='pet-play-button'", overview)
+                self.assertIn(".pet-card{display:grid", agent.STYLE)
+                self.assertIn("@keyframes pet-blink", agent.STYLE)
                 with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(agent, "openai_text", return_value="喵，今天想听听你的故事。") as api:
                     self.assertIn("replied", agent.talk_to_pet("你好，Miso <3"))
                 payload = api.call_args.args[0]
