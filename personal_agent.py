@@ -535,6 +535,68 @@ STYLE = """
 @keyframes tarot-turn-away{from{opacity:1;transform:rotate(0) rotateY(0) translateY(-8px)}to{opacity:0;transform:rotateY(88deg) translateY(-8px) scale(.94)}}
 @media(prefers-reduced-motion:reduce){.tarot-shuffling .tarot-back,.tarot-shuffling .tarot-ghost,.tarot-revealing .tarot-back,.tarot-shuffling .tarot-redraw-form .tarot-front{animation:none!important}.tarot-shuffling .tarot-ghost{opacity:0}.tarot-shuffling .tarot-redraw-form .tarot-front{opacity:0}}
 
+/* Notebook shell and page bookmarks */
+:root{--ink:#263b37;--muted:#766f61;--line:#e6dccb;--paper:#fffdf7;--canvas:#e7ddca;--blue:#315d57;--blue-dark:#244944;--shadow:0 10px 28px rgba(66,54,36,.07)}
+body{background:radial-gradient(circle at 50% -12%,#f7f0e2 0,#e7dac3 52%,#d8c8ad 100%);color:var(--ink)}
+.app{display:grid;grid-template-columns:minmax(0,1fr) 146px;align-items:start;max-width:1530px;min-height:100vh;margin:0 auto;padding:25px 33px 32px 40px}
+.main{grid-column:1;grid-row:1;position:relative;z-index:1;isolation:isolate;overflow:hidden;max-width:none;min-height:calc(100vh - 57px);width:100%;margin:0;padding:0 clamp(34px,4vw,64px) 26px clamp(49px,5vw,80px);border:1px solid #d9cdb7;border-radius:18px 4px 4px 18px;background:#fffdf7;box-shadow:0 27px 60px #594a3650,10px 7px 0 -4px #f5eddf,15px 11px 0 -6px #d4c6ae}
+.main:before{content:'';position:absolute;z-index:0;inset:0;pointer-events:none;opacity:.38;background:repeating-linear-gradient(to bottom,transparent 0,transparent 35px,#e9e3d8 36px,transparent 37px)}
+.main:after{content:'';position:absolute;z-index:0;inset:0 auto 0 0;width:30px;pointer-events:none;border-right:1px solid #e7d7c2;background:linear-gradient(90deg,#e5d9c5,#f6eddf 62%,#fffaf0);box-shadow:inset -4px 0 8px #cbbda333}
+.main>*{position:relative;z-index:1}
+.sidebar{grid-column:2;grid-row:1;position:sticky;top:25px;z-index:2;display:block;width:146px;height:auto;min-height:0;margin:0;padding:110px 0 0;background:transparent;color:var(--ink)}
+.bookmark-nav{position:relative}
+.nav-label{display:block!important;margin:0 0 14px 17px;color:#766c5c;font-size:10px;font-weight:800;letter-spacing:.22em}
+.nav{display:grid;gap:8px;overflow:visible;margin:0}
+.nav a{display:flex;align-items:center;gap:8px;min-height:49px;width:146px;padding:8px 10px 8px 15px;border:1px solid #d5c7ae;border-left:0;border-radius:0 11px 11px 0;background:#e4e6d7;color:#354b42;box-shadow:3px 4px 8px #65574128;font-size:11px;font-weight:760;line-height:1.15;transition:transform .2s,box-shadow .2s,background .2s}
+.nav a:nth-child(2),.nav a:nth-child(6){background:#f4e3c5}
+.nav a:nth-child(3),.nav a:nth-child(7){background:#eadbd6}
+.nav a:nth-child(4){background:#e1e5ed}
+.nav a:nth-child(5){background:#e9e2eb}
+.nav a:hover{transform:translateX(5px);background:#f8e9d0;color:#263b37;text-decoration:none;box-shadow:5px 6px 12px #65574135}
+.nav a.active,.nav a.active:hover{transform:translateX(8px);background:#315d57;color:#fff;border-color:#315d57;box-shadow:5px 8px 14px #34534d40}
+.nav a:focus-visible{outline:3px solid #bc8f4c;outline-offset:3px}
+.bookmark-no{flex:none;color:#8f8c79;font:700 10px Georgia,serif}
+.nav a.active .bookmark-no{color:#c5d8cf}
+.nav-icon{flex:none;width:17px;color:#547268;font-size:17px;text-align:center}
+.nav a.active .nav-icon{color:#d4eee2}
+.nav-text{display:inline!important;min-width:0;overflow-wrap:anywhere}
+.topbar{height:83px;gap:16px;border-bottom:1px solid #e6d9c6}
+.topbar .brand{flex:none;display:flex;align-items:center;gap:11px;padding:0;color:#28433d;font-size:17px}
+.brand-mark{width:34px;height:34px;border-radius:10px;background:#315d57;box-shadow:0 5px 12px #315d5733;color:#f9e8ba}
+.brand-name{display:inline!important;color:#28433d}
+.brand-accent{color:#a97c49}
+.breadcrumb{margin-left:auto;color:#8e8577;font-size:11px;white-space:nowrap}
+.breadcrumb strong{color:#3d5750}
+.folio{font-family:Georgia,serif;letter-spacing:.12em;color:#a0784d}
+.date-chip{background:#faf4e8;border-color:#e9ddc9;color:#6e6658}
+.avatar{border:1px solid #d8d4b9;border-radius:50%;background:#e5eadc;color:#3d6255}
+.intro{padding:31px 0 25px}
+.intro h1{font-family:Georgia,Times,serif;font-size:clamp(31px,3.3vw,45px);font-weight:500;letter-spacing:-.045em;color:#233d37}
+.intro .eyebrow,.section-label{color:#a1774b;letter-spacing:.18em}
+.intro p{color:#766f63}
+.button{border-color:#dbcfba;background:#fffaf0;color:#38554b;box-shadow:0 3px 8px #62513612}
+.button-primary{border-color:#315d57;background:#315d57;color:#fff;box-shadow:0 5px 15px #315d572b}
+.button-primary:hover{background:#244944}
+.hero{background:radial-gradient(circle at 86% 5%,#55786a 0,transparent 38%),linear-gradient(120deg,#2b4a44,#193730 78%);border:1px solid #315149;box-shadow:0 20px 36px #263f3530}
+.card,.stat{background:#fffefa;border-color:#e8dfd0;box-shadow:0 8px 22px #6a5c4511}
+.card-head h2{font-family:Georgia,serif;font-size:18px;font-weight:600}
+.page-banner{background:linear-gradient(118deg,#f2e5cb,#fbf4e7 68%);border-color:#e4d3b4;box-shadow:0 9px 22px #6a54331a}
+.page-banner strong{font-family:Georgia,serif;font-weight:600;color:#3e5143}
+.page-note{background:#f8efd6;border-color:#e8d7a7;color:#776846;box-shadow:0 6px 14px #6a543311}
+.page-note strong{color:#70583a}
+.section-label{margin-top:30px;font-size:11px}
+.overview-links{grid-template-columns:repeat(2,minmax(0,1fr));gap:0 22px;margin-bottom:18px}
+.workspace-link{position:relative;display:grid;grid-template-columns:42px 1fr 18px;align-items:center;column-gap:11px;min-height:74px;padding:12px 3px;border:0;border-bottom:1px solid #dfd5c4;border-radius:0;background:transparent;box-shadow:none;color:#354f46}
+.workspace-link:hover{transform:translateX(3px);box-shadow:none;background:#faf3e6}
+.workspace-link .link-icon{grid-row:1/3;grid-column:1;box-shadow:none;border-radius:50%;background:#e8eddf;color:#496b5c}
+.workspace-link strong{grid-column:2;grid-row:1;align-self:end;font-family:Georgia,serif;font-size:16px;font-weight:600}
+.workspace-link small{grid-column:2;grid-row:2;align-self:start;color:#8b8272}
+.workspace-link .arrow{grid-column:3;grid-row:1/3;color:#a88658}
+.footer{border-top:1px solid #e8dece;margin-top:18px;color:#9b8e79}
+@media(max-width:1100px){.app{grid-template-columns:minmax(0,1fr) 112px;padding:18px 16px 24px}.sidebar{width:112px;top:18px}.nav a{width:112px;padding:8px 7px 8px 9px}.bookmark-no{display:none}.main{padding-left:46px;padding-right:30px}.breadcrumb{display:none}}
+@media(max-width:850px){.app{display:flex;flex-direction:column;padding:12px 14px 20px}.sidebar{order:0;position:sticky;top:0;z-index:20;width:100%;padding:0 0 9px;background:#e7ddca;height:auto}.bookmark-nav{width:100%}.nav-label{margin:0 0 4px 4px;font-size:9px}.nav{display:flex;gap:5px;overflow-x:auto;padding:3px 2px 7px;scrollbar-width:thin}.nav a{flex:0 0 auto;width:auto;min-height:40px;padding:7px 12px;border:1px solid #d5c7ae;border-radius:9px;font-size:11px;white-space:nowrap}.nav a:hover,.nav a.active,.nav a.active:hover{transform:translateY(-2px)}.nav-icon{font-size:14px}.main{order:1;min-height:calc(100vh - 90px);padding:0 29px 25px 47px;border-radius:13px}.topbar{height:71px}.intro{padding:26px 0 22px}}
+@media(max-width:600px){.app{padding:0}.sidebar{padding:8px 10px 6px}.nav-label{display:none!important}.main{min-height:calc(100vh - 64px);padding:0 18px 22px 30px;border-radius:0;border-left:0;border-right:0}.main:after{width:15px}.topbar{height:67px}.topbar .brand{font-size:15px}.brand-mark{width:30px;height:30px}.top-actions{gap:5px}.date-chip{display:none}.intro{padding:24px 0 19px;align-items:start}.intro h1{font-size:clamp(29px,8vw,39px)}.overview-links{grid-template-columns:1fr}.workspace-link{min-height:65px}.footer{display:block}}
+
 """
 
 
@@ -737,8 +799,9 @@ def render(brief, notice="", page="/"):
     page_name = PAGES[page][0]
     def active_attr(path):
         return " class='active' aria-current='page'" if page == path else ""
-    nav = "".join(f"<a href='{path}'{active_attr(path)}><span class='nav-icon' aria-hidden='true'>{icon}</span><span class='nav-text'>{esc(label)}</span></a>"
-                  for path, (label, icon) in PAGES.items())
+    tab_labels = {"/inbox": "Inbox", "/learning": "Learning", "/life-admin": "Life admin"}
+    nav = "".join(f"<a href='{path}' aria-label='{esc(label, quote=True)}'{active_attr(path)}><span class='bookmark-no' aria-hidden='true'>{index:02d}</span><span class='nav-icon' aria-hidden='true'>{icon}</span><span class='nav-text'>{esc(tab_labels.get(path, label))}</span></a>"
+                  for index, (path, (label, icon)) in enumerate(PAGES.items(), 1))
 
     def action_form(action, label, primary=False):
         loading = " onsubmit=\"const b=this.querySelector('button');b.disabled=true;b.classList.add('is-loading');b.querySelector('.button-label').textContent='Updating…'\"" if action == "/update" else ""
@@ -765,7 +828,7 @@ def render(brief, notice="", page="/"):
     links = (("/calendar", "◫", "Calendar", "See today's events"), ("/inbox", "✉", "Inbox & deadlines", "Review what is due"),
              ("/discover", "◇", "Discover", "Read your digest"), ("/learning", "✦", "Learning radar", "Explore papers"),
              ("/schedule", "◷", "Schedule", "Review time blocks"), ("/life-admin", "☼", "Life admin", "Check reminders"))
-    link_grid = "<h2 class='section-label'>Explore your workspace</h2><div class='overview-links'>" + "".join(
+    link_grid = "<h2 class='section-label'>Notebook index</h2><div class='overview-links'>" + "".join(
         f"<a class='workspace-link' href='{path}'><span class='link-icon' aria-hidden='true'>{icon}</span><span class='arrow' aria-hidden='true'>↗</span><strong>{esc(label)}</strong><small>{description}</small></a>"
         for path, icon, label, description in links) + "</div>"
 
@@ -823,9 +886,10 @@ def render(brief, notice="", page="/"):
     top_date = "" if page == "/" else f"<span class='date-chip'>{esc(display_date)}</span>"
     page_script = CLOCK_SCRIPT if page == "/" else TAROT_SCRIPT if page == "/calendar" else ""
     heading_html = f"<span data-greeting>{greeting}</span>, {name}." if page == "/" else esc(title)
+    folio = f"{list(PAGES).index(page) + 1:02d} / {len(PAGES):02d}"
     return f"""<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><meta name='theme-color' content='#111c31'><title>{esc(page_name)} · Personal Agent</title><style>{STYLE}</style></head><body>
-<div class='app'><aside class='sidebar' aria-label='Main navigation'><a class='brand' href='/'><span class='brand-mark' aria-hidden='true'>✦</span><span class='brand-name'>personal<span style='color:#a8b6ff'>.agent</span></span></a><div><p class='nav-label'>Workspace</p><nav class='nav' aria-label='Workspace pages'>{nav}</nav></div><div class='sidebar-bottom'><strong><span class='privacy-dot'></span>Private by design</strong><small>Calendar reads stay local. Your agent suggests; you decide.</small></div></aside>
-<main class='main'><header class='topbar'><div class='breadcrumb'>Workspace <span aria-hidden='true'>/</span> <strong>{esc(page_name)}</strong></div><div class='top-actions'>{top_date}<span class='avatar' aria-label='User {name}'>{name[:1].upper()}</span></div></header>
+<div class='app'><aside class='sidebar' aria-label='Notebook bookmarks'><div class='bookmark-nav'><p class='nav-label'>BOOKMARKS</p><nav class='nav' aria-label='Notebook pages'>{nav}</nav></div></aside>
+<main class='main'><header class='topbar'><a class='brand' href='/'><span class='brand-mark' aria-hidden='true'>✦</span><span class='brand-name'>personal<span class='brand-accent'>.agent</span></span></a><div class='breadcrumb'><span class='folio'>PAGE {folio}</span><span aria-hidden='true'>·</span><strong>{esc(page_name)}</strong></div><div class='top-actions'>{top_date}<span class='avatar' aria-label='User {name}'>{name[:1].upper()}</span></div></header>
 <div class='intro'><div><div class='eyebrow'>{eyebrow}</div><h1>{heading_html}</h1><p>{subtitle}</p></div><div class='button-row'>{actions}</div></div>
 <p class='{notice_class}' role='status' aria-live='polite'>{esc(notice)}</p>{content}
 <footer class='footer'><span>Personal Agent · A local-first daily workspace</span><span>Calendar and Gmail access are read-only · Mail dates are candidates to review</span></footer></main></div>{page_script}</body></html>"""

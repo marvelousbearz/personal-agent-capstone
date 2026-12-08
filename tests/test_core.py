@@ -111,7 +111,10 @@ class CoreTests(unittest.TestCase):
             with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"):
                 brief = agent.build_brief(dt.date(2026, 12, 4))
                 overview = agent.render(brief)
-                self.assertIn("Explore your workspace", overview)
+                self.assertIn("Notebook index", overview)
+                self.assertIn("BOOKMARKS", overview)
+                self.assertIn("aria-label='Notebook pages'", overview)
+                self.assertEqual(overview.count("class='bookmark-no'"), len(agent.PAGES))
                 self.assertIn("id='overview-clock'", overview)
                 self.assertIn("data-timezone='Asia/Singapore'", overview)
                 self.assertIn("data-greeting", overview)
