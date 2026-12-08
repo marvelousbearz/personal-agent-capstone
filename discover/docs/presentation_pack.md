@@ -1,6 +1,6 @@
 # Discover presentation content and speaker notes
 
-Prepared December 9, 2026, Asia/Singapore. This is an English insertion pack for the leader's deck, with slide copy and speaker notes. It is not a finished PowerPoint, a recorded demo or the team's final submission. Use the leader's existing template.
+Prepared December 9, 2026, Asia/Singapore. This is an English insertion script for the leader's deck, with slide copy and speaker notes. Download the [final six-slide PPTX](../presentation/pptx/Discover_Module_Presentation.pptx) and follow the [merge guide](../presentation/README.md). The component file and its notes were checked in desktop PowerPoint. The script itself is not a recorded demo or the team's final submission. Apply the leader's template during the merge and inspect the resulting slides.
 
 Implementation reference: `a712489df142e59c703c9b936946cd1fcdc31e38`. Evidence reflects the recorded runs, not a new performance measurement during document preparation.
 

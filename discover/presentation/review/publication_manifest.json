@@ -1,0 +1,88 @@
+{
+  "prepared_at": "2026-12-09T06:13:33.593755+08:00",
+  "branch": "codex/discover",
+  "previous_published_commit": "00ffc6082af5711a291c10bf4b173b848677bb4b",
+  "unchanged_main_commit": "4ba4af338f0fbfec2bf5f794a2cdb7435d38bb8b",
+  "scope": "Final Discover presentation, related documents and review records only",
+  "files": [
+    {
+      "path": "discover/docs/presentation_pack.md",
+      "bytes": 9974,
+      "sha256": "46065e7b93ad71d39c19b0133efc896fbf7efb3c09e362a421f5224e207c3228",
+      "git_blob_sha": "739c95ef7befdf5bc8bf4dc9ae8b698762f39041"
+    },
+    {
+      "path": "discover/docs/submission_materials.md",
+      "bytes": 4899,
+      "sha256": "e9e3f921bc23c25767d237082c5d6c639956910e034d3686f21b37b5ec9598ab",
+      "git_blob_sha": "24710bd05fec8590388ed82b65f02faa5e9a1fa8"
+    },
+    {
+      "path": "discover/docs/reviews/presentation_review.md",
+      "bytes": 8918,
+      "sha256": "ff7a997f3b4a7e9a1e77730312028b1c57c2bbf8fef4bf6f3cc5a98408627cca",
+      "git_blob_sha": "ac5c8eb8dc2dac41a8ce58766b3240f5cb8fbce5"
+    },
+    {
+      "path": "discover/presentation/README.md",
+      "bytes": 5642,
+      "sha256": "adfa17597bed63cffbc716831fe1af006138b2927f76bdfad2032b1f2665ea19",
+      "git_blob_sha": "3a616a8c6d078127ff6e80c6638db0cd75281d6c"
+    },
+    {
+      "path": "discover/presentation/deck_content.json",
+      "bytes": 11567,
+      "sha256": "ad0f9a4b051471793269a9a3bfa9b7712e129e48c197167be7e3c7aff84718f7",
+      "git_blob_sha": "8f9e79ee240d9a5d375d6eef89d501722533327a"
+    },
+    {
+      "path": "discover/presentation/pptx/Discover_Module_Presentation.pptx",
+      "bytes": 44401,
+      "sha256": "2a230184a0e1da5b4d006be3f2fed47cdf2db038f50f7ffcaa9dbc2502bb8e44",
+      "git_blob_sha": "0400b0b1867a4e72274612de86aa2dca1530d126"
+    },
+    {
+      "path": "discover/presentation/review/independent_file_review.md",
+      "bytes": 4974,
+      "sha256": "6bdac26aea010da89c85a1691aff7d663cd532e5407cdf28a608f95ccacc3416",
+      "git_blob_sha": "8272c229141e1a3340888db3a2c7316e92dfaf26"
+    },
+    {
+      "path": "discover/presentation/review/powerpoint_ui_review.md",
+      "bytes": 4687,
+      "sha256": "055647c91270ded1b7c782e13f1d72c03fe5c04c5fabc71dfcfd69f9b33b13ba",
+      "git_blob_sha": "ef5cc6985b42683ca9f6adfdb9cd0add00a13c53"
+    },
+    {
+      "path": "discover/presentation/review/export_receipt.json",
+      "bytes": 573,
+      "sha256": "6d1301f7abb0c6172d1b3e3ad1047e6dafe2870c77377cd9ccef686dff07bdb0",
+      "git_blob_sha": "5b5566b83bc27fe0960bd84875265185eaf92110"
+    },
+    {
+      "path": "discover/presentation/review/publication_review.md",
+      "bytes": 4502,
+      "sha256": "94ce54f71dbf263bd13aa890d3402eb4632dfad77f40cc8ac6bad6f8d73eb158",
+      "git_blob_sha": "d6daf5be4bcf0025746ea0f6a73d4cbe90eb93b7"
+    }
+  ],
+  "manifest_path": "discover/presentation/review/publication_manifest.json",
+  "manifest_self_hash_excluded": true,
+  "hash_convention": "SHA-256, byte size and Git blob SHA describe staged Git bytes. Git may normalize text line endings; PPTX bytes are unchanged.",
+  "checks": {
+    "payload_files": 10,
+    "total_publication_files_including_manifest": 11,
+    "slides": 6,
+    "exact_notes_and_sources_sections": 6,
+    "relative_links": 71,
+    "original_team_file_hashes": 12,
+    "implementation_hashes": 6,
+    "evidence_hashes": 4,
+    "final_pptx_matches_powerpoint_reviewed_file": true,
+    "english_content_and_sensitive_pattern_scan": "passed",
+    "application_tests_rerun": false,
+    "human_observations_added": 0
+  },
+  "remote_verification": "This is a pre-publication manifest. Verify all listed Git blob SHAs against the pushed commit tree; do not interpret this file as proof that a push succeeded.",
+  "excluded_private_material": "Raw publisher data, participant records, private workstation snapshots and duplicate intermediate exports."
+}
