@@ -571,7 +571,8 @@ def talk_to_pet(message):
         payload = {
             "model": os.environ.get("OPENAI_MODEL", "gpt-6.2-sol"),
             "instructions": ("You are a small companion in a personal notebook. Use the supplied pet name, "
-                             "species and personality. Reply in the user's language. "
+                             "species and personality. Always reply in natural English, even if the user writes "
+                             "in another language. Do not include Chinese or other non-English text. "
                              "Be warm, playful and brief (1–3 sentences). Speak like a small pet with personality, "
                              "not a productivity assistant. Do not claim to have seen the user's calendar, email, "
                              "private data, or surroundings. Do not make up memories outside the supplied conversation. "
@@ -583,10 +584,15 @@ def talk_to_pet(message):
         }
         try:
             answer = openai_text(payload).strip()
+            if re.search(r"[\u3040-\u30ff\u3400-\u9fff]", answer):
+                payload["instructions"] += " Your previous reply was not in English. Rewrite it in English only."
+                answer = openai_text(payload).strip()
             if not 1 <= len(answer) <= 600:
                 raise ValueError("Invalid pet response")
+            if re.search(r"[\u3040-\u30ff\u3400-\u9fff]", answer):
+                raise ValueError("Pet reply was not in English")
         except urllib.error.HTTPError as exc:
-            raise RuntimeError(openai_error_message(exc)) from exc
+            raise RuntimeError(pet_openai_error_message(exc)) from exc
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             raise RuntimeError("Pet reply is unavailable. Check your API key and network, then try again.") from exc
         con = db()
@@ -596,6 +602,25 @@ def talk_to_pet(message):
             con.execute("delete from pet_messages where id not in (select id from pet_messages order by id desc limit 40)")
         con.close()
     return f"{pet['name']} replied."
+
+
+def pet_openai_error_message(error):
+    """Keep pet-specific API errors in English without leaking credentials."""
+    try:
+        code = json.load(error).get("error", {}).get("code")
+    except (OSError, ValueError, TypeError, AttributeError):
+        code = None
+    if error.code == 401 or code == "invalid_api_key":
+        return "The OpenAI API key is invalid. Check API.txt and restart the app."
+    if code == "insufficient_quota":
+        return "The OpenAI API has no remaining quota. Check your project usage."
+    if error.code == 429:
+        return "The OpenAI API is busy. Please try again shortly."
+    if error.code == 403:
+        return "This API key cannot access the selected model. Check your project settings."
+    if error.code == 404:
+        return "The selected AI model is unavailable. Check OPENAI_MODEL."
+    return f"The OpenAI API request failed (HTTP {error.code}). Please try again."
 
 
 def get_daily_tarot(day=None):
@@ -983,9 +1008,9 @@ def pet_panel(notice=""):
                  "<label for='pet-message'>Say something</label><div class='pet-input-row'>"
                  "<input id='pet-message' name='message' maxlength='500' required autocomplete='off' placeholder='How was your day?'>"
                  "<button class='pet-submit' type='submit'>Send ↗</button></div></form>"
-                 "<div class='pet-quick' aria-label='Quick messages'><button type='button' data-pet-prompt='讲个小笑话'>讲个笑话</button>"
-                 "<button type='button' data-pet-prompt='给我一点鼓励'>给我打气</button>"
-                 "<button type='button' data-pet-prompt='今天我们聊什么？'>随便聊聊</button></div>"
+                 "<div class='pet-quick' aria-label='Quick messages'><button type='button' data-pet-prompt='Tell me a little joke.'>Tell a joke</button>"
+                 "<button type='button' data-pet-prompt='Could you cheer me on?'>Cheer me up</button>"
+                 "<button type='button' data-pet-prompt='What should we talk about today?'>Let's chat</button></div>"
                  + local_notice + "<p class='pet-privacy'>Only your message and recent pet chat go to the AI. Calendar and email stay out of this chat.</p>")
         scene_label = "AT HOME · READY TO CHAT"
     else:

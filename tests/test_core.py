@@ -28,15 +28,29 @@ class CoreTests(unittest.TestCase):
                 self.assertIn("class='pet-play-button'", overview)
                 self.assertIn(".pet-card{display:grid", agent.STYLE)
                 self.assertIn("@keyframes pet-blink", agent.STYLE)
-                with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(agent, "openai_text", return_value="喵，今天想听听你的故事。") as api:
+                self.assertIn("Tell a joke", overview)
+                self.assertNotIn("讲个笑话", overview)
+                with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(agent, "openai_text", return_value="I'd love to hear about your day!") as api:
                     self.assertIn("replied", agent.talk_to_pet("你好，Miso <3"))
                 payload = api.call_args.args[0]
                 self.assertIn("你好，Miso <3", payload["input"])
+                self.assertIn("Always reply in natural English", payload["instructions"])
                 self.assertNotIn("calendar", payload["input"])
                 self.assertNotIn("email", payload["input"])
                 self.assertIn("你好，Miso &lt;3", agent.render(brief))
+                self.assertIn("I&#x27;d love to hear about your day!", agent.render(brief))
                 pet, messages = agent.get_pet()
                 self.assertEqual((pet["name"], len(messages)), ("Miso", 2))
+
+    def test_pet_retries_a_non_english_reply(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"):
+                agent.adopt_pet("fox", "Pip")
+                with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(agent, "openai_text", side_effect=["你好！", "Hello, friend!"]) as api:
+                    agent.talk_to_pet("Hi")
+                self.assertEqual(api.call_count, 2)
+                self.assertEqual(agent.get_pet()[1][-1]["body"], "Hello, friend!")
 
     def test_failed_pet_reply_keeps_conversation(self):
         with tempfile.TemporaryDirectory() as temp:
