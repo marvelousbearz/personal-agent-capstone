@@ -2,6 +2,7 @@ import datetime as dt
 import base64
 import csv
 import html
+import hashlib
 import http.client
 import io
 import json
@@ -19,6 +20,10 @@ from unittest.mock import patch
 
 import evaluate as evaluation
 import personal_agent as agent
+
+
+def ai_json(*items):
+    return json.dumps({"items": list(items)})
 
 
 class CoreTests(unittest.TestCase):
@@ -124,8 +129,8 @@ class CoreTests(unittest.TestCase):
             "evidence_quote": "Please respond by 2026-12-10.", "reason": "",
         }
         with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(
-                agent, "openai_text", return_value=json.dumps(ai_result)):
-            self.assertEqual(agent.extract_admin_with_ai(row, analysis)["email_type"], "others")
+                agent, "openai_text", return_value=ai_json(ai_result)):
+            self.assertEqual(agent.extract_admin_with_ai(row, analysis)[0]["email_type"], "others")
         today = dt.date(2026, 12, 4)
         self.assertEqual(agent.urgency_time_tag(today, today), "today")
         self.assertEqual(agent.urgency_time_tag(today - dt.timedelta(days=1), today), "overdue")
@@ -148,17 +153,239 @@ class CoreTests(unittest.TestCase):
             "evidence_quote": "Renewal due Dec 10, 2026. Amount SGD 80.", "reason": "",
         }
         with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(
-                agent, "openai_text", return_value=json.dumps(good)) as api:
-            self.assertEqual(agent.extract_admin_with_ai(row, analysis)["title"], "Insurance renewal")
+                agent, "openai_text", return_value=ai_json(good)) as api:
+            self.assertEqual(agent.extract_admin_with_ai(row, analysis)[0]["title"], "Insurance renewal")
             sent_source = json.loads(api.call_args.args[0]["input"])["source"]
             self.assertIn("Date: 2026-12-01T10:30:00+08:00", sent_source)
             instructions = api.call_args.args[0]["instructions"]
             self.assertIn("one exact currency amount string", instructions)
             self.assertIn("leave amount empty", instructions)
         hallucinated = {**good, "amount": "SGD 800"}
-        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(agent, "openai_text", return_value=json.dumps(hallucinated)):
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(agent, "openai_text", return_value=ai_json(hallucinated)):
             with self.assertRaisesRegex(ValueError, "Invalid life-admin extraction fields"):
                 agent.extract_admin_with_ai(row, analysis)
+
+    def test_ai_extraction_stores_multiple_items_and_preserves_item_edits(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            settings_path = root / "config.json"
+            settings_path.write_text(json.dumps({
+                "timezone": "Asia/Singapore", "life_admin_horizon_days": 30,
+                "life_admin_use_ai": False, "exercise_sessions_per_week": 0,
+                "planner_use_ai": False,
+            }))
+            today = agent.now().date()
+            bill_date = today + dt.timedelta(days=3)
+            response_date = today + dt.timedelta(days=6)
+            bill_quote = f"Electricity bill of SGD 24.00 due {bill_date.isoformat()}."
+            response_quote = f"Submit registration proof by {response_date.isoformat()}."
+            body = f"{bill_quote} {response_quote}"
+            bill = {
+                "email_type": "bill", "classification": "clear",
+                "title": "Electricity bill", "due_date": bill_date.isoformat(),
+                "amount": "SGD 24.00", "confidence": 0.95,
+                "evidence_quote": bill_quote, "reason": "",
+            }
+            other = {
+                "email_type": "others", "classification": "clear",
+                "title": "Submit registration proof", "due_date": response_date.isoformat(),
+                "amount": "", "confidence": 0.9,
+                "evidence_quote": response_quote, "reason": "",
+            }
+            with patch.object(agent, "DATA", root), patch.object(
+                    agent, "DB", root / "test.sqlite3"), patch.object(
+                    agent, "CONFIG", settings_path):
+                con = agent.db()
+                con.execute(
+                    "insert into mail values(?,?,?,?,?,?)",
+                    ("multi", "sender@example.org", "Two actions", body,
+                     agent.now().isoformat(), "EML"))
+                con.commit()
+                con.close()
+
+                with patch.object(agent, "KEY_FILE", root / "API.txt"), patch.dict(
+                        os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(
+                        agent, "openai_text", return_value=ai_json(bill, other, bill)) as api:
+                    summary = agent.recheck_admin_mail_with_ai("all")
+                    first = agent.build_brief(today)
+                self.assertEqual(api.call_count, 1)
+                schema = api.call_args.args[0]["text"]["format"]["schema"]
+                self.assertEqual(schema["properties"]["items"]["type"], "array")
+                self.assertEqual(schema["required"], ["items"])
+                self.assertIn("2 clear, 0 ambiguous, 0 ignored", summary)
+                multi_entries = [
+                    entry for entry in first["admin_entries"] if entry["mail_id"] == "multi"]
+                self.assertEqual(len(multi_entries), 2)
+                self.assertEqual(
+                    {entry["date"] for entry in multi_entries},
+                    {bill_date.isoformat(), response_date.isoformat()})
+                self.assertEqual(
+                    {entry["verification_status"] for entry in multi_entries},
+                    {"clear checked by ai"})
+                item_ids = {entry["item_id"] for entry in multi_entries}
+                self.assertEqual(len(item_ids), 2)
+                con = agent.db()
+                self.assertEqual(con.execute(
+                    "select count(*) from reminder_extraction_items where mail_id='multi'").fetchone()[0], 2)
+                con.close()
+
+                bill_entry = next(
+                    entry for entry in multi_entries if entry["date"] == bill_date.isoformat())
+                agent.save_admin_manual_edit(
+                    "multi", "Human verified electricity bill", "bill",
+                    bill_date.isoformat(), "SGD 24.00", "Confirmed with the provider.",
+                    "open", item_id=bill_entry["item_id"])
+                with patch.object(agent, "KEY_FILE", root / "API.txt"), patch.dict(
+                        os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(
+                        agent, "openai_text", return_value=ai_json(bill, other)):
+                    agent.recheck_admin_mail_with_ai("all")
+                edited = [
+                    entry for entry in agent.build_brief(today)["admin_entries"]
+                    if entry["mail_id"] == "multi"]
+                edited_bill = next(entry for entry in edited if entry["item_id"] == bill_entry["item_id"])
+                self.assertEqual(edited_bill["verification_status"], "human edited")
+                self.assertEqual(edited_bill["title"], "Human verified electricity bill")
+                self.assertEqual(edited_bill["manual_notes"], "Confirmed with the provider.")
+
+                markup = agent.render(agent.build_brief(today), page="/life-admin")
+                self.assertIn("name='item_id'", markup)
+                self.assertIn("Human verified electricity bill", markup)
+                self.assertIn("Submit registration proof", markup)
+
+                plan = agent.build_time_plan(today, use_ai=False)
+                planned_refs = {item["source_ref"] for item in plan["blocks"]}
+                other_item_id = next(
+                    entry["item_id"] for entry in edited
+                    if entry["date"] == response_date.isoformat())
+                self.assertIn(
+                    f"reminder:{agent.reminder_id('multi', bill_date, item_id=bill_entry['item_id'])}",
+                    planned_refs)
+                self.assertIn(
+                    f"reminder:{agent.reminder_id('multi', response_date, item_id=other_item_id)}",
+                    planned_refs)
+
+    def test_ai_empty_items_are_valid_and_can_be_manually_promoted(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            settings_path = root / "config.json"
+            settings_path.write_text(json.dumps({
+                "timezone": "Asia/Singapore", "life_admin_horizon_days": 30,
+                "life_admin_use_ai": False, "exercise_sessions_per_week": 0,
+                "planner_use_ai": False,
+            }))
+            today = agent.now().date()
+            deadline = today + dt.timedelta(days=4)
+            with patch.object(agent, "DATA", root), patch.object(
+                    agent, "DB", root / "test.sqlite3"), patch.object(
+                    agent, "CONFIG", settings_path):
+                con = agent.db()
+                con.execute(
+                    "insert into mail values(?,?,?,?,?,?)",
+                    ("empty", "sender@example.org", "Account update",
+                     "Your profile was updated.", agent.now().isoformat(), "EML"))
+                con.commit()
+                con.close()
+                with patch.object(agent, "KEY_FILE", root / "API.txt"), patch.dict(
+                        os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(
+                        agent, "openai_text", return_value=ai_json()):
+                    summary = agent.recheck_admin_mail_with_ai("all")
+                self.assertIn("0 clear, 0 ambiguous, 0 ignored", summary)
+                brief = agent.build_brief(today)
+                self.assertEqual(brief["reminders"], [])
+                entry = next(item for item in brief["admin_entries"] if item["mail_id"] == "empty")
+                self.assertEqual(entry["classification"], "ignored")
+                self.assertEqual(entry["verification_status"], "ignored checked by ai")
+                self.assertTrue(entry["item_id"])
+                agent.save_admin_manual_edit(
+                    "empty", "Manually added deadline", "others", deadline.isoformat(),
+                    "", "Added after reviewing the source.", "open", item_id=entry["item_id"])
+                edited = agent.build_brief(today)
+                entry = next(item for item in edited["admin_entries"] if item["mail_id"] == "empty")
+                self.assertEqual(entry["verification_status"], "human edited")
+                self.assertEqual(entry["date"], deadline.isoformat())
+                self.assertEqual(len(edited["reminders"]), 1)
+
+    def test_auto_ai_extraction_can_split_same_deadline_actions(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            settings_path = root / "config.json"
+            settings_path.write_text(json.dumps({
+                "timezone": "Asia/Singapore", "life_admin_horizon_days": 30,
+                "life_admin_use_ai": True, "exercise_sessions_per_week": 0,
+                "planner_use_ai": False,
+            }))
+            today = agent.now().date()
+            deadline = today + dt.timedelta(days=5)
+            bill_quote = f"Electricity bill due {deadline.isoformat()}."
+            form_quote = f"Submit the registration form by {deadline.isoformat()}."
+            body = f"{bill_quote} {form_quote}"
+            items = [
+                {
+                    "email_type": "bill", "classification": "clear",
+                    "title": "Electricity bill", "due_date": deadline.isoformat(),
+                    "amount": "", "confidence": 0.9,
+                    "evidence_quote": bill_quote, "reason": "",
+                },
+                {
+                    "email_type": "others", "classification": "clear",
+                    "title": "Submit registration form", "due_date": deadline.isoformat(),
+                    "amount": "", "confidence": 0.9,
+                    "evidence_quote": form_quote, "reason": "",
+                },
+            ]
+            with patch.object(agent, "DATA", root), patch.object(
+                    agent, "DB", root / "test.sqlite3"), patch.object(
+                    agent, "CONFIG", settings_path):
+                con = agent.db()
+                con.execute(
+                    "insert into mail values(?,?,?,?,?,?)",
+                    ("same-day", "sender@example.org", "Electricity bill and form",
+                     body, agent.now().isoformat(), "EML"))
+                con.commit()
+                con.close()
+                with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(
+                        agent, "openai_text", return_value=ai_json(*items)) as api:
+                    brief = agent.build_brief(today, use_ai_extract=True)
+                self.assertEqual(api.call_count, 1)
+                entries = [item for item in brief["admin_entries"] if item["mail_id"] == "same-day"]
+                self.assertEqual(len(entries), 2)
+                self.assertEqual({item["date"] for item in entries}, {deadline.isoformat()})
+                self.assertEqual(len({item["item_id"] for item in entries}), 2)
+
+    def test_auto_ai_extraction_falls_back_to_code_with_clear_notice(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            settings_path = root / "config.json"
+            settings_path.write_text(json.dumps({
+                "timezone": "Asia/Singapore", "life_admin_horizon_days": 30,
+                "life_admin_use_ai": True, "exercise_sessions_per_week": 0,
+                "planner_use_ai": False,
+            }))
+            today = agent.now().date()
+            deadline = today + dt.timedelta(days=4)
+            with patch.object(agent, "DATA", root), patch.object(
+                    agent, "DB", root / "test.sqlite3"), patch.object(
+                    agent, "CONFIG", settings_path), patch.object(
+                    agent, "KEY_FILE", root / "missing_API.txt"):
+                con = agent.db()
+                con.executemany("insert into mail values(?,?,?,?,?,?)", [
+                    ("missing-key", "sender@example.org", "Electricity bill",
+                     f"Payment due {deadline.isoformat()}", agent.now().isoformat(), "EML"),
+                    ("invalid-schema", "sender@example.org", "Internet bill",
+                     f"Payment due {deadline.isoformat()}", agent.now().isoformat(), "EML"),
+                ])
+                con.commit()
+                con.close()
+                with patch.dict(os.environ, {"OPENAI_API_KEY": ""}):
+                    missing_key = agent.build_brief(today, use_ai_extract=True)
+                missing = next(item for item in missing_key["reminders"] if item["mail_id"] == "missing-key")
+                self.assertIn("configure OPENAI_API_KEY", missing["extraction_warning"])
+                with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(
+                        agent, "openai_text", return_value=json.dumps({"email_type": "bill"})):
+                    invalid = agent.build_brief(today, use_ai_extract=True)
+                fallback = next(item for item in invalid["reminders"] if item["mail_id"] == "invalid-schema")
+                self.assertIn("AI extraction unavailable", fallback["extraction_warning"])
+                self.assertEqual(fallback["verification_status"], "clear checked by code")
 
     def test_relative_dates_are_resolved_from_email_date_and_accepted_by_ai_format(self):
         row = {
@@ -177,9 +404,9 @@ class CoreTests(unittest.TestCase):
             "Resolved next Friday from the 2026-12-09 email Date.",
         }
         with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(
-                agent, "openai_text", return_value=json.dumps(ai_result)):
+                agent, "openai_text", return_value=ai_json(ai_result)):
             result = agent.extract_admin_with_ai(row, analysis)
-        self.assertEqual(result["due_date"], dt.date(2026, 12, 11))
+        self.assertEqual(result[0]["due_date"], dt.date(2026, 12, 11))
 
     def test_yearless_month_dates_are_resolved_from_email_date(self):
         row = {
@@ -222,7 +449,7 @@ class CoreTests(unittest.TestCase):
                     "policy", "insurer@example.org", "Insurance notice", body, agent.now().isoformat(), "EML"))
                 con.commit()
                 con.close()
-                with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(agent, "openai_text", return_value=json.dumps(row)) as api:
+                with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(agent, "openai_text", return_value=ai_json(row)) as api:
                     first = agent.build_brief(today, use_ai_extract=True)
                     second = agent.build_brief(today)
                 self.assertEqual(api.call_count, 1)
@@ -231,7 +458,7 @@ class CoreTests(unittest.TestCase):
                 self.assertEqual(first["review_needed"], [])
                 self.assertEqual(second["review_needed"], [])
                 plan = agent.build_time_plan(today, use_ai=False)
-                self.assertIn(f"reminder:{agent.reminder_id('policy', due_date)}", {
+                self.assertIn(f"reminder:{first['reminders'][0]['id']}", {
                     item["source_ref"] for item in plan["blocks"]})
                 settings_path.write_text(json.dumps({"timezone": "Asia/Singapore", "life_admin_use_ai": False}))
                 disabled = agent.build_brief(today)
@@ -272,7 +499,7 @@ class CoreTests(unittest.TestCase):
                 con.close()
                 def classify_notice(payload):
                     source = json.loads(payload["input"])["source"]
-                    return json.dumps(ambiguous if "11/12/2026" in source else not_actionable)
+                    return ai_json(ambiguous if "11/12/2026" in source else not_actionable)
                 with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(agent, "openai_text", side_effect=classify_notice) as api:
                     first = agent.build_brief(today, use_ai_extract=True)
                     second = agent.build_brief(today)
@@ -333,7 +560,7 @@ class CoreTests(unittest.TestCase):
                     "due_date": "2026-12-11", "amount": "", "confidence": 0.9,
                     "evidence_quote": "Renewal due 11/12/2026", "reason": "",
                 }
-                with patch.object(agent, "KEY_FILE", root / "API.txt"), patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(agent, "openai_text", return_value=json.dumps(ai_clear)) as api:
+                with patch.object(agent, "KEY_FILE", root / "API.txt"), patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(agent, "openai_text", return_value=ai_json(ai_clear)) as api:
                     note = agent.recheck_admin_mail_with_ai("ambiguous")
                 self.assertEqual(api.call_count, 1)
                 self.assertIn("1 clear, 0 ambiguous, 0 ignored", note)
@@ -355,14 +582,14 @@ class CoreTests(unittest.TestCase):
                 def all_result(payload):
                     source = payload["input"]
                     if "Lunch order delivered" in source:
-                        return json.dumps(ai_ignored)
+                        return ai_json(ai_ignored)
                     if "Electricity bill" in source:
-                        return json.dumps({
+                        return ai_json({
                             **ai_clear, "email_type": "bill", "title": "Electricity bill",
                             "due_date": due_date.isoformat(),
                             "evidence_quote": f"Payment due {due_date.isoformat()}",
                         })
-                    return json.dumps(ai_clear)
+                    return ai_json(ai_clear)
                 with patch.object(agent, "KEY_FILE", root / "API.txt"), patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(
                         agent, "openai_text", side_effect=all_result) as api:
                     note = agent.recheck_admin_mail_with_ai("code")
@@ -497,6 +724,24 @@ class CoreTests(unittest.TestCase):
                     "insert into mail values(?,?,?,?,?,?)",
                     ("edit-route", "sender@example.org", "Notice", "Please review.",
                      agent.now().isoformat(), "EML"))
+                item_deadline = agent.now().date() + dt.timedelta(days=3)
+                item_body = f"Submit the form by {item_deadline.isoformat()}."
+                con.execute(
+                    "insert into mail values(?,?,?,?,?,?)",
+                    ("item-route", "sender@example.org", "Form deadline", item_body,
+                     agent.now().isoformat(), "EML"))
+                source_hash = hashlib.sha256(
+                    ("Form deadline" + "\0" + item_body).encode()).hexdigest()
+                con.execute(
+                    "insert into reminder_extraction_items "
+                    "(item_id,mail_id,source_hash,item_index,category,email_type,classification,"
+                    "title,due_date,amount,confidence,evidence_quote,reason,updated_at) "
+                    "values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    ("route-item", "item-route", source_hash, 0, "others", "others",
+                     "clear", "Submit the form", item_deadline.isoformat(), "", 0.9,
+                     f"Submit the form by {item_deadline.isoformat()}.", "", agent.now().isoformat()))
+                agent.save_mail_check(
+                    con, "item-route", source_hash, "ai", "clear", user_requested=True)
                 con.commit()
                 con.close()
                 server_thread = threading.Thread(target=agent.serve, args=(0,), daemon=True)
@@ -512,12 +757,12 @@ class CoreTests(unittest.TestCase):
                         "status": "done", "snoozed_until": "",
                     }
 
-                    def post_edit(csrf):
+                    def post_edit(form_values, csrf):
                         connection = http.client.HTTPConnection(
                             "127.0.0.1", server.server_port, timeout=3)
                         connection.request(
                             "POST", "/edit-admin-reminder",
-                            body=urllib.parse.urlencode({**values, "csrf": csrf}),
+                            body=urllib.parse.urlencode({**form_values, "csrf": csrf}),
                             headers={"Content-Type": "application/x-www-form-urlencoded"})
                         response = connection.getresponse()
                         result = (response.status, response.getheader("Location"))
@@ -525,8 +770,8 @@ class CoreTests(unittest.TestCase):
                         connection.close()
                         return result
 
-                    self.assertEqual(post_edit("invalid")[0], 403)
-                    status, location = post_edit(agent.CSRF)
+                    self.assertEqual(post_edit(values, "invalid")[0], 403)
+                    status, location = post_edit(values, agent.CSRF)
                     self.assertEqual(status, 303)
                     self.assertTrue(location.startswith("/life-admin?notice="))
                     connection = http.client.HTTPConnection(
@@ -548,6 +793,23 @@ class CoreTests(unittest.TestCase):
                     self.assertEqual(tuple(saved), (
                         "Manually entered bill", "bill", values["due_date"],
                         "USD 18", "Verified by phone.", "done"))
+                    item_values = {
+                        "page": "/life-admin", "mail_id": "item-route", "item_id": "route-item",
+                        "title": "Manually verified form task", "email_type": "others",
+                        "due_date": item_deadline.isoformat(), "amount": "",
+                        "notes": "Checked by hand.", "status": "open", "snoozed_until": "",
+                    }
+                    status, item_location = post_edit(item_values, agent.CSRF)
+                    self.assertEqual(status, 303)
+                    self.assertTrue(item_location.startswith("/life-admin?notice="))
+                    con = agent.db()
+                    item_edit = con.execute(
+                        "select title,email_type,due_date,notes from reminder_item_manual_edits "
+                        "where item_id='route-item'").fetchone()
+                    con.close()
+                    self.assertEqual(tuple(item_edit), (
+                        "Manually verified form task", "others",
+                        item_deadline.isoformat(), "Checked by hand."))
                 finally:
                     server.shutdown()
                     server.server_close()
@@ -624,7 +886,7 @@ class CoreTests(unittest.TestCase):
                 def check_one(payload):
                     if "Insurance renewal" in payload["input"]:
                         raise api_error
-                    return json.dumps(ai_clear)
+                    return ai_json(ai_clear)
 
                 with patch.object(agent, "KEY_FILE", root / "API.txt"), patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(
                         agent, "openai_text", side_effect=check_one) as api:
@@ -672,7 +934,7 @@ class CoreTests(unittest.TestCase):
                     "confidence": 0.9, "evidence_quote": "", "reason": "Marketing offer, not an actual bill.",
                 }
                 with patch.object(agent, "KEY_FILE", root / "API.txt"), patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(
-                        agent, "openai_text", return_value=json.dumps(ignored)):
+                        agent, "openai_text", return_value=ai_json(ignored)):
                     agent.recheck_admin_mail_with_ai("all")
 
                 after = agent.build_brief(today)
@@ -750,7 +1012,7 @@ class CoreTests(unittest.TestCase):
                         "confidence": 0.9, "evidence_quote": "", "reason": "No actionable notice.",
                     }
                     with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(
-                            agent, "openai_text", return_value=json.dumps(ignored)) as api:
+                            agent, "openai_text", return_value=ai_json(ignored)) as api:
                         status, location, _ = post_form({**base_form, "csrf": agent.CSRF})
                     self.assertEqual(api.call_count, 1)
                     self.assertEqual(status, 303)
@@ -810,12 +1072,19 @@ class CoreTests(unittest.TestCase):
                     for row in con.execute(
                         "select mail_id,category,email_type from reminder_extractions")
                 }
+                migrated_items = {
+                    row["mail_id"]: (row["email_type"], row["classification"])
+                    for row in con.execute(
+                        "select mail_id,email_type,classification from reminder_extraction_items")
+                }
                 con.close()
             self.assertIn("reason", columns)
             self.assertIn("email_type", columns)
             self.assertIn("user_requested", check_columns)
             self.assertEqual(migrated["legacy-other"], ("others", "others"))
             self.assertEqual(migrated["legacy-none"], ("ignored", "ignored"))
+            self.assertEqual(migrated_items["legacy-other"], ("others", "ambiguous"))
+            self.assertEqual(migrated_items["legacy-none"], ("ignored", "ignored"))
 
     def test_existing_tasks_are_preserved_while_schedule_columns_are_migrated(self):
         with tempfile.TemporaryDirectory() as temp:
