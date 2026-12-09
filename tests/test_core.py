@@ -1149,6 +1149,24 @@ class CoreTests(unittest.TestCase):
         self.assertIn("priority_order", api.call_args.args[0]["text"]["format"]["schema"]["properties"])
         self.assertNotIn("blocks", api.call_args.args[0]["text"]["format"]["schema"]["properties"])
 
+    def test_mail_deadline_requires_action_context(self):
+        cases = [
+            (
+                "Assignment form",
+                "The form was issued on 2026-12-09. Please submit it by Dec 11, 2026.",
+                "action", [dt.date(2026, 12, 11)], False,
+            ),
+            ("Newsletter", "Published on 2026-12-09.", "ignore", [], False),
+            ("Meeting", "Please confirm as soon as possible.", "reply", [], True),
+            ("作业", "请于2026年12月11日前提交作业。", "action", [dt.date(2026, 12, 11)], False),
+        ]
+        for subject, body, category, dates, uncertain in cases:
+            with self.subTest(subject=subject):
+                self.assertEqual(
+                    agent.mail_analysis({"subject": subject, "body": body}),
+                    {"category": category, "dates": dates, "uncertain": uncertain},
+                )
+
     def test_ics_import_is_idempotent(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
