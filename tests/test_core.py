@@ -267,6 +267,52 @@ class CoreTests(unittest.TestCase):
                 self.assertNotIn("Import PDF", life_admin)
                 self.assertNotIn("type='file'", life_admin)
                 self.assertIn("Planner limits & AI", life_admin)
+                self.assertIn("data-reminder-filters", life_admin)
+                self.assertIn("data-reminder-list", life_admin)
+                self.assertIn("data-reminder-clear", life_admin)
+
+    def test_life_admin_reminders_render_filter_data_and_scroll_container(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"):
+                today = dt.date(2026, 12, 4)
+                brief = agent.build_brief(today)
+                brief["reminders"] = [
+                    {
+                        "id": "overdue-bill", "category": "bill", "status": "open",
+                        "days_until_due": -2, "priority": "overdue", "date": "2026-12-02",
+                        "title": "Electricity bill", "amount": "", "date_ambiguous": False,
+                        "alternate_dates": [], "sender": "utility@example.org", "source": "EML",
+                        "extraction_warning": "", "body": "Payment due.", "evidence_quote": "",
+                    },
+                    {
+                        "id": "soon-renewal", "category": "renewal", "status": "done",
+                        "days_until_due": 4, "priority": "due_soon", "date": "2026-12-08",
+                        "title": "Policy renewal", "amount": "", "date_ambiguous": False,
+                        "alternate_dates": [], "sender": "insurer@example.org", "source": "EML",
+                        "extraction_warning": "", "body": "Renewal due.", "evidence_quote": "",
+                    },
+                    {
+                        "id": "prepare-appointment", "category": "appointment", "status": "snoozed",
+                        "days_until_due": 10, "priority": "upcoming", "date": "2026-12-14",
+                        "title": "Clinic visit", "amount": "", "date_ambiguous": False,
+                        "alternate_dates": [], "sender": "clinic@example.org", "source": "EML",
+                        "extraction_warning": "", "body": "Appointment date.", "evidence_quote": "",
+                    },
+                ]
+                markup = agent.render(brief, page="/life-admin")
+
+        self.assertIn("class='reminder-scroll' role='region'", markup)
+        self.assertIn("max-height:560px;overflow-y:auto", agent.STYLE)
+        self.assertIn("data-type='bill' data-time='overdue' data-status='open'", markup)
+        self.assertIn("data-type='renewal' data-time='due_soon' data-status='done'", markup)
+        self.assertIn("data-type='appointment' data-time='prepare' data-status='snoozed'", markup)
+        self.assertIn("Overdue", markup)
+        self.assertIn("Due soon (0–7 days)", markup)
+        self.assertIn("Prepare (8+ days)", markup)
+        self.assertIn("No reminders match these filters.", markup)
+        self.assertIn("filters.addEventListener('change', update)", markup)
+        self.assertIn("data-reminder-clear", markup)
 
     def test_month_calendar_highlights_today_and_shows_real_events(self):
         with tempfile.TemporaryDirectory() as temp:
