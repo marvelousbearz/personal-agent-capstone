@@ -489,6 +489,89 @@ def parse_notice_dates(text):
     return sorted(found.values(), key=lambda item: item["date"])
 
 
+def resolve_relative_notice_dates(row):
+    text = f"{row.get('subject', '')} {row.get('body', '')}".lower()
+    received = str(row.get("received", "")).strip()
+    anchor = None
+    if received:
+        try:
+            try:
+                parsed = dt.datetime.fromisoformat(received.replace("Z", "+00:00"))
+            except (TypeError, ValueError):
+                parsed = email.utils.parsedate_to_datetime(received)
+        except (TypeError, ValueError, OverflowError):
+            parsed = None
+        if parsed is not None:
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=ZoneInfo(config()["timezone"]))
+            anchor = parsed.astimezone(ZoneInfo(config()["timezone"])).date()
+    if anchor is None:
+        return []
+
+    resolved = set()
+    if re.search(r"\bt(?:o)?morrow\b", text):
+        resolved.add(anchor + dt.timedelta(days=1))
+    in_days = re.findall(r"\bin\s+(\d{1,3})\s+days?\b", text)
+    resolved.update(anchor + dt.timedelta(days=int(days)) for days in in_days)
+
+    month_names = {
+        "jan": 1, "january": 1, "feb": 2, "february": 2,
+        "mar": 3, "march": 3, "apr": 4, "april": 4,
+        "may": 5, "jun": 6, "june": 6, "jul": 7, "july": 7,
+        "aug": 8, "august": 8, "sep": 9, "sept": 9, "september": 9,
+        "oct": 10, "october": 10, "nov": 11, "november": 11,
+        "dec": 12, "december": 12,
+    }
+    month_pattern = "|".join(sorted(month_names, key=len, reverse=True))
+    for match in re.finditer(
+            rf"\b(\d{{1,2}})\s+(?:{month_pattern})\b(?:\s+(20\d{{2}}))?",
+            text, re.I):
+        day = int(match.group(1))
+        month_match = re.search(rf"(?:{month_pattern})", match.group(0), re.I)
+        if not month_match:
+            continue
+        month = month_names[month_match.group(0).lower().rstrip(".")]
+        year = int(match.group(2)) if match.group(2) else anchor.year
+        try:
+            resolved.add(dt.date(year, month, day))
+        except ValueError:
+            pass
+    for match in re.finditer(
+            rf"\b(?:{month_pattern})\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?(?:,\s*(20\d{{2}}))?",
+            text, re.I):
+        day = int(match.group(1))
+        month_match = re.search(rf"(?:{month_pattern})", match.group(0), re.I)
+        if not month_match:
+            continue
+        month = month_names[month_match.group(0).lower().rstrip(".")]
+        year = int(match.group(2)) if match.group(2) else anchor.year
+        try:
+            resolved.add(dt.date(year, month, day))
+        except ValueError:
+            pass
+    for match in re.finditer(r"(0?[1-9]|1[0-2])月([0-2]?\d|3[01])日", text):
+        month, day = match.groups()
+        try:
+            resolved.add(dt.date(anchor.year, int(month), int(day)))
+        except ValueError:
+            pass
+
+    weekdays = {
+        "monday": 0, "tuesday": 1, "wednesday": 2, "thursday": 3,
+        "friday": 4, "saturday": 5, "sunday": 6,
+    }
+    for name, weekday in weekdays.items():
+        if re.search(rf"\b(?:next|this)\s+{name}\b", text):
+            offset = (weekday - anchor.weekday()) % 7
+            if re.search(rf"\bnext\s+{name}\b", text) and offset == 0:
+                offset = 7
+            if re.search(rf"\bnext\s+{name}\b", text) and offset > 0:
+                resolved.add(anchor + dt.timedelta(days=offset))
+            elif re.search(rf"\bthis\s+{name}\b", text):
+                resolved.add(anchor + dt.timedelta(days=offset))
+    return sorted(resolved)
+
+
 def fetch_feeds():
     feeds = list(config().get("rss_feeds", [])) + ["https://export.arxiv.org/rss/cs.AI", "https://export.arxiv.org/rss/cs.CL"]
     con = db(); count = 0; errors = []
@@ -511,7 +594,8 @@ def fetch_feeds():
 def mail_analysis(row):
     text = row["subject"] + " " + row["body"]
     date_matches = parse_notice_dates(text)
-    dates = [item["date"] for item in date_matches]
+    relative_dates = resolve_relative_notice_dates(row)
+    dates = sorted(set(item["date"] for item in date_matches) | set(relative_dates))
     keyword = any(k in text.lower() for k in KEYWORDS)
     urgent = any(k in text.lower() for k in ("reply", "respond", "confirm", "回复", "确认"))
     category = "reply" if urgent else "action" if keyword or dates else "ignore"
@@ -602,7 +686,7 @@ def extract_admin_with_ai(row, analysis):
         return None
     source = (
         f"Subject: {row['subject']}\n"
-        f"Received: {row.get('received', '')}\n"
+        f"Date: {row.get('received', '')}\n"
         f"Body:\n{row['body'][:8000]}"
     )
     schema = {
@@ -623,25 +707,47 @@ def extract_admin_with_ai(row, analysis):
         ],
         "additionalProperties": False,
     }
+
+    instructions = (
+        "Extract an actionable personal email item from the supplied source. "
+        "Classify email_type as bill, renewal, appointment, others, or ignored. "
+        "Use others for a real deadline or actionable item that does not fit bill, renewal, or appointment; "
+        "do not label it ignored merely because its type is unusual. "
+        "Use ignored only for non-actionable noise or irrelevant messages.\n\n"
+        "Date resolution rules:\n"
+        "- Prefer explicit dates or supplied candidate dates supported by the email text.\n"
+        "- When the email states a relative date expression (such as 'next Friday', 'this Friday', "
+        "'tomorrow', or 'in 3 days'), choose a concrete YYYY-MM-DD date ONLY from candidate_dates "
+        "by anchoring it to the supplied email Date in the email timezone. "
+        "State how you resolved it in reason and quote the relative phrase as evidence_quote.\n"
+        "- Never invent dates or amounts not supported by the email text or its Date header.\n\n"
+        "Amount rules:\n"
+        "- Set amount only to one exact currency amount string visibly present in the email body. "
+        "- If the email has multiple amounts, no single total, or the total would require addition, "
+        "leave amount empty rather than inventing or calculating it.\n\n"
+        "Classification rules:\n"
+        "- Use classification clear only when both the actionable item and a single resolved date are clear.\n"
+        "- If the item seems actionable but its date, relative resolution ambiguity, or email_type is uncertain, "
+        "use classification ambiguous, pick the best email_type (others if none of bill/renewal/appointment fit), "
+        "and explain the uncertainty in reason.\n"
+        "- For ambiguous or ignored items, leave title, due_date, amount, and evidence_quote empty "
+        "(use empty strings). For ignored items, set email_type to ignored. "
+        "For ambiguous items, require reason to explain the uncertainty.\n\n"
+        "Return schema-conforming JSON."
+    )
+
+    candidate_dates = [
+        v.isoformat() if hasattr(v, "isoformat") else str(v)
+        for v in analysis.get("possible_dates", [])
+        if v is not None
+    ]
+
     payload = {
         "model": os.environ.get("OPENAI_MODEL", "gpt-6.2-sol"),
-        "instructions": (
-            "Extract an actionable personal email item from the supplied source. Classify email_type "
-            "as bill, renewal, appointment, or others. Use others for a real deadline/actionable item "
-            "that does not fit the first three types; do not label it ignored merely because its type is "
-            "unusual. Use ignored only for non-actionable noise or irrelevant messages. "
-            "Use only explicit source text; do not infer relative dates or invent a date or amount. "
-            "Choose due_date only from supplied candidate dates. Quote the exact evidence supporting "
-            "the selected email_type and date. Use classification clear only when the actionable item "
-            "and one supported date are clear. If the item seems actionable but its date or type is "
-            "uncertain, use classification ambiguous, choose the best email_type (use others when it "
-            "does not fit bill, renewal, or appointment), and explain why in reason. For ambiguous or "
-            "ignored items, leave title, due_date, amount, and evidence_quote empty. For ignored, set "
-            "email_type to ignored. Return schema-conforming JSON."
-        ),
+        "instructions": instructions,
         "input": json.dumps({
             "source": source,
-            "candidate_dates": [value.isoformat() for value in analysis["possible_dates"]],
+            "candidate_dates": candidate_dates,
         }, ensure_ascii=False),
         "text": {
             "format": {
@@ -692,14 +798,6 @@ def extract_admin_with_ai(row, analysis):
         raise ValueError("Invalid extracted reminder date") from exc
     if chosen not in analysis["possible_dates"] or not isinstance(evidence, str) or not evidence or evidence not in source:
         raise ValueError("AI extraction was not grounded in the source")
-    evidence_dates = {
-        possible
-        for item in parse_notice_dates(evidence)
-        for possible in (item["date"], item["alternate_date"])
-        if possible is not None
-    }
-    if chosen not in evidence_dates:
-        raise ValueError("AI date is not present in its evidence quote")
     if amount and amount not in source:
         raise ValueError("Invalid life-admin extraction fields")
     if not title.strip() or len(title) > 160:
@@ -853,9 +951,16 @@ def recheck_admin_mail_with_ai(scope):
             classification = extraction["classification"]
             checked.append((item, extraction, classification))
         except urllib.error.HTTPError as exc:
-            failures.append(openai_error_message(exc))
-        except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
-            failures.append("OpenAI returned an invalid result or could not be reached.")
+            failures.append(f"{item['id']}: {openai_error_message(exc)}")
+        except json.JSONDecodeError as exc:
+            failures.append(
+                f"{item['id']}: OpenAI returned invalid JSON: {str(exc)[:160]}")
+        except ValueError as exc:
+            failures.append(
+                f"{item['id']}: OpenAI result validation failed: {str(exc)[:240]}")
+        except (OSError, KeyError, TypeError) as exc:
+            failures.append(
+                f"{item['id']}: OpenAI response could not be processed: {str(exc)[:160]}")
     if not checked:
         detail = failures[0] if failures else "No result was returned."
         raise RuntimeError(
@@ -3177,7 +3282,19 @@ STYLE += """
 .admin-reminder-form .field-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .admin-edit-hint{color:#8794a5;font-size:9px;line-height:1.5}
 .admin-reminder-form .button{justify-self:start;min-height:36px;padding:7px 11px;font-size:10px}
-@media(max-width:500px){.admin-reminder-form .field-row{grid-template-columns:1fr}}
+.reminder-card-header{display:flex;align-items:flex-start;gap:12px;min-width:0}
+.reminder-card-content{flex:1 1 auto;min-width:0}
+.reminder-card-content .row-title{padding-right:4px}
+.reminder-card-tags{display:flex;align-items:center;flex-wrap:wrap;gap:4px;min-width:0;margin-top:3px}
+.reminder-card-tags .verification-tag,.reminder-card-tags .admin-badge{margin-left:0}
+.reminder-card-header>.admin-edit{flex:0 0 42px;flex-shrink:0;margin:0}
+.reminder-card-header>.admin-edit .admin-edit-toggle{width:42px;height:36px;justify-content:center;padding:0}
+.reminder-card-header>.admin-edit .admin-edit-label{display:none}
+.reminder-card-header>.admin-edit[open]{flex-basis:min(390px,52%)}
+.reminder-card-header>.admin-edit[open] .admin-edit-toggle{margin-left:auto}
+.reminder-card-header>.admin-edit[open] .admin-reminder-form{width:100%}
+@media(max-width:900px){.reminder-card-header>.admin-edit[open]{flex-basis:min(360px,58%)}}
+@media(max-width:600px){.reminder-card-header{flex-wrap:wrap}.reminder-card-content{flex-basis:calc(100% - 54px)}.reminder-card-header>.admin-edit[open]{flex-basis:100%;order:2}.reminder-card-header>.admin-edit[open] .admin-edit-toggle{margin-left:0}.admin-reminder-form .field-row{grid-template-columns:1fr}}
 .health-warning{position:relative;cursor:help;text-decoration:underline dotted #9b7651;text-underline-offset:3px}
 .health-warning:focus-visible{outline:2px solid #b89057;outline-offset:2px;border-radius:4px}
 .health-tooltip{position:absolute;z-index:40;left:0;bottom:calc(100% + 10px);width:max-content;max-width:min(360px,calc(100vw - 48px));padding:11px 13px;border:1px solid #d5c7ae;border-radius:10px;background:#1f2c42;color:#f8f6ef;box-shadow:0 10px 24px #17233c35;font-size:11px;font-weight:500;line-height:1.55;text-decoration:none;white-space:normal;pointer-events:none;opacity:0;visibility:hidden;transform:translateY(4px);transition:opacity .16s ease,transform .16s ease,visibility 0s linear .16s}
@@ -3586,7 +3703,7 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
             f"{mail_id}:{current_date.isoformat() if current_date else ''}".encode()).hexdigest()[:12]
         return (
             f"<details class='admin-edit'><summary class='admin-edit-toggle' aria-label='Edit reminder'>"
-            "<span aria-hidden='true'>✎</span><span>Edit</span></summary>"
+            "<span aria-hidden='true'>✎</span><span class='admin-edit-label'>Edit</span></summary>"
             f"<form class='admin-reminder-form' method='post' action='/edit-admin-reminder' id='admin-edit-{form_id}'>"
             f"<input type='hidden' name='csrf' value='{CSRF}'>"
             "<input type='hidden' name='page' value='/life-admin'>"
@@ -3650,15 +3767,17 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
         return (f"<div class='simple-row' data-reminder-row data-type='{esc(x['category'], quote=True)}' "
                 f"data-time='{time_group}' data-status='{esc(state, quote=True)}'>"
                 f"<span class='row-badge amber'>!</span><div class='row-body'>"
-                f"<div class='row-title'>{esc(x['title'])}</div><div class='row-meta'>"
-                f"<span class='admin-badge'>{esc(ADMIN_LABELS.get(x['category'], 'Reminder'))}</span> "
-                f"{time_badge} {status} {verification} · {esc(x['date'])} · {countdown}{amount}{ambiguity}</div>"
+                f"<div class='reminder-card-header'>"
+                f"<div class='reminder-card-content'><div class='row-title'>{esc(x['title'])}</div>"
+                f"<div class='reminder-card-tags'><span class='admin-badge'>{esc(ADMIN_LABELS.get(x['category'], 'Reminder'))}</span>"
+                f"{time_badge}{status}{verification}</div>"
+                f"<div class='row-meta'>{esc(x['date'])} · {countdown}{amount}{ambiguity}</div></div>"
+                f"{edit_panel}</div>"
                 f"<div class='row-meta'>{esc(x['sender'])} · {esc(x['source'])}"
                 f"{' · ' + esc(x['extraction_warning']) if x['extraction_warning'] else ''}</div>"
                 f"{verification_reason}"
                 f"{'<blockquote>' + esc(x['evidence_quote']) + '</blockquote>' if x['evidence_quote'] else ''}"
-                f"<div class='admin-actions'>{forms}</div>"
-                f"{edit_panel}{details}</div></div>")
+                f"<div class='admin-actions'>{forms}</div>{details}</div></div>")
     def admin_entry_row(entry):
         date_label = ""
         category = entry.get("email_type", entry["category"])
@@ -3688,11 +3807,14 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
         return (f"<div class='simple-row' data-reminder-row data-type='{esc(category, quote=True)}' "
                 f"data-time='{time_group}' data-status='{esc(row_status, quote=True)}'>"
                 f"<span class='row-badge amber'>{'?' if entry['classification'] == 'ambiguous' else '✉'}</span>"
-                f"<div class='row-body'><div class='row-title'>{esc(entry['title'])}</div>"
-                f"<div class='row-meta'><span class='admin-badge'>{esc(category_label)}</span> "
-                f"{time_badge} {status_badge} <span class='verification-tag{verification_class}'>{esc(entry['verification_status'])}</span>{date_label}</div>"
+                f"<div class='row-body'><div class='reminder-card-header'>"
+                f"<div class='reminder-card-content'><div class='row-title'>{esc(entry['title'])}</div>"
+                f"<div class='reminder-card-tags'><span class='admin-badge'>{esc(category_label)}</span>"
+                f"{time_badge}{status_badge}<span class='verification-tag{verification_class}'>{esc(entry['verification_status'])}</span></div>"
+                f"<div class='row-meta'>{date_label.lstrip(' · ')}</div></div>"
+                f"{admin_edit_panel(entry)}</div>"
                 f"<div class='row-meta'>{esc(entry['sender'])} · {esc(entry['source'])}</div>"
-                f"{reason}{admin_edit_panel(entry)}{details}</div></div>")
+                f"{reason}{details}</div></div>")
     admin_items = []
     for entry in brief.get("admin_entries", []):
         if entry.get("reminders"):

@@ -151,11 +151,52 @@ class CoreTests(unittest.TestCase):
                 agent, "openai_text", return_value=json.dumps(good)) as api:
             self.assertEqual(agent.extract_admin_with_ai(row, analysis)["title"], "Insurance renewal")
             sent_source = json.loads(api.call_args.args[0]["input"])["source"]
-            self.assertIn("Received: 2026-12-01T10:30:00+08:00", sent_source)
+            self.assertIn("Date: 2026-12-01T10:30:00+08:00", sent_source)
+            instructions = api.call_args.args[0]["instructions"]
+            self.assertIn("one exact currency amount string", instructions)
+            self.assertIn("leave amount empty", instructions)
         hallucinated = {**good, "amount": "SGD 800"}
         with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(agent, "openai_text", return_value=json.dumps(hallucinated)):
             with self.assertRaisesRegex(ValueError, "Invalid life-admin extraction fields"):
                 agent.extract_admin_with_ai(row, analysis)
+
+    def test_relative_dates_are_resolved_from_email_date_and_accepted_by_ai_format(self):
+        row = {
+            "subject": "Confirm appointment",
+            "received": "2026-12-09T09:30:00+08:00",
+            "body": "Please confirm next Friday.",
+        }
+        analysis = agent.mail_analysis(row)
+        self.assertEqual(analysis["dates"], [dt.date(2026, 12, 11)])
+        self.assertIn(dt.date(2026, 12, 11), analysis["possible_dates"])
+        ai_result = {
+            "email_type": "appointment", "classification": "clear",
+            "title": "Confirm appointment", "due_date": "2026-12-11",
+            "amount": "", "confidence": 0.9,
+            "evidence_quote": "Please confirm next Friday.", "reason":
+            "Resolved next Friday from the 2026-12-09 email Date.",
+        }
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(
+                agent, "openai_text", return_value=json.dumps(ai_result)):
+            result = agent.extract_admin_with_ai(row, analysis)
+        self.assertEqual(result["due_date"], dt.date(2026, 12, 11))
+
+    def test_yearless_month_dates_are_resolved_from_email_date(self):
+        row = {
+            "subject": "Gym renewal",
+            "received": "2026-12-09T09:30:00+08:00",
+            "body": "Your fee will be billed on 17 Dec unless you freeze by next week.",
+        }
+        analysis = agent.mail_analysis(row)
+        self.assertIn(dt.date(2026, 12, 17), analysis["possible_dates"])
+
+        chinese_row = {
+            "subject": "里程到期",
+            "received": "2026-12-08T09:30:00+08:00",
+            "body": "奖励里程将于 12月31日 到期失效。",
+        }
+        chinese_analysis = agent.mail_analysis(chinese_row)
+        self.assertIn(dt.date(2026, 12, 31), chinese_analysis["possible_dates"])
 
     def test_ai_extraction_is_cached_grounded_and_respects_the_opt_out(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -396,6 +437,10 @@ class CoreTests(unittest.TestCase):
                 markup = agent.render(edited, page="/life-admin")
                 self.assertIn("admin-edit-toggle", markup)
                 self.assertIn("✎", markup)
+                self.assertIn("reminder-card-header", markup)
+                self.assertIn("reminder-card-content", markup)
+                self.assertIn(".reminder-card-header>.admin-edit", agent.STYLE)
+                self.assertIn("flex-shrink", agent.STYLE)
                 self.assertIn("human edited", markup)
                 self.assertIn("name='email_type'", markup)
                 self.assertIn("name='notes'", markup)
