@@ -1896,7 +1896,7 @@ def validate_and_repair_plan(proposed, tasks, free_slots, constraints):
     return validate_plan(proposed, tasks, free_slots, constraints)
 
 
-def plan_with_ai(tasks, free_slots, constraints, events=None):
+def plan_with_ai(tasks, free_slots, constraints, events=None, replan_note=""):
     schema = {
         "type": "object",
         "properties": {
@@ -1948,7 +1948,9 @@ def plan_with_ai(tasks, free_slots, constraints, events=None):
             "Return a priority order and preferred IDs of the supplied free slots only. "
             "Do not produce dates, times, or schedule blocks. Python enforces all deadlines, "
             "fixed appointments, buffers, dependencies, sleep, calendar conflicts, and daily caps. "
-            "Do not invent task or slot IDs. Explain the prioritization briefly."),
+            "Do not invent task or slot IDs. Explain the prioritization briefly."
+            + (f"\nUser replan instructions (preferences only; never override hard constraints): {replan_note[:1000]}"
+               if replan_note else "")),
         "input": json.dumps({
             "tasks": model_tasks,
             "existing_calendar_events": events or constraints.get("calendar_events", []),
@@ -1990,7 +1992,7 @@ def deterministic_plan(tasks, free_slots, constraints, preferences=None):
     return blocks
 
 
-def build_time_plan(day=None, use_ai=None):
+def build_time_plan(day=None, use_ai=None, replan_note=""):
     day = day or now().date()
     settings = config()
     week_end = day + dt.timedelta(days=6)
@@ -2182,7 +2184,7 @@ def build_time_plan(day=None, use_ai=None):
     preferences = {}
     if use_ai and os.environ.get("OPENAI_API_KEY") and tasks:
         try:
-            preferences = plan_with_ai(tasks, free_slots, constraints, events)
+            preferences = plan_with_ai(tasks, free_slots, constraints, events, replan_note)
         except (OSError, ValueError, KeyError, TypeError, urllib.error.HTTPError) as exc:
             warning = f"AI planner unavailable ({exc}); used deterministic scheduling."
     generated, unplanned = _schedule_tasks(tasks, free_slots, constraints, preferences)
@@ -3282,6 +3284,7 @@ STYLE += """
 .admin-reminder-form .field-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .admin-edit-hint{color:#8794a5;font-size:9px;line-height:1.5}
 .admin-reminder-form .button{justify-self:start;min-height:36px;padding:7px 11px;font-size:10px}
+.admin-form{width:100%;min-width:0}.admin-form label{min-width:0}.admin-form input,.admin-form select,.admin-form textarea{min-width:0;max-width:100%;box-sizing:border-box}.admin-form .field-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr);min-width:0}.quick-add-basic{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:9px;min-width:0}.quick-add-basic>.task-title-field{grid-column:1/-1}.quick-add-basic label{min-width:0}.quick-add-basic input,.quick-add-basic select{width:100%}.quick-add-advanced{margin-top:10px;border:1px solid #e5eaf3;border-radius:10px;background:#fafbfe;overflow:hidden}.quick-add-advanced summary{list-style:none;display:flex;align-items:center;gap:7px;padding:9px 10px;border-top:0;margin:0}.quick-add-advanced summary::-webkit-details-marker{display:none}.quick-add-advanced summary:before{content:'▸';display:inline-block;width:12px;color:#6275c8;transition:transform .16s}.quick-add-advanced[open] summary:before{content:'▾'}.quick-add-advanced-content{display:grid;gap:9px;padding:10px;border-top:1px solid #edf1f7}.quick-add-advanced-content .field-row{min-width:0}.quick-add-submit{width:100%;margin-top:10px}.replan-note-form{display:grid;gap:8px;margin:8px 0 12px}.replan-note-form label{display:grid;gap:4px;color:#596a81;font-size:10px;font-weight:750}.replan-note-form textarea{width:100%;min-height:66px;resize:vertical;box-sizing:border-box}.replan-note-form .admin-actions{margin:0}
 .reminder-card-header{display:flex;align-items:flex-start;gap:12px;min-width:0}
 .reminder-card-content{flex:1 1 auto;min-width:0}
 .reminder-card-content .row-title{padding-right:4px}
@@ -3294,6 +3297,7 @@ STYLE += """
 .reminder-card-header>.admin-edit[open] .admin-edit-toggle{margin-left:auto}
 .reminder-card-header>.admin-edit[open] .admin-reminder-form{width:100%}
 @media(max-width:900px){.reminder-card-header>.admin-edit[open]{flex-basis:min(360px,58%)}}
+@media(max-width:600px){.quick-add-basic{grid-template-columns:minmax(0,1fr)}.quick-add-basic>.task-title-field{grid-column:auto}.admin-form .field-row{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:600px){.reminder-card-header{flex-wrap:wrap}.reminder-card-content{flex-basis:calc(100% - 54px)}.reminder-card-header>.admin-edit[open]{flex-basis:100%;order:2}.reminder-card-header>.admin-edit[open] .admin-edit-toggle{margin-left:0}.admin-reminder-form .field-row{grid-template-columns:1fr}}
 .health-warning{position:relative;cursor:help;text-decoration:underline dotted #9b7651;text-underline-offset:3px}
 .health-warning:focus-visible{outline:2px solid #b89057;outline-offset:2px;border-radius:4px}
@@ -3587,6 +3591,20 @@ REMINDER_FILTER_SCRIPT = """<script>
     update();
   });
   update();
+})();
+</script>"""
+
+QUICK_ADD_SCRIPT = """<script>
+(() => {
+  document.querySelectorAll('.quick-add-advanced').forEach(details => {
+    const sync = () => {
+      details.querySelectorAll('input, select, textarea').forEach(control => {
+        control.disabled = !details.open;
+      });
+    };
+    details.addEventListener('toggle', sync);
+    sync();
+  });
 })();
 </script>"""
 
@@ -4084,6 +4102,41 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
             hidden_id = (
                 f"<input type='hidden' name='id' value='{esc(task_id, quote=True)}'>"
                 if task_id else "")
+            if action == "/add-task":
+                advanced = (
+                    "<details class='quick-add-advanced'>"
+                    "<summary>Advanced</summary>"
+                    "<div class='quick-add-advanced-content'>"
+                    f"<div class='field-row'><label>Earliest start<input type='datetime-local' name='earliest_start' disabled></label>"
+                    "<label>Latest start<input type='datetime-local' name='latest_start' disabled></label></div>"
+                    "<label>Fixed start (on-the-dot / prep-and-fixed)<input type='datetime-local' name='fixed_start' disabled></label>"
+                    "<div class='field-row'><label>Minimum lead before deadline (days)<input type='number' name='min_lead_days' min='0' max='365' value='2' disabled></label>"
+                    "<label>Preferred time<select name='preferred_time_of_day' disabled><option value=''>Any time</option>"
+                    + "".join(f"<option value='{candidate}'>{candidate.title()}</option>" for candidate in TIME_OF_DAY_WINDOWS)
+                    + "</select></label></div>"
+                    "<div class='field-row'><label>Preparation (minutes)<input type='number' name='prep_minutes' min='0' max='480' value='30' disabled></label>"
+                    "<label>Prepare this many days before fixed start<input type='number' name='prep_days_before' min='0' max='30' value='1' disabled></label></div>"
+                    "<div class='field-row'><label>Buffer before (minutes)<input type='number' name='buffer_before_minutes' min='0' max='720' value='0' disabled></label>"
+                    "<label>Buffer after (minutes)<input type='number' name='buffer_after_minutes' min='0' max='720' value='0' disabled></label></div>"
+                    "<div class='field-row'><label>Maximum chunk (minutes)<input type='number' name='max_chunk_minutes' min='15' max='480' disabled></label>"
+                    "<label>Minimum chunk (minutes)<input type='number' name='min_chunk_minutes' min='15' max='480' disabled></label></div>"
+                    "<div class='field-row'><label>Allowed weekdays (empty means any)<select name='allowed_days' multiple size='4' disabled>"
+                    f"{day_options}</select></label><label>Blocked weekdays<select name='blocked_days' multiple size='4' disabled>{blocked_options}</select></label></div>"
+                    f"<label>Depends on<select name='depends_on' multiple size='4' disabled>{dependencies}</select></label>"
+                    "</div></details>"
+                )
+                return (
+                    f"<form class='admin-form quick-add-form' method='post' action='{action}'>"
+                    f"<input type='hidden' name='csrf' value='{CSRF}'><input type='hidden' name='page' value='/life-admin'>{hidden_id}"
+                    "<div class='quick-add-basic'>"
+                    f"<label class='task-title-field'>Task title<input name='title' maxlength='160' required value='{value('title')}'></label>"
+                    f"<label>Category<select name='category'>{categories}</select></label>"
+                    f"<label>Duration (minutes)<input type='number' name='duration_mins' min='15' max='480' value='60' required></label>"
+                    f"<label>DDL (deadline)<input type='date' name='deadline' value=''></label>"
+                    f"<label>Priority<input type='number' name='priority' min='1' max='5' value='3'></label>"
+                    f"<label>Schedule mode<select name='scheduling_mode'>{modes}</select></label>"
+                    "</div>"
+                    f"{advanced}<button class='button quick-add-submit' type='submit'>Add task</button></form>")
             return (
                 f"<form class='admin-form' method='post' action='{action}'>"
                 f"<input type='hidden' name='csrf' value='{CSRF}'><input type='hidden' name='page' value='/life-admin'>{hidden_id}"
@@ -4096,23 +4149,7 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
                 f"<div class='field-row'><label>Earliest start<input type='datetime-local' name='earliest_start' value='{esc(datetime_value('earliest_start'), quote=True)}'></label>"
                 f"<label>Latest start<input type='datetime-local' name='latest_start' value='{esc(datetime_value('latest_start'), quote=True)}'></label></div>"
                 f"<label>Fixed start (on-the-dot / prep-and-fixed)<input type='datetime-local' name='fixed_start' value='{esc(datetime_value('fixed_start'), quote=True)}'></label>"
-                f"<div class='field-row'><label>Minimum lead before deadline (days)<input type='number' name='min_lead_days' min='0' max='365' value='{value('min_lead_days', 2)}'></label>"
-                f"<label>Preferred time<select name='preferred_time_of_day'><option value=''>Any time</option>"
-                + "".join(
-                    f"<option value='{candidate}'{' selected' if item.get('preferred_time_of_day') == candidate else ''}>"
-                    f"{candidate.title()}</option>" for candidate in TIME_OF_DAY_WINDOWS)
-                + "</select></label></div>"
-                f"<div class='field-row'><label>Preparation (minutes)<input type='number' name='prep_minutes' min='0' max='480' value='{value('prep_minutes', 30)}'></label>"
-                f"<label>Prepare this many days before fixed start<input type='number' name='prep_days_before' min='0' max='30' value='{value('prep_days_before', 1)}'></label></div>"
-                f"<div class='field-row'><label>Buffer before (minutes)<input type='number' name='buffer_before_minutes' min='0' max='720' value='{value('buffer_before_minutes', 0)}'></label>"
-                f"<label>Buffer after (minutes)<input type='number' name='buffer_after_minutes' min='0' max='720' value='{value('buffer_after_minutes', 0)}'></label></div>"
-                f"<div class='field-row'><label>Maximum chunk (minutes)<input type='number' name='max_chunk_minutes' min='15' max='480' value='{value('max_chunk_minutes')}'></label>"
-                f"<label>Minimum chunk (minutes)<input type='number' name='min_chunk_minutes' min='15' max='480' value='{value('min_chunk_minutes')}'></label></div>"
-                "<details><summary>Day restrictions and prerequisites</summary>"
-                f"<div class='field-row'><label>Allowed weekdays (empty means any)<select name='allowed_days' multiple size='4'>{day_options}</select></label>"
-                f"<label>Blocked weekdays<select name='blocked_days' multiple size='4'>{blocked_options}</select></label></div>"
-                f"<label>Depends on<select name='depends_on' multiple size='4'>{dependencies}</select></label></details>"
-                f"<button class='button' type='submit'>{'Save task changes' if task_id else 'Add task'}</button></form>")
+                f"<button class='button' type='submit'>Save task changes</button></form>")
         task_form = task_schedule_form("/add-task")
         def open_task_row(item):
             cancel_form = (
@@ -4160,6 +4197,18 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
         if code_checked:
             recheck_actions += recheck_form("code", "Recheck code-checked by AI")
         recheck_actions += recheck_form("all", "Recheck all by AI")
+        slipped_count = sum(item["status"] == "slipped" for item in plan)
+        replan_note = (
+            "<form class='replan-note-form' method='post' action='/replan'>"
+            f"<input type='hidden' name='csrf' value='{CSRF}'>"
+            "<input type='hidden' name='page' value='/life-admin'>"
+            "<label>Optional note for the AI planner"
+            "<textarea name='replan_note' maxlength='1000' rows='3' "
+            "placeholder='Example: Move study blocks to mornings; keep the first block after 9 AM.'></textarea></label>"
+            "<div class='admin-actions'><button class='button button-primary' type='submit'>Replan with note</button></div>"
+            "</form>"
+            if slipped_count else ""
+        )
         ambiguity_warning = (
             f"<div class='ambiguous-warning' role='alert'><strong>Ambiguous emails need attention.</strong> "
             f"{ambiguous_count} item(s) are classified as ambiguous.</div>"
@@ -4170,6 +4219,7 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
         content += section("Weekly time plan", "Proposals use the next seven days; accept before treating them as commitments.", f"{len(plan)} blocks",
                            "<div class='admin-actions'><form method='post' action='/replan'><input type='hidden' name='csrf' value='" + CSRF + "'><input type='hidden' name='page' value='/life-admin'><button class='button button-primary' type='submit'>Generate / re-plan</button></form>"
                            "<form method='post' action='/plan-accept-all'><input type='hidden' name='csrf' value='" + CSRF + "'><input type='hidden' name='page' value='/life-admin'><button class='button' type='submit'>Accept all proposals</button></form></div>"
+                           f"{replan_note}"
                            f"<ul class='list'>{plan_list}</ul>")
         content += "</div><div class='page-stack'>"
         content += section("Constraint health", "Live checks for saved weekly blocks", "HEALTH", health_html)
@@ -4184,7 +4234,9 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
     notice_class = "notice error" if notice.startswith(("Action failed:", "抽牌失败：")) else "notice"
     top_date = "" if page == "/" else f"<span class='date-chip'>{esc(display_date)}</span>"
     page_script = CLOCK_SCRIPT + PET_SCRIPT if page == "/" else (
-        TAROT_SCRIPT if page == "/calendar" else REMINDER_FILTER_SCRIPT if page == "/life-admin" else "")
+        TAROT_SCRIPT if page == "/calendar"
+        else REMINDER_FILTER_SCRIPT + QUICK_ADD_SCRIPT if page == "/life-admin"
+        else "")
     heading_html = esc(title)
     folio = f"{list(PAGES).index(page) + 1:02d} / {len(PAGES):02d}"
     return f"""<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><meta name='theme-color' content='#315d57'><title>{esc(page_name)} · Daybook</title><style>{STYLE}</style></head><body>
@@ -4338,7 +4390,8 @@ def serve(port):
                         note += f" Removed {removed_blocks} active plan block(s)."
                 elif path == "/replan":
                     if page != "/life-admin": return self.respond(400, "Planning belongs to Life admin")
-                    result = build_time_plan()
+                    replan_note = form.get("replan_note", [""])[-1].strip()[:1000]
+                    result = build_time_plan(replan_note=replan_note)
                     note = f"Generated {len(result['blocks'])} proposed blocks."
                     if result["warning"]:
                         note += " " + result["warning"]
@@ -4354,7 +4407,8 @@ def serve(port):
                     update_plan_block(form.get("id", [""])[-1], action)
                     note = {"accept": "Plan block accepted.", "done": "Plan block marked done.", "slipped": "Block marked slipped."}[action]
                     if action == "slipped":
-                        result = build_time_plan()
+                        replan_note = form.get("replan_note", [""])[-1].strip()[:1000]
+                        result = build_time_plan(replan_note=replan_note)
                         note += f" Generated {len(result['blocks'])} replacement proposal(s)."
                         if result["warning"]:
                             note += " " + result["warning"]

@@ -880,6 +880,30 @@ class CoreTests(unittest.TestCase):
         self.assertIn("priority_order", api.call_args.args[0]["text"]["format"]["schema"]["properties"])
         self.assertNotIn("blocks", api.call_args.args[0]["text"]["format"]["schema"]["properties"])
 
+    def test_planner_replan_note_is_passed_only_as_preference_context(self):
+        task = {
+            "id": "task-1", "title": "Draft report", "category": "work",
+            "duration_mins": 60, "deadline": "2026-12-10", "priority": 3,
+            "scheduling_mode": "beforehand",
+        }
+        response = json.dumps({
+            "priority_order": ["task-1"],
+            "preferred_slots": [{"task_id": "task-1", "slot_ids": ["slot-1"]}],
+            "rationale": "Use the preferred morning slot.",
+        })
+        slots = [{
+            "day": "2026-12-04", "start": "2026-12-04T09:00:00+08:00",
+            "end": "2026-12-04T10:00:00+08:00",
+        }]
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(
+                agent, "openai_text", return_value=response) as api:
+            agent.plan_with_ai(
+                [task], slots, {"calendar_events": []},
+                replan_note="Keep this task before 10 AM.")
+        instructions = api.call_args.args[0]["instructions"]
+        self.assertIn("Keep this task before 10 AM.", instructions)
+        self.assertIn("never override hard constraints", instructions)
+
     def test_ics_import_is_idempotent(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -984,6 +1008,31 @@ class CoreTests(unittest.TestCase):
                 self.assertIn("data-reminder-filters", life_admin)
                 self.assertIn("data-reminder-list", life_admin)
                 self.assertIn("data-reminder-clear", life_admin)
+
+    def test_quick_add_uses_basic_fields_and_disabled_advanced_details(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            settings_path = root / "config.json"
+            settings_path.write_text(json.dumps({
+                "timezone": "Asia/Singapore", "life_admin_horizon_days": 30,
+                "life_admin_use_ai": False, "exercise_sessions_per_week": 0,
+                "planner_use_ai": False,
+            }))
+            with patch.object(agent, "DATA", root), patch.object(
+                    agent, "DB", root / "test.sqlite3"), patch.object(
+                    agent, "CONFIG", settings_path):
+                markup = agent.render(agent.build_brief(agent.now().date()), page="/life-admin")
+        self.assertIn("quick-add-basic", markup)
+        self.assertIn("Task title", markup)
+        self.assertIn("DDL (deadline)", markup)
+        self.assertIn("Schedule mode", markup)
+        self.assertIn("<summary>Advanced</summary>", markup)
+        self.assertIn("name='earliest_start' disabled", markup)
+        self.assertIn("name='allowed_days' multiple size='4' disabled", markup)
+        self.assertIn("control.disabled = !details.open", markup)
+        self.assertIn(".quick-add-basic{", agent.STYLE)
+        self.assertIn(".quick-add-advanced{", agent.STYLE)
+        self.assertIn("max-width:100%", agent.STYLE)
 
     def test_life_admin_reminders_render_filter_data_and_scroll_container(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -1818,6 +1867,9 @@ class CoreTests(unittest.TestCase):
                 current = agent.plan_blocks_for(start_day)
                 self.assertEqual(next(item for item in current if item["id"] == original["id"])["status"], "slipped")
                 self.assertTrue(any(item["source_ref"] == original["source_ref"] and item["start"] != original["start"] for item in replanned["blocks"]))
+                markup = agent.render(agent.build_brief(start_day), page="/life-admin")
+                self.assertIn("Optional note for the AI planner", markup)
+                self.assertIn("name='replan_note'", markup)
 
     def test_calendar_conflicts_mark_accepted_blocks_slipped_and_replan(self):
         with tempfile.TemporaryDirectory() as temp:
