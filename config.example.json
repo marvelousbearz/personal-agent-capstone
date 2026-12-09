@@ -1,6 +1,8 @@
 {
   "timezone": "Asia/Singapore",
   "brief_time": "07:30",
+  "life_admin_horizon_days": 30,
+  "life_admin_ai_sharing": false,
   "name": "Student",
   "learning_level": "intermediate",
   "reply_voice": "concise and polite",

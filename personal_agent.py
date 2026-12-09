@@ -45,7 +45,11 @@ PET_LOCK = threading.Lock()
 PET_TYPES = {"cat": ("Cat", "curious and cozy"), "fox": ("Fox", "playful and clever"), "bunny": ("Bunny", "gentle and bright")}
 SCOPES = "https://www.googleapis.com/auth/gmail.readonly"
 DATE_RE = re.compile(r"\b(20\d{2}[-/](?:0?[1-9]|1[0-2])[-/](?:[0-2]?\d|3[01]))\b")
-KEYWORDS = ("deadline", "due", "submit", "payment", "renew", "expiry", "expire", "appointment", "截止", "到期", "缴费", "提交")
+KEYWORDS = (
+    "deadline", "due", "submit", "payment", "renew", "expiry", "expire", "appointment",
+    "invoice", "statement", "auto-debit", "giro", "booking confirmed", "clinic", "consultation",
+    "interview", "reservation", "截止", "到期", "缴费", "提交", "账单", "还款", "预约", "门诊",
+)
 TAROT_CARDS = (
     ("00", "The Fool", "愚者", "new beginnings, curiosity, openness", "✧"),
     ("01", "The Magician", "魔术师", "initiative, skill, using what is at hand", "✦"),
@@ -104,6 +108,7 @@ def db():
     create table if not exists feedback(id text primary key,choice text,at text);
     create table if not exists briefs(day text primary key,body text,created text);
     create table if not exists proposals(id text primary key,kind text,payload text,status text);
+    create table if not exists reminder_states(reminder_id text primary key,status text not null check(status in ('open','done','snoozed')),snoozed_until text,updated_at text not null);
     create table if not exists tarot_readings(day text primary key,card_id text not null,reading text not null,created text not null);
     create table if not exists pet(id integer primary key check(id=1),species text not null,name text not null,adopted_at text not null);
     create table if not exists pet_messages(id integer primary key autoincrement,role text not null,body text not null,created_at text not null);
@@ -388,6 +393,56 @@ def import_eml(path):
     con.commit(); con.close(); return len(paths)
 
 
+def parse_notice_dates(text):
+    found = {}
+
+    def add(year, month, day, raw, ambiguous=False, alternate=None):
+        try:
+            value = dt.date(int(year), int(month), int(day))
+        except ValueError:
+            return
+        item = found.setdefault(value, {"date": value, "raw": raw, "ambiguous": False, "alternate_date": None})
+        item["ambiguous"] = item["ambiguous"] or ambiguous
+        if alternate is not None:
+            try:
+                other = dt.date(int(year), int(alternate[0]), int(alternate[1]))
+            except ValueError:
+                return
+            item["alternate_date"] = other
+
+    for match in re.finditer(r"(?<!\d)(20\d{2})[-/](0?[1-9]|1[0-2])[-/]([0-2]?\d|3[01])(?!\d)", text):
+        year, month, day = match.groups()
+        add(year, month, day, match.group())
+
+    month_names = r"Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?"
+    for match in re.finditer(rf"\b({month_names})\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?,?\s+(20\d{{2}})\b", text, re.I):
+        month, day, year = match.groups()
+        try:
+            month_number = dt.datetime.strptime(month[:3], "%b").month
+        except ValueError:
+            continue
+        add(year, month_number, day, match.group())
+    for match in re.finditer(rf"\b(\d{{1,2}})(?:st|nd|rd|th)?\s+({month_names})\.?,?\s+(20\d{{2}})\b", text, re.I):
+        day, month, year = match.groups()
+        try:
+            month_number = dt.datetime.strptime(month[:3], "%b").month
+        except ValueError:
+            continue
+        add(year, month_number, day, match.group())
+
+    for match in re.finditer(r"(20\d{2})年(0?[1-9]|1[0-2])月([0-2]?\d|3[01])日", text):
+        year, month, day = match.groups()
+        add(year, month, day, match.group())
+
+    for match in re.finditer(r"(?<![\d/])([0-3]?\d)[/-]([01]?\d)[/-](20\d{2})(?!\d)", text):
+        day, month, year = match.groups()
+        ambiguous = int(day) <= 12 and int(month) <= 12 and day != month
+        alternate = (day, month) if ambiguous else None
+        add(year, month, day, match.group(), ambiguous, alternate)
+
+    return sorted(found.values(), key=lambda item: item["date"])
+
+
 def fetch_feeds():
     feeds = list(config().get("rss_feeds", [])) + ["https://export.arxiv.org/rss/cs.AI", "https://export.arxiv.org/rss/cs.CL"]
     con = db(); count = 0; errors = []
@@ -409,17 +464,172 @@ def fetch_feeds():
 
 def mail_analysis(row):
     text = row["subject"] + " " + row["body"]
-    dates = []
-    for hit in DATE_RE.findall(text):
-        try: dates.append(dt.date.fromisoformat(hit.replace("/", "-")))
-        except ValueError: pass
-    for month, day, year in re.findall(r"\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+(\d{1,2}),?\s+(20\d{2})\b", text, re.I):
-        try: dates.append(dt.datetime.strptime(f"{month[:3]} {day} {year}", "%b %d %Y").date())
-        except ValueError: pass
+    date_matches = parse_notice_dates(text)
+    dates = [item["date"] for item in date_matches]
     keyword = any(k in text.lower() for k in KEYWORDS)
     urgent = any(k in text.lower() for k in ("reply", "respond", "confirm", "回复", "确认"))
     category = "reply" if urgent else "action" if keyword or dates else "ignore"
-    return {"category": category, "dates": sorted(set(dates)), "uncertain": keyword and not dates}
+    amount = re.search(
+        r"(?i)(?:S\$|SGD|USD|US\$|HKD|CNY|RMB|[$¥])\s?\d{1,3}(?:,\d{3})*(?:\.\d{2})?"
+        r"|\b\d{1,3}(?:,\d{3})*(?:\.\d{2})?\s?(?:SGD|USD|HKD|CNY|RMB)\b",
+        text)
+    return {
+        "category": category,
+        "dates": sorted(set(dates)),
+        "date_matches": date_matches,
+        "ambiguous_dates": sorted(item["date"] for item in date_matches if item["ambiguous"]),
+        "possible_dates": sorted(set(dates) | {item["alternate_date"] for item in date_matches if item["alternate_date"]}),
+        "uncertain": keyword and not dates,
+        "amount": amount.group(0) if amount else "",
+    }
+
+
+ADMIN_PATTERNS = (
+    ("bill", re.compile(
+        r"\b(?:bill|invoice|statement|payment due|amount due|auto[- ]debit|giro|repayment|utility bill|rent)\b"
+        r"|账单|缴费|还款|付款|水电费|房租", re.I)),
+    ("renewal", re.compile(
+        r"\b(?:renew(?:al|s|ed)?|expir(?:y|e|es|ed|ation|ing)|passport|insurance|policy|subscription|"
+        r"membership|visa|licen[cs]e|validity|pass)\b|续费|到期|有效期|保险|护照|签证|会员", re.I)),
+    ("appointment", re.compile(
+        r"\b(?:appointment|booking confirmed|clinic|consultation|interview|reservation)\b|预约|门诊", re.I)),
+)
+
+ADMIN_LABELS = {
+    "bill": "Bill",
+    "renewal": "Renewal",
+    "appointment": "Appointment",
+}
+
+
+def life_admin_category(row):
+    text = row["subject"] + " " + row["body"]
+    for category, pattern in ADMIN_PATTERNS:
+        if pattern.search(text):
+            return category
+    return ""
+
+
+def reminder_id(mail_id, due_date, category=""):
+    raw = f"{mail_id}\0{due_date.isoformat()}"
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def extract_admin_with_ai(row, analysis):
+    """Resolve date/category ambiguity only to dates supported by quoted source text."""
+    if not os.environ.get("OPENAI_API_KEY"):
+        return None
+    source = f"Subject: {row['subject']}\n{row['body'][:8000]}"
+    schema = {
+        "type": "object",
+        "properties": {
+            "category": {"type": "string", "enum": ["bill", "renewal", "appointment", "none"]},
+            "due_date": {"type": "string"},
+            "amount": {"type": "string"},
+            "confidence": {"type": "number"},
+            "evidence_quote": {"type": "string"},
+        },
+        "required": ["category", "due_date", "amount", "confidence", "evidence_quote"],
+        "additionalProperties": False,
+    }
+    payload = {
+        "model": os.environ.get("OPENAI_MODEL", "gpt-6.2-sol"),
+        "instructions": (
+            "Extract one actionable personal bill, renewal, or appointment from the supplied source. "
+            "Use only explicit source text; do not infer relative dates or invent a date or amount. "
+            "Choose due_date only from supplied candidate dates. Quote the exact evidence supporting "
+            "the selected category and date. If the source is not an upcoming actionable notice, use "
+            "category none and empty due_date, amount, and evidence_quote. Return schema-conforming JSON."
+        ),
+        "input": json.dumps({
+            "source": source,
+            "candidate_dates": [value.isoformat() for value in analysis["possible_dates"]],
+        }, ensure_ascii=False),
+        "text": {
+            "format": {
+                "type": "json_schema",
+                "name": "life_admin_extraction",
+                "strict": True,
+                "schema": schema,
+            }
+        },
+    }
+    result = json.loads(openai_text(payload))
+    if not isinstance(result, dict):
+        raise ValueError("Invalid life-admin extraction")
+    category = result.get("category")
+    due_date = result.get("due_date")
+    evidence = result.get("evidence_quote")
+    amount = result.get("amount")
+    confidence = result.get("confidence")
+    if category not in ("bill", "renewal", "appointment", "none"):
+        raise ValueError("Invalid life-admin category")
+    if category == "none":
+        if due_date or evidence:
+            raise ValueError("Non-actionable extraction included reminder evidence")
+        return None
+    try:
+        chosen = dt.date.fromisoformat(due_date)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Invalid extracted reminder date") from exc
+    if chosen not in analysis["possible_dates"] or not isinstance(evidence, str) or not evidence or evidence not in source:
+        raise ValueError("AI extraction was not grounded in the source")
+    evidence_dates = {
+        possible
+        for item in parse_notice_dates(evidence)
+        for possible in (item["date"], item["alternate_date"])
+        if possible is not None
+    }
+    if chosen not in evidence_dates:
+        raise ValueError("AI date is not present in its evidence quote")
+    if not isinstance(amount, str) or not isinstance(confidence, (int, float)) or not 0 <= confidence <= 1:
+        raise ValueError("Invalid life-admin extraction fields")
+    return {
+        "category": category,
+        "due_date": chosen,
+        "amount": amount[:80],
+        "confidence": float(confidence),
+        "evidence_quote": evidence[:500],
+        "date_ambiguous": chosen in analysis["ambiguous_dates"],
+    }
+
+
+def set_reminder_state(reminder_identifier, action, day=None):
+    if action not in ("done", "reopen", "snooze_3d", "snooze_before_due"):
+        raise ValueError("Invalid reminder action.")
+    day = day or now().date()
+    con = db()
+    try:
+        mails = [dict(row) for row in con.execute("select * from mail")]
+        target = None
+        for mail in mails:
+            analysis = mail_analysis(mail)
+            category = life_admin_category(mail)
+            if not category:
+                continue
+            for candidate in analysis["dates"]:
+                if reminder_id(mail["id"], candidate, category) == reminder_identifier:
+                    target = mail, candidate
+                    break
+            if target:
+                break
+        if target is None:
+            raise ValueError("Reminder source was not found.")
+        mail, due_date = target
+        status = "open"
+        snoozed_until = None
+        if action == "done":
+            status = "done"
+        elif action in ("snooze_3d", "snooze_before_due"):
+            snooze_date = day + dt.timedelta(days=3) if action == "snooze_3d" else due_date - dt.timedelta(days=1)
+            snoozed_until = min(snooze_date, due_date).isoformat()
+            status = "snoozed"
+        with con:
+            con.execute(
+                "insert or replace into reminder_states values(?,?,?,?)",
+                (reminder_identifier, status, snoozed_until, now().isoformat()))
+    finally:
+        con.close()
 
 
 def choose_stories(con, kind, limit=5):
@@ -450,12 +660,80 @@ def build_brief(day=None, use_ai=False):
     events = [dict(x) for x in con.execute("select * from events")]
     mails = [dict(x) for x in con.execute("select * from mail")]
     due = []
+    horizon = config().get("life_admin_horizon_days", 30)
+    if not isinstance(horizon, int) or isinstance(horizon, bool) or not 1 <= horizon <= 365:
+        con.close()
+        raise ValueError("life_admin_horizon_days must be an integer from 1 to 365.")
+    reminder_states = {
+        row["reminder_id"]: dict(row)
+        for row in con.execute("select * from reminder_states")
+    }
+    reminders = []
     for row in mails:
         a = mail_analysis(row)
+        reminder_category = life_admin_category(row)
+        extracted = None
+        extraction_warning = ""
+        if (use_ai and reminder_category and os.environ.get("OPENAI_API_KEY")
+                and len(a["possible_dates"]) > 1):
+            try:
+                extracted = extract_admin_with_ai(row, a)
+            except (OSError, ValueError, KeyError, TypeError, urllib.error.HTTPError):
+                extraction_warning = "AI date check unavailable; verify the source."
+
         for date in a["dates"]:
             if day <= date <= day + dt.timedelta(days=7):
                 due.append({"date":date.isoformat(), "title":row["subject"], "source":row["source"], "mail_id":row["id"], "category":a["category"]})
+        if not reminder_category:
+            continue
+        selected_dates = [extracted["due_date"]] if extracted else a["dates"]
+        selected_category = extracted["category"] if extracted else reminder_category
+        for date in selected_dates:
+            if not day - dt.timedelta(days=30) <= date <= day + dt.timedelta(days=horizon):
+                continue
+            identifier = reminder_id(row["id"], date)
+            state = reminder_states.get(identifier, {})
+            status = state.get("status", "open")
+            snoozed_until = state.get("snoozed_until")
+            matching_events = [
+                event["title"] for event in events
+                if iso(event["start"]).date() == date
+            ]
+            lead_days = {"bill": 7, "renewal": 30, "appointment": 3}[selected_category]
+            countdown = (date - day).days
+            reminders.append({
+                "id": identifier,
+                "date": date.isoformat(),
+                "title": row["subject"],
+                "source": row["source"],
+                "sender": row["sender"],
+                "received": row["received"],
+                "mail_id": row["id"],
+                "category": selected_category,
+                "amount": extracted["amount"] if extracted else a["amount"],
+                "confidence": extracted["confidence"] if extracted else None,
+                "evidence_quote": extracted["evidence_quote"] if extracted else "",
+                "date_ambiguous": date in a["ambiguous_dates"] and not extracted,
+                "alternate_dates": [
+                    item["alternate_date"].isoformat()
+                    for item in a["date_matches"]
+                    if item["date"] == date and item["alternate_date"]
+                ],
+                "days_until_due": countdown,
+                "priority": "overdue" if countdown < 0 else "due_soon" if countdown <= 7 else "prepare" if countdown <= lead_days else "upcoming",
+                "lead_days": lead_days,
+                "event_titles": matching_events,
+                "status": status,
+                "snoozed_until": snoozed_until,
+                "extraction_warning": extraction_warning,
+                "body": row["body"],
+            })
     due.sort(key=lambda x:x["date"])
+    reminders.sort(key=lambda item: (
+        item["status"] != "open",
+        item["date"],
+        item["title"].lower(),
+    ))
     today_events = [e for e in events if iso(e["start"]).date() == day]
     news, papers = choose_stories(con,"news"), choose_stories(con,"paper")
     interests = config().get("learning_interests", [])
@@ -463,9 +741,8 @@ def build_brief(day=None, use_ai=False):
     clashes = []
     for d in due:
         if any(iso(e["start"]).date().isoformat() == d["date"] for e in events): clashes.append(d["title"])
-    reminders = [d for d in due if any(k in d["title"].lower() for k in ("bill","renew","expiry","insurance","passport","subscription","账单","续费","到期"))]
     brief = {"day":day.isoformat(),"events":today_events,"due":due,"news":news,"learning":papers[:3],"clashes":clashes,"reminders":reminders,"counts":{"mail":len(mails),"calendar":len(events)}}
-    evidence = {"events": today_events, "due": due, "learning": papers[:3]}
+    evidence = {"events": today_events, "due": due, "reminders": reminders, "learning": papers[:3]}
     brief["evidence_hash"] = hashlib.sha256(json.dumps(evidence, sort_keys=True).encode()).hexdigest()
     if old.get("evidence_hash") == brief["evidence_hash"] and old.get("agent", {}).get("status") == "ready":
         brief["agent"] = old["agent"]
