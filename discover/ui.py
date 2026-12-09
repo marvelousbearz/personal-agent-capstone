@@ -284,7 +284,8 @@ def _exclusions(view):
               "missing_or_invalid_publication_time": "Missing or invalid publication time",
               "future_publication_time": "Publication date is in the future",
               "older_than_14_days": "Older than the 14-day freshness window",
-              "conservative_duplicate": "Duplicate source evidence"}
+              "conservative_duplicate": "Duplicate source evidence",
+              "linked_publisher_report": "Press release duplicates its linked report"}
     rows = "".join(f"<li>{_text(labels.get(key, str(key).replace('_', ' ')))}: {_count(value)}</li>" for key, value in sorted(counts.items()))
     return ("<section class='discover-panel'><details class='discover-exclusions'>"
             f"<summary>{total} candidate{'s' if total != 1 else ''} excluded</summary><ul>{rows}</ul>"

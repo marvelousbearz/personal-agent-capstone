@@ -1,5 +1,7 @@
 # Discover
 
+The [publisher and mobile validation](docs/publisher_quality_validation.md) covers the EFF duplicate fix, NASA APOD excerpts and the offline form at 320 and 390 CSS pixels.
+
 Latest follow-up: [224-test regression, EFF/NASA live check, real-clock execution and offline evaluation form](docs/remaining_work_validation.md). This includes current source decisions, observed quality failures and remaining human/team tasks; earlier validation files retain their original release evidence.
 
 For the leader's development review, start with the [English materials index](docs/submission_materials.md): code walkthrough, individually analyzed development failures, contribution statement with Codex disclosure, and a demo runbook. The PowerPoint, slide authoring source, presentation script and presentation-only reviews are delivered separately from this development PR. These materials retain the distinction between engineering checks and the pending actual participant evaluation. The [historical independent materials review](https://github.com/marvelousbearz/personal-agent-capstone/blob/d54d26d7fbb2befef27d50a22a4609c1a2552b49/discover/docs/reviews/materials_review.md) is archived outside the current development tree; this immutable link preserves the original documentation review outcome.

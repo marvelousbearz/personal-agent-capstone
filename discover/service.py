@@ -354,7 +354,7 @@ class DiscoverService:
         _aware(as_of)
         if trigger not in ("manual", "scheduled", "evaluation", "import"):
             raise ValueError("Unknown digest trigger.")
-        from .ingestion import deduplicate
+        from .ingestion import deduplicate, linked_eff_release_ids
         con = self._write()
         try:
             con.execute("BEGIN IMMEDIATE")
@@ -391,9 +391,14 @@ class DiscoverService:
                     eligible.append(article)
             unique = deduplicate(eligible)
             selected_ids = {article.id for article in unique}
+            # Use the same pre-ranking candidate pool for Discover and both baselines.
+            linked_duplicates = linked_eff_release_ids(unique)
             for article in eligible:
                 if article.id not in selected_ids:
                     excluded.append({**article.to_dict(), "exclusion_reason": "conservative_duplicate"})
+                elif article.id in linked_duplicates:
+                    excluded.append({**article.to_dict(), "exclusion_reason": "linked_publisher_report"})
+            unique = [article for article in unique if article.id not in linked_duplicates]
             profile, profile_version = self._profile(con)
             day = self._day(as_of)
             previous = None

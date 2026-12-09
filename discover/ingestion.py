@@ -42,6 +42,10 @@ BBC_RSS_TRACKING_KEYS = frozenset({"at_campaign", "at_medium"})
 SECRET_QUERY_KEYS = frozenset({"key", "api_key", "apikey", "token", "access_token", "auth",
                                "authorization", "password", "secret", "signature", "sig",
                                "x-amz-credential", "x-amz-signature"})
+EFF_HOSTS = frozenset({"eff.org", "www.eff.org"})
+EFF_REPORT_EVIDENCE = "EFF press release identifies report: "
+EFF_REPORT_LABELS = frozenset({"a new report", "the new report", "the report", "our new report", "our report"})
+NASA_CONTENT = "{http://purl.org/rss/1.0/modules/content/}encoded"
 
 
 class IngestionError(ValueError):
@@ -239,6 +243,82 @@ def _child(item, names: tuple[str, ...]) -> str:
     return ""
 
 
+class _MarkedText(_TextExtractor):
+    """Read completed matching HTML elements from a feed field."""
+
+    def __init__(self, tag, select):
+        super().__init__()
+        self.tag, self.select = tag, select
+        self.marker = None
+        self.depth = 0
+        self.invalid = False
+        self.matches = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("nav", "header", "footer", "aside", "figure", "figcaption"):
+            self.hidden.append(tag)
+        if not self.hidden and tag == self.tag:
+            if self.depth:
+                self.depth += 1
+                self.invalid = True
+            else:
+                self.marker = self.select(dict(attrs))
+                self.parts.clear()
+                self.depth = 1
+                self.invalid = False
+        super().handle_starttag(tag, attrs)
+
+    def handle_data(self, data):
+        if self.marker is not None:
+            super().handle_data(data)
+
+    def handle_endtag(self, tag):
+        if tag == self.tag and self.depth and not self.hidden:
+            self.depth -= 1
+            if not self.depth:
+                if self.marker is not None and not self.invalid:
+                    self.matches.append((self.marker, "".join(self.parts)))
+                self.marker = None
+                self.parts.clear()
+        super().handle_endtag(tag)
+
+
+def _eff_path(url, prefix):
+    parts = urllib.parse.urlsplit(url)
+    return parts.hostname in EFF_HOSTS and parts.path.startswith(prefix)
+
+
+def _eff_report_link(article, markup):
+    if not (_eff_path(article.source_url, "/") and _eff_path(article.url, "/press/releases/")):
+        return None
+    parser = _MarkedText("a", lambda attrs: attrs.get("href"))
+    parser.feed(markup)
+    parser.close()
+    targets = set()
+    for href, label in parser.matches:
+        if " ".join(label.casefold().split()) not in EFF_REPORT_LABELS:
+            continue
+        try:
+            target = canonical_url(urllib.parse.urljoin(article.url, href))
+        except IngestionError:
+            continue
+        if _eff_path(target, "/deeplinks/"):
+            targets.add(target)
+    return next(iter(targets)) if len(targets) == 1 else None
+
+
+def _apod_excerpt(item):
+    parser = _MarkedText("p", lambda attrs: True if
+                         "media-detail-hero__description" in (attrs.get("class") or "").split() else None)
+    parser.feed(item.findtext(NASA_CONTENT, default=""))
+    parser.close()
+    if len(parser.matches) != 1:
+        return ""
+    # Require the editorial label. Other hero copy may be navigation or credits.
+    _, text = parser.matches[0]
+    return html.escape(text) if text.lstrip().startswith("Explanation:") else ""
+
+
 class _FeedTreeBuilder(ET.TreeBuilder):
     def doctype(self, name, pubid, system):
         # Parser-level protection also covers UTF-16/UTF-32 encoded declarations.
@@ -280,8 +360,15 @@ def parse_feed(payload: bytes, source: Source, as_of: dt.datetime) -> list[Artic
             if not excerpt:
                 excerpt = next((" ".join(node.itertext()).strip() for node in item.iter()
                                 if _local(node.tag) == "description"), "")
+            url = canonical_url(urllib.parse.urljoin(source.url, link))
+            parts = urllib.parse.urlsplit(url)
+            source_parts = urllib.parse.urlsplit(source.url)
+            apod = (source_parts.hostname == "www.nasa.gov" and source_parts.path == "/news-release/feed/"
+                    and parts.hostname == "science.nasa.gov" and parts.path.startswith("/image-article/apod-"))
+            if apod:
+                excerpt = _apod_excerpt(item)
             is_video = any(_local(node.tag) == "videoid" for node in item.iter())
-            article = _article(source, title, urllib.parse.urljoin(source.url, link), excerpt,
+            article = _article(source, title, url, excerpt,
                                published, stamp, "video_metadata" if is_video else "feed_excerpt")
             # Preserve the supplied byline without treating it as a verified identity.
             # This travels with existing evidence rather than changing the schema.
@@ -296,6 +383,11 @@ def parse_feed(payload: bytes, source: Source, as_of: dt.datetime) -> list[Artic
                     break
             if authors:
                 article = replace(article, provenance=article.provenance + ("Byline: " + "; ".join(authors),))
+            report = _eff_report_link(article, excerpt)
+            if report:
+                article = replace(article, provenance=article.provenance + (EFF_REPORT_EVIDENCE + report,))
+            if apod and excerpt:
+                article = replace(article, provenance=article.provenance + ("Excerpt: NASA RSS APOD explanation",))
             articles.append(article)
         except (IngestionError, ValueError, UnicodeError):
             # One malformed entry must not discard healthy entries from the source.
@@ -678,3 +770,26 @@ and different content at different URLs are deliberately preserved.
             winner = min((previous, article), key=lambda item: item.url)
             copies[key] = replace(winner, provenance=tuple(sorted(set(previous.provenance + article.provenance))))
     return sorted(copies.values(), key=lambda article: article.id)
+
+
+def linked_eff_release_ids(articles) -> set[str]:
+    """Find EFF press releases whose directly identified report is also eligible."""
+    reports = {article.url: article for article in articles
+               if article.evidence_kind == "feed_excerpt" and _eff_path(article.source_url, "/")
+               and _eff_path(article.url, "/deeplinks/")}
+    duplicates = set()
+    for article in articles:
+        if (article.evidence_kind != "feed_excerpt" or not _eff_path(article.source_url, "/")
+                or not _eff_path(article.url, "/press/releases/")):
+            continue
+        links = {entry.removeprefix(EFF_REPORT_EVIDENCE) for entry in article.provenance
+                 if entry.startswith(EFF_REPORT_EVIDENCE)}
+        if len(links) != 1:
+            continue
+        report = reports.get(next(iter(links)))
+        if report and article.published_at and report.published_at:
+            published = dt.datetime.fromisoformat(article.published_at)
+            report_published = dt.datetime.fromisoformat(report.published_at)
+            if abs(published - report_published) <= dt.timedelta(days=2):
+                duplicates.add(article.id)
+    return duplicates

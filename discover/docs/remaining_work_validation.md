@@ -1,5 +1,7 @@
 # Discover follow-up validation and remaining ownership
 
+This report preserves the original follow-up results. The later [publisher and mobile validation](publisher_quality_validation.md) records the repairs to the EFF and NASA cases below and closes the Chrome mobile-width check.
+
 Reviewed December 9, 2026, Asia/Singapore. This follow-up starts from integrated release `e4f5bb23267f76411c1d9413199c477393becdc1`. All new changes are inside `discover/`; shared host code, teammate functions, dependency files and the team presentation are unchanged in this follow-up. The original [integration record](integration_validation.md) and [hash manifest](integration_verification.json) remain historical evidence for their original release. Use [this follow-up manifest](remaining_work_verification.json) for the newer code and reports.
 
 ## Delivered

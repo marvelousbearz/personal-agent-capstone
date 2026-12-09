@@ -50,4 +50,4 @@ class RefreshBatch:
 
 
 DEFAULT_INTERESTS = ("AI agents", "evaluation", "multimodal AI")
-ALGORITHM_VERSION = "discover-1"
+ALGORITHM_VERSION = "discover-2"

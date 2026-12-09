@@ -60,7 +60,7 @@ Newsletter imports accept supplied UTF-8 text or readable EML bodies, ignore att
 1. For one canonical URL, choose the maximum `(fetched_at, published_at-or-empty, content_hash)` tuple and merge provenance. The ingestion path supplies normalized timestamp strings. The URL-based article ID remains stable.
 2. Across remaining URLs, collapse identical normalized title **and** excerpt pairs. Normalization uses Unicode NFKC, case folding and whitespace collapse. Empty excerpts do not justify cross-URL merging. The lexicographically smaller URL wins an exact-copy tie and provenance is merged.
 
-Different stories with similar headlines remain separate. This is conservative exact matching, not semantic event clustering. The service records removed eligible rows as `conservative_duplicate` exclusions. See [ingestion tests](../tests/test_ingestion.py), especially `test_duplicate_url_merges_provenance_and_keeps_latest_update`, `test_exact_copy_merges_but_distinct_updates_remain` and `test_long_shared_title_prefix_does_not_merge_different_stories`.
+Different stories with similar headlines remain separate. The service records exact copies as `conservative_duplicate` exclusions. It also retains the original EFF report when a recent EFF press release explicitly identifies that same eligible report in the feed. Both recommendations and baselines use the resulting candidate pool. The press release remains in stored evidence under `linked_publisher_report`. See the [publisher regression tests](../tests/test_publisher_quality.py) and [captured-feed validation](publisher_quality_validation.md).
 
 ## 4. Work through the ranking formula
 
