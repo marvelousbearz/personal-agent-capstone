@@ -1,4 +1,5 @@
 import datetime as dt
+import csv
 import html
 import io
 import json
@@ -8,8 +9,10 @@ import urllib.error
 import tempfile
 import unittest
 from pathlib import Path
+from email.message import EmailMessage
 from unittest.mock import patch
 
+import evaluate as evaluation
 import personal_agent as agent
 
 
@@ -91,6 +94,77 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(result["category"], "action")
         self.assertEqual(result["dates"], [dt.date(2026, 12, 10), dt.date(2026, 12, 11)])
 
+    def test_life_admin_rules_cover_body_only_categories_and_ambiguous_dates(self):
+        row = {"subject": "Notice", "body": "Insurance renewal due 11/12/2026; appointment on 2026年12月20日"}
+        analysis = agent.mail_analysis(row)
+        self.assertEqual(agent.life_admin_category(row), "renewal")
+        self.assertEqual(analysis["dates"], [dt.date(2026, 12, 11), dt.date(2026, 12, 20)])
+        self.assertEqual(analysis["date_matches"][0]["alternate_date"], dt.date(2026, 11, 12))
+
+    def test_optional_ai_extraction_requires_grounded_date_and_amount(self):
+        row = {"subject": "Policy renewal", "body": "Renewal due Dec 10, 2026. Amount SGD 80."}
+        analysis = agent.mail_analysis(row)
+        good = {
+            "category": "renewal", "title": "Insurance renewal", "due_date": "2026-12-10",
+            "amount": "SGD 80", "confidence": 0.9,
+            "evidence_quote": "Renewal due Dec 10, 2026. Amount SGD 80.",
+        }
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(agent, "openai_text", return_value=json.dumps(good)):
+            self.assertEqual(agent.extract_admin_with_ai(row, analysis)["title"], "Insurance renewal")
+        hallucinated = {**good, "amount": "SGD 800"}
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(agent, "openai_text", return_value=json.dumps(hallucinated)):
+            with self.assertRaisesRegex(ValueError, "Invalid life-admin extraction fields"):
+                agent.extract_admin_with_ai(row, analysis)
+
+    def test_ai_extraction_is_cached_grounded_and_respects_the_opt_out(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            settings_path = root / "config.json"
+            settings_path.write_text(json.dumps({
+                "timezone": "Asia/Singapore", "life_admin_horizon_days": 30,
+                "life_admin_use_ai": True, "exercise_sessions_per_week": 0,
+                "planner_use_ai": False,
+            }))
+            today = agent.now().date()
+            issue_date, due_date = today + dt.timedelta(days=2), today + dt.timedelta(days=5)
+            body = f"Statement issued {issue_date.isoformat()}; renewal due {due_date.isoformat()}."
+            row = {
+                "category": "renewal", "title": "Policy renewal", "due_date": due_date.isoformat(),
+                "amount": "", "confidence": 0.9, "evidence_quote": f"renewal due {due_date.isoformat()}",
+            }
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"), patch.object(agent, "CONFIG", settings_path):
+                con = agent.db()
+                con.execute("insert into mail values(?,?,?,?,?,?)", (
+                    "policy", "insurer@example.org", "Insurance notice", body, agent.now().isoformat(), "EML"))
+                con.commit()
+                con.close()
+                with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(agent, "openai_text", return_value=json.dumps(row)) as api:
+                    first = agent.build_brief(today, use_ai_extract=True)
+                    second = agent.build_brief(today)
+                self.assertEqual(api.call_count, 1)
+                self.assertEqual([item["date"] for item in first["reminders"]], [due_date.isoformat()])
+                self.assertEqual([item["date"] for item in second["reminders"]], [due_date.isoformat()])
+                plan = agent.build_time_plan(today, use_ai=False)
+                self.assertIn(f"reminder:{agent.reminder_id('policy', due_date)}", {
+                    item["source_ref"] for item in plan["blocks"]})
+                settings_path.write_text(json.dumps({"timezone": "Asia/Singapore", "life_admin_use_ai": False}))
+                disabled = agent.build_brief(today)
+                self.assertEqual({item["date"] for item in disabled["reminders"]}, {
+                    issue_date.isoformat(), due_date.isoformat()})
+
+    def test_planner_ai_payload_omits_email_subjects_and_source_identifiers(self):
+        task = {
+            "id": "auto-opaque-id", "title": "Private insurer account 12345",
+            "category": "work", "duration_mins": 45, "deadline": "2026-12-10",
+            "priority": 5, "source_ref": "reminder:private-message-id",
+        }
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(agent, "openai_text", return_value='{"blocks":[]}') as api:
+            agent.plan_with_ai([task], [{"day": "2026-12-04", "start": "2026-12-04T09:00:00+08:00", "end": "2026-12-04T10:00:00+08:00"}], {})
+        payload = json.loads(api.call_args.args[0]["input"])
+        self.assertEqual(payload["tasks"][0]["title"], "Personal admin reminder")
+        self.assertNotIn("Private insurer account", api.call_args.args[0]["input"])
+        self.assertNotIn("private-message-id", api.call_args.args[0]["input"])
+
     def test_ics_import_is_idempotent(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -109,7 +183,7 @@ class CoreTests(unittest.TestCase):
         response = subprocess.CompletedProcess([], 0, json.dumps([event]), "")
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"), patch.object(agent.subprocess, "run", return_value=response):
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"), patch.object(agent.subprocess, "run", return_value=response), patch.object(agent.sys, "platform", "darwin"):
                 con = agent.db()
                 con.execute("insert into events values(?,?,?,?,?)", ("demo-event-0", "AI seminar", "2026-12-04T10:00:00+08:00", "2026-12-04T11:00:00+08:00", "demo"))
                 con.commit(); con.close()
@@ -168,7 +242,7 @@ class CoreTests(unittest.TestCase):
                 self.assertEqual(len(agent.PAGES), 6)
                 self.assertNotIn("/schedule", agent.PAGES)
                 self.assertNotIn("href='/schedule'", overview)
-                self.assertNotIn("plan", brief)
+                self.assertIn("plan_today", brief)
                 self.assertNotIn("data-greeting", overview)
                 self.assertNotIn("Today's timeline", overview)
                 for page, (label, _) in agent.PAGES.items():
@@ -187,6 +261,10 @@ class CoreTests(unittest.TestCase):
                 self.assertIn("正在洗牌", calendar)
                 self.assertIn("section.replaceWith", calendar)
                 self.assertNotIn("正在洗牌", overview)
+                life_admin = agent.render(brief, page="/life-admin")
+                self.assertIn("Weekly time plan", life_admin)
+                self.assertIn("Import PDF", life_admin)
+                self.assertIn("Planner limits & AI", life_admin)
 
     def test_month_calendar_highlights_today_and_shows_real_events(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -214,7 +292,7 @@ class CoreTests(unittest.TestCase):
         response = subprocess.CompletedProcess([], 0, json.dumps([event]), "")
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"), patch.object(agent.subprocess, "run", return_value=response) as bridge:
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"), patch.object(agent.subprocess, "run", return_value=response) as bridge, patch.object(agent.sys, "platform", "darwin"):
                 con = agent.db()
                 con.execute("insert into events values(?,?,?,?,?)", ("old-dec", "Old December", "2026-12-10T10:00:00+08:00", "2026-12-10T11:00:00+08:00", "Apple Calendar: School"))
                 con.execute("insert into events values(?,?,?,?,?)", ("jan", "January event", "2027-01-20T10:00:00+08:00", "2027-01-20T11:00:00+08:00", "Apple Calendar: School"))
@@ -278,7 +356,8 @@ class CoreTests(unittest.TestCase):
                 con.close()
                 self.assertEqual([tuple(row) for row in rows], [("Project due", "Submit by 2026-12-10", "QQ Mail")])
                 self.assertEqual(json.loads(auth_file.read_text())["email"], "user@qq.com")
-                self.assertEqual(auth_file.stat().st_mode & 0o777, 0o600)
+                if os.name != "nt":
+                    self.assertEqual(auth_file.stat().st_mode & 0o777, 0o600)
             client.select.assert_called_with("INBOX", readonly=True)
             self.assertTrue(all(call.args[2] != "(BODY[])" for call in client.uid.call_args_list if call.args[0] == "fetch"))
             self.assertTrue(any(call.args[2] == "(BODY.PEEK[])" for call in client.uid.call_args_list if call.args[0] == "fetch"))
@@ -345,6 +424,228 @@ class CoreTests(unittest.TestCase):
                         agent.draw_daily_tarot(dt.date(2026, 12, 8))
                 self.assertNotIn("sk-secret-value", str(caught.exception))
                 self.assertIsNone(agent.get_daily_tarot(dt.date(2026, 12, 8)))
+
+    def test_reminder_states_persist_and_snoozed_items_leave_planner_pool(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            settings_path = root / "config.json"
+            settings_path.write_text(json.dumps({
+                "timezone": "Asia/Singapore", "life_admin_horizon_days": 30,
+                "exercise_sessions_per_week": 0, "planner_use_ai": False,
+                "life_admin_use_ai": False,
+            }))
+            today = agent.now().date()
+            due_date = today + dt.timedelta(days=5)
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"), patch.object(agent, "CONFIG", settings_path):
+                con = agent.db()
+                con.execute(
+                    "insert into mail values(?,?,?,?,?,?)",
+                    ("invoice-1", "billing@example.org", "Invoice", f"Payment due {due_date.isoformat()}", agent.now().isoformat(), "EML"))
+                con.commit()
+                con.close()
+                reminder_id = agent.reminder_id("invoice-1", due_date)
+                agent.set_reminder_state(reminder_id, "snooze_3d", today)
+                brief = agent.build_brief(today)
+                reminder = next(item for item in brief["reminders"] if item["id"] == reminder_id)
+                self.assertEqual(reminder["status"], "snoozed")
+                plan = agent.build_time_plan(today, use_ai=False)
+                self.assertNotIn(f"reminder:{reminder_id}", {item["source_ref"] for item in plan["blocks"]})
+                agent.set_reminder_state(reminder_id, "reopen", today)
+                self.assertEqual(next(item for item in agent.build_brief(today)["reminders"] if item["id"] == reminder_id)["status"], "open")
+                agent.set_reminder_state(reminder_id, "done", today)
+                self.assertEqual(next(item for item in agent.build_brief(today)["reminders"] if item["id"] == reminder_id)["status"], "done")
+
+    def test_pdf_import_records_scanned_file_and_eml_attachment_without_database_lock(self):
+        from pypdf import PdfWriter
+        pdf = io.BytesIO()
+        writer = PdfWriter()
+        writer.add_blank_page(width=72, height=72)
+        writer.write(pdf)
+        message = EmailMessage()
+        message["From"] = "sender@example.org"
+        message["To"] = "user@example.org"
+        message["Subject"] = "Insurance renewal"
+        message["Date"] = agent.now().strftime("%a, %d %b %Y %H:%M:%S %z")
+        message.set_content("Please review the attached renewal notice.")
+        message.add_attachment(pdf.getvalue(), maintype="application", subtype="pdf", filename="policy.pdf")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            eml_path = root / "renewal.eml"
+            eml_path.write_bytes(message.as_bytes())
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"):
+                self.assertEqual(agent.import_eml(eml_path), 1)
+                con = agent.db()
+                imported = con.execute("select mail_id,filename,page_count,scan_required from pdf_imports").fetchone()
+                self.assertEqual(tuple(imported)[1:], ("policy.pdf", 1, 1))
+                con.close()
+                brief = agent.build_brief(agent.now().date())
+                self.assertTrue(any("Scanned image-only PDF" in item["reason"] for item in brief["review_needed"]))
+                markup = agent.render(brief, page="/life-admin")
+                self.assertIn("SCAN REQUIRED", markup)
+                with self.assertRaisesRegex(ValueError, "Could not read PDF"):
+                    agent.import_pdf_bytes(b"not a PDF", "broken.pdf")
+
+    def test_gmail_pdf_attachment_recurses_and_multipart_upload_parses_csrf(self):
+        payload = {
+            "filename": "", "parts": [
+                {"filename": "notice.pdf", "body": {"attachmentId": "att-1"}},
+                {"filename": "", "parts": [{"filename": "nested.pdf", "body": {"data": "JVBERg=="}}]},
+            ],
+        }
+        attachments = agent.gmail_pdf_attachments(payload)
+        self.assertEqual([item["filename"] for item in attachments], ["notice.pdf", "nested.pdf"])
+        boundary = "daybook-test-boundary"
+        body = (
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"csrf\"\r\n\r\n{agent.CSRF}\r\n"
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"pdf\"; filename=\"notice.pdf\"\r\n"
+            "Content-Type: application/pdf\r\n\r\n%PDF-data\r\n"
+            f"--{boundary}--\r\n"
+        ).encode()
+        form, upload = agent.parse_multipart_form(f"multipart/form-data; boundary={boundary}", body)
+        self.assertEqual(form["csrf"], [agent.CSRF])
+        self.assertEqual(upload, ("notice.pdf", b"%PDF-data"))
+
+    def test_time_plan_respects_calendar_deep_work_deadline_and_exercise_constraints(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            settings_path = root / "config.json"
+            settings_path.write_text(json.dumps({
+                "timezone": "Asia/Singapore", "sleep_start": "23:30", "sleep_end": "07:30",
+                "max_deep_work_hours_per_day": 4.0, "exercise_sessions_per_week": 3,
+                "exercise_duration_mins": 45, "deadline_buffer_hours": 12,
+                "life_admin_horizon_days": 30, "planner_use_ai": False,
+            }))
+            start_day = agent.now().date() + dt.timedelta(days=2)
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"), patch.object(agent, "CONFIG", settings_path):
+                con = agent.db()
+                con.execute("insert into events values(?,?,?,?,?)", (
+                    "meeting", "Project meeting", f"{start_day + dt.timedelta(days=1)}T10:00:00+08:00",
+                    f"{start_day + dt.timedelta(days=1)}T11:00:00+08:00", "ICS"))
+                con.commit()
+                con.close()
+                agent.add_task("Report draft", "study", 180, (start_day + dt.timedelta(days=5)).isoformat(), 5)
+                agent.add_task("Research notes", "work", 180, (start_day + dt.timedelta(days=5)).isoformat(), 4)
+                result = agent.build_time_plan(start_day, use_ai=False)
+                self.assertFalse(result["unplanned"])
+                blocks = agent.plan_blocks_for(start_day)
+                self.assertEqual(len([item for item in blocks if item["category"] == "exercise"]), 3)
+                self.assertEqual(len({item["day"] for item in blocks if item["category"] == "exercise"}), 3)
+                deep_work = {}
+                for block in blocks:
+                    start, end = agent.iso(block["start"]), agent.iso(block["end"])
+                    if block["category"] in ("study", "work"):
+                        deep_work[block["day"]] = deep_work.get(block["day"], 0) + int((end-start).total_seconds() // 60)
+                        task = next(item for item in agent.planner_tasks() if item["id"] == block["source_ref"])
+                        cutoff = dt.datetime.combine(
+                            dt.date.fromisoformat(task["deadline"]), dt.time.min, end.tzinfo
+                        ) - dt.timedelta(hours=12)
+                        self.assertLessEqual(end, cutoff)
+                    self.assertFalse(
+                        start < dt.datetime.fromisoformat(f"{start_day + dt.timedelta(days=1)}T11:00:00+08:00")
+                        and end > dt.datetime.fromisoformat(f"{start_day + dt.timedelta(days=1)}T10:00:00+08:00"))
+                self.assertTrue(all(minutes <= 240 for minutes in deep_work.values()))
+                health = agent.planner_health(
+                    blocks, agent.planner_tasks(), agent.events_for_period(start_day), json.loads(settings_path.read_text()))
+                self.assertEqual(health["exercise_sessions"], 3)
+                self.assertEqual(health["exercise_target"], 3)
+                self.assertEqual(health["deadline_buffer_violations"], 0)
+                self.assertEqual(health["calendar_conflicts"], 0)
+
+    def test_slipped_block_is_preserved_and_replanned_into_a_different_slot(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            settings_path = root / "config.json"
+            settings_path.write_text(json.dumps({
+                "timezone": "Asia/Singapore", "sleep_start": "23:30", "sleep_end": "07:30",
+                "max_deep_work_hours_per_day": 4.0, "exercise_sessions_per_week": 0,
+                "exercise_duration_mins": 45, "deadline_buffer_hours": 12,
+                "life_admin_horizon_days": 30, "planner_use_ai": False,
+            }))
+            start_day = agent.now().date() + dt.timedelta(days=1)
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"), patch.object(agent, "CONFIG", settings_path):
+                agent.add_task("Finish report", "study", 60, (start_day + dt.timedelta(days=2)).isoformat())
+                agent.build_time_plan(start_day, use_ai=False)
+                original = next(item for item in agent.plan_blocks_for(start_day) if item["category"] == "study")
+                agent.update_plan_block(original["id"], "accept")
+                agent.update_plan_block(original["id"], "slipped")
+                replanned = agent.build_time_plan(start_day, use_ai=False)
+                current = agent.plan_blocks_for(start_day)
+                self.assertEqual(next(item for item in current if item["id"] == original["id"])["status"], "slipped")
+                self.assertTrue(any(item["source_ref"] == original["source_ref"] and item["start"] != original["start"] for item in replanned["blocks"]))
+
+    def test_calendar_conflicts_mark_accepted_blocks_slipped_and_replan(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            settings_path = root / "config.json"
+            settings_path.write_text(json.dumps({
+                "timezone": "Asia/Singapore", "sleep_start": "23:30", "sleep_end": "07:30",
+                "max_deep_work_hours_per_day": 4.0, "exercise_sessions_per_week": 0,
+                "exercise_duration_mins": 45, "deadline_buffer_hours": 12,
+                "life_admin_horizon_days": 30, "planner_use_ai": False,
+            }))
+            start_day = agent.now().date() + dt.timedelta(days=1)
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"), patch.object(agent, "CONFIG", settings_path):
+                agent.add_task("Prepare slides", "work", 60, (start_day + dt.timedelta(days=3)).isoformat())
+                agent.build_time_plan(start_day, use_ai=False)
+                original = next(item for item in agent.plan_blocks_for(start_day) if item["category"] == "work")
+                agent.update_plan_block(original["id"], "accept")
+                con = agent.db()
+                con.execute("insert into events values(?,?,?,?,?)", (
+                    "new-event", "New meeting", original["start"], original["end"], "ICS"))
+                con.commit()
+                con.close()
+                result = agent.replan_calendar_conflicts(start_day)
+                self.assertEqual(result["slipped"], 1)
+                stored = agent.plan_blocks_for(start_day)
+                self.assertEqual(next(item for item in stored if item["id"] == original["id"])["status"], "slipped")
+                self.assertTrue(any(item["source_ref"] == original["source_ref"] and item["start"] != original["start"] for item in result["blocks"]))
+
+    def test_evaluation_templates_report_no_results_until_labeled(self):
+        root = Path(agent.ROOT) / "evaluation"
+        self.assertEqual(evaluation.evaluate_life_admin(root / "life_admin_labels.csv")["count"], 0)
+        self.assertEqual(evaluation.evaluate_planner(root / "planner_cases.csv")["cases"], 0)
+
+    def test_evaluation_reports_reminder_accuracy_and_planner_constraint_violations(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            life_path = root / "life.csv"
+            with life_path.open("w", newline="", encoding="utf-8") as handle:
+                writer = csv.DictWriter(handle, fieldnames=[
+                    "id", "subject", "body", "expected_reminders", "baseline_reminders", "agent_reminders"])
+                writer.writeheader()
+                writer.writerow({
+                    "id": "sample-1", "subject": "Insurance renewal",
+                    "body": "Renewal due 2026-12-10.", "expected_reminders": "renewal|2026-12-10",
+                    "baseline_reminders": "renewal|2026-12-10", "agent_reminders": "",
+                })
+            metrics = evaluation.evaluate_life_admin(life_path)
+            self.assertEqual(metrics["rule_only"]["true_reminders"], 1)
+            self.assertEqual(metrics["baseline"]["precision"], 1.0)
+
+            planner_path = root / "planner.csv"
+            task = {"id": "task-1", "title": "Write report", "category": "study", "duration_mins": 60,
+                    "deadline": "2026-12-05", "priority": 3}
+            valid = {"task_id": "task-1", "day": "2026-12-01", "start": "2026-12-01T07:30:00+08:00",
+                     "end": "2026-12-01T08:30:00+08:00", "category": "study"}
+            conflicted = {**valid, "start": "2026-12-01T10:00:00+08:00", "end": "2026-12-01T11:00:00+08:00"}
+            with planner_path.open("w", newline="", encoding="utf-8") as handle:
+                writer = csv.DictWriter(handle, fieldnames=[
+                    "id", "day", "tasks_json", "events_json", "sleep_start", "sleep_end",
+                    "max_deep_work_hours", "deadline_buffer_hours", "exercise_sessions_per_week",
+                    "exercise_duration_mins", "timezone", "agent_blocks_json", "baseline_blocks_json"])
+                writer.writeheader()
+                writer.writerow({
+                    "id": "case-1", "day": "2026-12-01", "tasks_json": json.dumps([task]),
+                    "events_json": json.dumps([{"start": "2026-12-01T10:00:00+08:00", "end": "2026-12-01T11:00:00+08:00"}]),
+                    "sleep_start": "23:30", "sleep_end": "07:30", "max_deep_work_hours": 4,
+                    "deadline_buffer_hours": 12, "exercise_sessions_per_week": 1,
+                    "exercise_duration_mins": 45, "timezone": "Asia/Singapore",
+                    "agent_blocks_json": json.dumps([valid]), "baseline_blocks_json": json.dumps([conflicted]),
+                })
+            plan_metrics = evaluation.evaluate_planner(planner_path)
+            self.assertEqual(plan_metrics["agent"]["slot_violations"], 0)
+            self.assertEqual(plan_metrics["baseline"]["slot_violations"], 1)
+            self.assertEqual(plan_metrics["agent"]["skipped_exercise_sessions"], 1)
 
 
 if __name__ == "__main__":

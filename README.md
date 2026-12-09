@@ -51,6 +51,18 @@ The browser consent flow uses a temporary localhost callback and PKCE. The token
 
 For offline data, use `uv run python personal_agent.py import-ics calendar.ics` and `uv run python personal_agent.py import-eml path/to/eml-dir`.
 
+## Life admin and weekly planning
+
+The **Life admin** page combines local reminders with a seven-day study/work/exercise plan. Email from Gmail, QQ Mail, or EML files is checked across subject and body for bill, renewal, appointment, and deadline dates. The reminder horizon is 30 days; dates and senders are suggestions, so open the source snippet before acting. Reminder states (Done, Reopen, and Snooze) are stored in the local SQLite database. EML, Gmail, and QQ PDF attachments are also imported when they are within the PDF size/page limits.
+
+Use **Import PDF** on Life admin or `uv run python personal_agent.py import-pdf path/to/notice.pdf`. Text extraction is local. Image-only PDFs are saved and flagged for manual review/OCR rather than being treated as empty or silently discarded. PDF files are limited to 10 MB and 100 pages. The project declares `pypdf` and `tzdata` so the PDF parser and configured IANA timezone work through `uv sync`, including on Windows.
+
+Add study, work, or exercise tasks, configure sleep hours, the daily deep-work cap, exercise target, and deadline buffer, then select **Generate / re-plan**. The planner accounts for calendar events and sleep; it places work before each deadline buffer, caps daily study/work time, and distributes exercise across the week. Proposals are persisted locally. Accept a block before treating it as committed, mark completed work Done, or mark an accepted block Slipped to trigger replanning. If constraints make a task impossible to schedule, the page reports it rather than moving work into a busy or protected interval. A calendar sync also replans when an existing block conflicts with a newly synced event.
+
+Planner AI is enabled by default when an API key is configured; unchecking **Use AI planner** disables it. The model receives task titles, categories, durations, deadlines, free time slots, and planner limits to rank/allocate proposed blocks. Python validates the response against calendar, sleep, deadline-buffer, and deep-work constraints, then fills remaining valid slots deterministically. If the key is missing or the API is unavailable, the deterministic scheduler is used. **AI extraction of ambiguous notices is separately opt-in** in the settings panel; when enabled, the API receives the relevant source text and candidate dates. Extracted dates must be grounded in a quoted source passage. Neither feature pays bills, books appointments, sends email, or writes to Apple/Google calendars. Overview surfaces urgent reminders and today's plan locally; those new details are not added to the morning-priority API payload.
+
+To run the optional extractor from the command line after enabling it in `data/config.json`, use `uv run python personal_agent.py brief --ai-extract`. Add `--ai` separately if you also want the existing morning-priority API call.
+
 ## Where the AI agent is used
 
 The app loads `API.txt` at startup; `OPENAI_API_KEY` remains an optional fallback when the file is absent. You may also set `OPENAI_MODEL`. On **Update** or daily brief generation, the app gathers calendar events and deadline candidates. It sends the **event titles, dates, and deadline subjects** to the [Responses API](https://platform.openai.com/docs/api-reference/responses). The model chooses one priority from supplied source IDs and suggests a next step. The app validates the chosen ID and displays the original source title; it never lets the model create a calendar event or deadline. An unchanged brief reuses its cached recommendation. If the key is absent or the API fails, the page says so and still shows the rule-generated brief.
@@ -71,18 +83,18 @@ It prints a draft for review; no send endpoint exists. The model is instructed n
 | --- | --- | --- |
 | Scheduled, short-first brief | Local scheduler, glance card, source-grounded AI priority, detail sections | Process must remain running; no push delivery |
 | Calendar and approval | macOS Calendar read-only sync plus ICS import; suggestions only | No confirmed calendar write flow |
-| A Inbox/deadlines | QQ Mail/Gmail/EML import, rule triage, ISO and English month dates, OpenAI reply draft | No PDF extraction; accuracy unmeasured; rule triage is limited |
+| A Inbox/deadlines | QQ Mail/Gmail/EML import, rule triage, PDF attachment extraction, ISO/slash/English/Chinese dates, OpenAI reply draft | Accuracy unmeasured; rule triage is limited |
 | B News/social digest | Configurable RSS, duplicate title suppression, recency label, useful/skip feedback | Newsletter/YouTube transcript parsing and cross-source semantic deduplication incomplete |
 | C AI learning radar | arXiv AI/CL feeds and interest-ranked reading path | Model/tool and leaderboard sources incomplete |
-| E Life admin | Renewal/bill reminders detected in mail with source | No real-notice validation or reminder delivery |
+| D/E Planner & life admin | Local reminders from mail/PDF with persistent actions; weekly time-block proposals, deterministic constraints, optional AI planner/extractor, slippage replanning | No push reminders; no real-notice validation; held-out evaluation still needed |
 
-The Schedule / D time-planner module has been removed from scope. A and B remain implemented; the team should choose C or E as the third primary module after deciding which can be developed and evaluated more deeply. Report missing capabilities honestly.
+The planner does not make calendar changes or perform external transactions. AI extraction is opt-in; planner AI can be disabled from settings.
 
 ## Evaluation to complete with your team's data
 
 Create a held-out set before tuning: at least 50 real emails/notices for A and five days of top-five user ratings for B. Redact personal information in shared reports. Compare the same inputs and prompt with plain ChatGPT or Claude. Report A triage accuracy, deadline recall/precision, misses and invented deadlines separately, and B top-five ratings and missed important stories. For the chosen third primary module, report C relevance and reading-path quality or E correct, missed, and false reminders.
 
-Fill the CSVs under `evaluation/` with held-out labels and paired baseline results. Then run `uv run python evaluate.py`. Empty templates produce no claimed scores. Add a separate held-out evaluation for whichever of C or E becomes the third primary module.
+Fill the CSVs under `evaluation/` with held-out labels, planner cases, and paired baseline results. In `life_admin_labels.csv`, encode each expected/predicted reminder as `category|YYYY-MM-DD`, with multiple reminders separated by semicolons. In `planner_cases.csv`, provide JSON arrays for tasks, calendar events, and recorded agent/baseline blocks; each block should identify its `task_id`. Then run `uv run python evaluate.py`. The runner reports life-admin reminder precision/recall and planner constraint violations for recorded agent/baseline plans. Empty templates produce no claimed scores. Do not enter real personal data into a shared repository; redact PII before adding any examples.
 
 `Evaluation.pdf` must explain sampling, baseline setup, per-category results, and **at least 10 individually analysed failure cases**. Do not claim results until the real evaluation is run. Keep a separate development set; if you tune on a set, report a held-out result too.
 

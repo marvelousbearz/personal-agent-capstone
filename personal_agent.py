@@ -10,6 +10,7 @@ import email.utils
 import hashlib
 import html
 import imaplib
+import io
 import json
 import os
 import re
@@ -26,6 +27,7 @@ import urllib.request
 import webbrowser
 import xml.etree.ElementTree as ET
 from email import policy
+from email.parser import BytesParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -104,11 +106,15 @@ def db():
     create table if not exists events(id text primary key,title text,start text,end text,source text);
     create table if not exists calendar_syncs(month text primary key,synced_at text not null);
     create table if not exists mail(id text primary key,sender text,subject text,body text,received text,source text);
+    create table if not exists pdf_imports(mail_id text primary key,filename text not null,page_count integer not null,scan_required integer not null check(scan_required in (0,1)));
     create table if not exists stories(id text primary key,title text,url text,published text,source text,summary text,kind text);
     create table if not exists feedback(id text primary key,choice text,at text);
     create table if not exists briefs(day text primary key,body text,created text);
     create table if not exists proposals(id text primary key,kind text,payload text,status text);
     create table if not exists reminder_states(reminder_id text primary key,status text not null check(status in ('open','done','snoozed')),snoozed_until text,updated_at text not null);
+    create table if not exists reminder_extractions(mail_id text primary key,source_hash text not null,category text not null,title text not null,due_date text,amount text,confidence real,evidence_quote text,updated_at text not null);
+    create table if not exists tasks(id text primary key,title text not null,category text not null,duration_mins integer not null,deadline text,priority integer not null default 3,status text not null default 'open');
+    create table if not exists plan_blocks(id text primary key,day text not null,start text not null,end text not null,category text not null,title text not null,source_ref text,rationale text,status text not null default 'proposed');
     create table if not exists tarot_readings(day text primary key,card_id text not null,reading text not null,created text not null);
     create table if not exists pet(id integer primary key check(id=1),species text not null,name text not null,adopted_at text not null);
     create table if not exists pet_messages(id integer primary key autoincrement,role text not null,body text not null,created_at text not null);
@@ -213,6 +219,7 @@ def mail_body(payload):
 
 def sync_gmail():
     con = db(); nmail = 0
+    pdf_attachments = []
     ids = google_get("gmail/v1/users/me/messages", {"maxResults": 100, "q": "newer_than:30d"}).get("messages", [])
     for item in ids:
         msg = google_get(f"gmail/v1/users/me/messages/{item['id']}", {"format": "full"})
@@ -220,9 +227,56 @@ def sync_gmail():
         body = mail_body(msg.get("payload", {})) or msg.get("snippet", "")
         received = dt.datetime.fromtimestamp(int(msg["internalDate"])/1000, dt.timezone.utc).isoformat()
         con.execute("insert or replace into mail values(?,?,?,?,?,?)", (item["id"], heads.get("from", ""), heads.get("subject", ""), body[:20000], received, "Gmail")); nmail += 1
+        for attachment in gmail_pdf_attachments(msg.get("payload", {})):
+            check_gmail_pdf_size(attachment["size"], attachment["filename"])
+            if attachment.get("data"):
+                raw = base64.urlsafe_b64decode(attachment["data"] + "=" * (-len(attachment["data"]) % 4))
+            else:
+                if not attachment["attachment_id"]:
+                    raise ValueError(f"Gmail returned no download data for PDF attachment {attachment['filename']!r}.")
+                details = google_get(
+                    f"gmail/v1/users/me/messages/{item['id']}/attachments/{attachment['attachment_id']}")
+                check_gmail_pdf_size(details.get("size", 0), attachment["filename"])
+                encoded = details.get("data", "")
+                raw = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
+            pdf_attachments.append((
+                raw, attachment["filename"], heads.get("from", ""), received,
+                f"gmail:{item['id']}:{attachment['attachment_id'] or attachment['filename']}",
+            ))
     con.execute("delete from mail where source='demo'")
     con.commit(); con.close()
+    for raw, filename, sender, received, source_ref in pdf_attachments:
+        import_pdf_bytes(raw, filename, "Gmail", sender, received, source_ref)
     return f"Synced {nmail} recent emails (read-only)."
+
+
+def gmail_pdf_attachments(payload):
+    if not isinstance(payload, dict):
+        return []
+    attachments = []
+    filename = payload.get("filename", "")
+    if isinstance(filename, str) and filename.lower().endswith(".pdf"):
+        body = payload.get("body", {})
+        attachments.append({
+            "filename": filename,
+            "attachment_id": body.get("attachmentId", ""),
+            "data": body.get("data", ""),
+            "size": body.get("size", 0),
+        })
+    for part in payload.get("parts", []):
+        attachments.extend(gmail_pdf_attachments(part))
+    return attachments
+
+
+def check_gmail_pdf_size(size, filename):
+    try:
+        size = int(size or 0)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Gmail returned an invalid size for PDF attachment {filename!r}.") from exc
+    if size < 0:
+        raise ValueError(f"Gmail returned an invalid size for PDF attachment {filename!r}.")
+    if size > 10_000_000:
+        raise ValueError(f"Gmail PDF attachment {filename!r} exceeds the 10 MB import limit.")
 
 
 def qq_connection():
@@ -246,6 +300,7 @@ def sync_qq_mail(address, authorization_code=""):
         raise ValueError("The QQ Mail authorization code should contain 16 letters or numbers.")
     since = now() - dt.timedelta(days=30)
     rows = []
+    pdf_attachments = []
     client = None
     try:
         client = imaplib.IMAP4_SSL("imap.qq.com", 993, ssl_context=ssl.create_default_context(), timeout=20)
@@ -289,6 +344,14 @@ def sync_qq_mail(address, authorization_code=""):
             mid = hashlib.sha256((address + "|" + uid.decode()).encode()).hexdigest()
             rows.append(("qq:" + mid, str(msg.get("From", ""))[:500], str(msg.get("Subject", "(No subject)"))[:1000],
                          content[:20000], received.isoformat(), "QQ Mail"))
+            for part in msg.iter_attachments():
+                filename = part.get_filename() or ""
+                if filename.lower().endswith(".pdf"):
+                    pdf_attachments.append((
+                        part.get_payload(decode=True) or b"", filename,
+                        str(msg.get("From", ""))[:500], received.isoformat(),
+                        f"qq:{mid}:{filename}",
+                    ))
     except (OSError, TimeoutError) as exc:
         raise RuntimeError("Could not reach QQ Mail. Check the network and try again.") from exc
     finally:
@@ -305,6 +368,8 @@ def sync_qq_mail(address, authorization_code=""):
             con.executemany("insert into mail values(?,?,?,?,?,?)", rows)
     finally:
         con.close()
+    for raw, filename, sender, received, source_ref in pdf_attachments:
+        import_pdf_bytes(raw, filename, "QQ Mail", sender, received, source_ref)
     DATA.mkdir(mode=0o700, exist_ok=True); DATA.chmod(0o700)
     with os.fdopen(os.open(QQ_AUTH, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as handle:
         json.dump({"email": address, "authorization_code": code}, handle)
@@ -384,13 +449,72 @@ def import_ics(path):
 def import_eml(path):
     paths = list(Path(path).glob("*.eml")) if Path(path).is_dir() else [Path(path)]
     con = db()
+    pdf_attachments = []
     for file in paths:
         msg = email.message_from_bytes(file.read_bytes(), policy=policy.default)
         body = msg.get_body(preferencelist=("plain",))
         content = body.get_content() if body else ""
         mid = msg.get("Message-ID") or hashlib.sha256(file.read_bytes()).hexdigest()
         con.execute("insert or replace into mail values(?,?,?,?,?,?)", (mid, str(msg.get("From", "")), str(msg.get("Subject", "")), content[:20000], str(msg.get("Date", now().isoformat())), "EML"))
-    con.commit(); con.close(); return len(paths)
+        for part in msg.iter_attachments():
+            filename = part.get_filename() or ""
+            if filename.lower().endswith(".pdf"):
+                pdf_attachments.append((
+                    part.get_payload(decode=True) or b"", filename,
+                    str(msg.get("From", "")), str(msg.get("Date", now().isoformat())),
+                    f"eml:{mid}:{filename}",
+                ))
+    con.commit(); con.close()
+    for raw, filename, sender, received, source_ref in pdf_attachments:
+        import_pdf_bytes(raw, filename, "EML", sender, received, source_ref)
+    return len(paths)
+
+
+def import_pdf_bytes(content, filename, source="PDF", sender="", received=None, source_ref=""):
+    if not filename.lower().endswith(".pdf"):
+        raise ValueError("Choose a PDF file.")
+    if not content or len(content) > 10_000_000:
+        raise ValueError("PDF files must be between 1 byte and 10 MB.")
+    try:
+        from pypdf import PdfReader
+        from pypdf.errors import PdfReadError
+    except ImportError as exc:
+        raise RuntimeError("PDF import requires pypdf. Install the project dependencies and retry.") from exc
+    try:
+        reader = PdfReader(io.BytesIO(content), strict=False)
+        if reader.is_encrypted:
+            raise ValueError("Encrypted PDFs cannot be imported.")
+        if len(reader.pages) > 100:
+            raise ValueError("PDFs are limited to 100 pages.")
+        extracted = "\n".join((page.extract_text() or "") for page in reader.pages).strip()
+    except (ValueError, OSError, PdfReadError) as exc:
+        raise ValueError(f"Could not read PDF: {exc}") from exc
+    scan_required = not extracted
+    source_label = f"[PDF imported from {source}]\n"
+    scan_label = "[scan_required: this PDF has no selectable text; manual review or OCR is required.]\n" if scan_required else ""
+    body = source_label + scan_label + ("" if scan_required else extracted[:20000])
+    digest = hashlib.sha256(content).hexdigest()
+    mail_id = "pdf:" + hashlib.sha256(f"{source_ref}\0{digest}".encode()).hexdigest()
+    con = db()
+    try:
+        with con:
+            con.execute(
+                "insert or replace into mail values(?,?,?,?,?,?)",
+                (mail_id, sender or filename[:500], filename[:1000], body,
+                 received or now().isoformat(), "PDF"))
+            con.execute(
+                "insert or replace into pdf_imports values(?,?,?,?)",
+                (mail_id, filename[:1000], len(reader.pages), int(scan_required)))
+    finally:
+        con.close()
+    return {"id": mail_id, "pages": len(reader.pages), "scan_required": scan_required, "filename": filename}
+
+
+def import_pdf(path):
+    file = Path(path)
+    if not file.is_file():
+        raise ValueError("PDF path must point to a file.")
+    return import_pdf_bytes(file.read_bytes(), file.name, source_ref=str(file.resolve()))
 
 
 def parse_notice_dates(text):
@@ -524,12 +648,13 @@ def extract_admin_with_ai(row, analysis):
         "type": "object",
         "properties": {
             "category": {"type": "string", "enum": ["bill", "renewal", "appointment", "none"]},
+            "title": {"type": "string"},
             "due_date": {"type": "string"},
             "amount": {"type": "string"},
             "confidence": {"type": "number"},
             "evidence_quote": {"type": "string"},
         },
-        "required": ["category", "due_date", "amount", "confidence", "evidence_quote"],
+        "required": ["category", "title", "due_date", "amount", "confidence", "evidence_quote"],
         "additionalProperties": False,
     }
     payload = {
@@ -558,6 +683,7 @@ def extract_admin_with_ai(row, analysis):
     if not isinstance(result, dict):
         raise ValueError("Invalid life-admin extraction")
     category = result.get("category")
+    title = result.get("title")
     due_date = result.get("due_date")
     evidence = result.get("evidence_quote")
     amount = result.get("amount")
@@ -565,9 +691,9 @@ def extract_admin_with_ai(row, analysis):
     if category not in ("bill", "renewal", "appointment", "none"):
         raise ValueError("Invalid life-admin category")
     if category == "none":
-        if due_date or evidence:
+        if title or due_date or amount or evidence:
             raise ValueError("Non-actionable extraction included reminder evidence")
-        return None
+        return {"category": "none"}
     try:
         chosen = dt.date.fromisoformat(due_date)
     except (TypeError, ValueError) as exc:
@@ -582,10 +708,15 @@ def extract_admin_with_ai(row, analysis):
     }
     if chosen not in evidence_dates:
         raise ValueError("AI date is not present in its evidence quote")
-    if not isinstance(amount, str) or not isinstance(confidence, (int, float)) or not 0 <= confidence <= 1:
+    if (not isinstance(amount, str) or (amount and amount not in source)
+            or isinstance(confidence, bool) or not isinstance(confidence, (int, float))
+            or not 0 <= confidence <= 1):
         raise ValueError("Invalid life-admin extraction fields")
+    if not isinstance(title, str) or not title.strip() or len(title) > 160:
+        raise ValueError("Invalid extracted reminder title")
     return {
         "category": category,
+        "title": title.strip(),
         "due_date": chosen,
         "amount": amount[:80],
         "confidence": float(confidence),
@@ -604,11 +735,8 @@ def set_reminder_state(reminder_identifier, action, day=None):
         target = None
         for mail in mails:
             analysis = mail_analysis(mail)
-            category = life_admin_category(mail)
-            if not category:
-                continue
-            for candidate in analysis["dates"]:
-                if reminder_id(mail["id"], candidate, category) == reminder_identifier:
+            for candidate in analysis["possible_dates"]:
+                if reminder_id(mail["id"], candidate) == reminder_identifier:
                     target = mail, candidate
                     break
             if target:
@@ -621,8 +749,9 @@ def set_reminder_state(reminder_identifier, action, day=None):
         if action == "done":
             status = "done"
         elif action in ("snooze_3d", "snooze_before_due"):
-            snooze_date = day + dt.timedelta(days=3) if action == "snooze_3d" else due_date - dt.timedelta(days=1)
-            snoozed_until = min(snooze_date, due_date).isoformat()
+            snooze_date = day + dt.timedelta(days=3) if action == "snooze_3d" else max(
+                day + dt.timedelta(days=1), due_date - dt.timedelta(days=1))
+            snoozed_until = snooze_date.isoformat()
             status = "snoozed"
         with con:
             con.execute(
@@ -630,6 +759,673 @@ def set_reminder_state(reminder_identifier, action, day=None):
                 (reminder_identifier, status, snoozed_until, now().isoformat()))
     finally:
         con.close()
+
+
+def parse_clock(value):
+    if not isinstance(value, str) or not re.fullmatch(r"\d{2}:\d{2}", value):
+        raise ValueError("Times must use HH:MM format.")
+    try:
+        parsed = dt.time.fromisoformat(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Times must use HH:MM format.") from exc
+    if parsed.second or parsed.microsecond:
+        raise ValueError("Times must use HH:MM format.")
+    return parsed
+
+
+def save_planner_settings(values):
+    current = json.loads(CONFIG.read_text()) if CONFIG.exists() else {}
+    def enabled(name, default):
+        value = values.get(name, default)
+        if isinstance(value, bool):
+            return value
+        if value in ("true", "1", "on"):
+            return True
+        if value in ("false", "0", "off"):
+            return False
+        raise ValueError(f"{name} must be true or false.")
+    settings = {
+        "sleep_start": values.get("sleep_start", current.get("sleep_start", "23:30")),
+        "sleep_end": values.get("sleep_end", current.get("sleep_end", "07:30")),
+        "planner_use_ai": enabled("planner_use_ai", current.get("planner_use_ai", True)),
+        "life_admin_use_ai": enabled("life_admin_use_ai", current.get("life_admin_use_ai", False)),
+    }
+    parse_clock(settings["sleep_start"])
+    parse_clock(settings["sleep_end"])
+    if settings["sleep_start"] == settings["sleep_end"]:
+        raise ValueError("Sleep start and end must differ.")
+    for key, default, low, high, cast in (
+        ("max_deep_work_hours_per_day", 4.0, 0.5, 12.0, float),
+        ("exercise_sessions_per_week", 3, 0, 7, int),
+        ("exercise_duration_mins", 45, 15, 180, int),
+        ("deadline_buffer_hours", 12, 0, 72, int),
+        ("life_admin_horizon_days", 30, 1, 365, int),
+    ):
+        raw = values.get(key, current.get(key, default))
+        try:
+            number = cast(raw)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{key} must be a valid number.") from exc
+        if not low <= number <= high:
+            raise ValueError(f"{key} must be between {low} and {high}.")
+        settings[key] = number
+    current.update(settings)
+    DATA.mkdir(mode=0o700, exist_ok=True)
+    temporary = CONFIG.with_suffix(".tmp")
+    temporary.write_text(json.dumps(current, ensure_ascii=False, indent=2) + "\n")
+    temporary.replace(CONFIG)
+
+
+def add_task(title, category, duration_mins, deadline="", priority=3):
+    title = title.strip()
+    if not title or len(title) > 160:
+        raise ValueError("Enter a task title up to 160 characters.")
+    if category not in ("study", "work", "exercise"):
+        raise ValueError("Choose study, work, or exercise.")
+    try:
+        duration_mins = int(duration_mins)
+        priority = int(priority)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Task duration and priority must be numbers.") from exc
+    if not 15 <= duration_mins <= 480 or not 1 <= priority <= 5:
+        raise ValueError("Duration must be 15–480 minutes and priority 1–5.")
+    if deadline:
+        try:
+            parsed_deadline = dt.date.fromisoformat(deadline)
+        except ValueError as exc:
+            raise ValueError("Deadline must be YYYY-MM-DD.") from exc
+        if parsed_deadline.isoformat() != deadline:
+            raise ValueError("Deadline must be YYYY-MM-DD.")
+    task_id = secrets.token_hex(12)
+    con = db()
+    try:
+        with con:
+            con.execute(
+                "insert into tasks(id,title,category,duration_mins,deadline,priority,status) values(?,?,?,?,?,?,'open')",
+                (task_id, title, category, duration_mins, deadline or None, priority))
+    finally:
+        con.close()
+    return task_id
+
+
+def compute_free_slots(start_day, events, days=7, sleep_start="23:30", sleep_end="07:30", current_time=None):
+    start_clock, end_clock = parse_clock(sleep_start), parse_clock(sleep_end)
+    if start_clock == end_clock:
+        raise ValueError("Sleep start and end must differ.")
+    timezone = ZoneInfo(config()["timezone"])
+    current_time = iso(current_time or now())
+    slots = []
+    for offset in range(days):
+        day = start_day + dt.timedelta(days=offset)
+        midnight = dt.datetime.combine(day, dt.time.min, timezone)
+        next_midnight = midnight + dt.timedelta(days=1)
+        if start_clock > end_clock:
+            awake = [(
+                dt.datetime.combine(day, end_clock, timezone),
+                dt.datetime.combine(day, start_clock, timezone),
+            )]
+        else:
+            awake = [
+                (midnight, dt.datetime.combine(day, start_clock, timezone)),
+                (dt.datetime.combine(day, end_clock, timezone), next_midnight),
+            ]
+        busy = []
+        for event in events:
+            event_start, event_end = iso(event["start"]), iso(event["end"])
+            if event_start < next_midnight and event_end > midnight:
+                busy.append((max(event_start, midnight), min(event_end, next_midnight)))
+        for block_start, block_end in busy:
+            next_awake = []
+            for free_start, free_end in awake:
+                if block_end <= free_start or block_start >= free_end:
+                    next_awake.append((free_start, free_end))
+                else:
+                    if free_start < block_start:
+                        next_awake.append((free_start, block_start))
+                    if block_end < free_end:
+                        next_awake.append((block_end, free_end))
+            awake = next_awake
+        for free_start, free_end in awake:
+            if day == current_time.date():
+                free_start = max(free_start, current_time)
+            if free_end > free_start:
+                slots.append({
+                    "day": day.isoformat(),
+                    "start": free_start.isoformat(),
+                    "end": free_end.isoformat(),
+                })
+    return slots
+
+
+def validate_and_repair_plan(proposed, tasks, free_slots, constraints):
+    tasks_by_id = {task["id"]: task for task in tasks}
+    accepted = []
+    seen = set()
+    work_minutes = {}
+    exercise_days = set(constraints.get("existing_exercise_days", []))
+    free_by_day = {}
+    for slot in free_slots:
+        free_by_day.setdefault(slot["day"], []).append((iso(slot["start"]), iso(slot["end"])))
+    for block in proposed:
+        if not isinstance(block, dict):
+            continue
+        task = tasks_by_id.get(block.get("task_id"))
+        if task is None or task["id"] in seen:
+            continue
+        try:
+            day = dt.date.fromisoformat(block["day"])
+            start, end = iso(block["start"]), iso(block["end"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if day.isoformat() != block["day"] or start.date() != day or end.date() != day or end <= start:
+            continue
+        if (end - start).total_seconds() != task["duration_mins"] * 60:
+            continue
+        if not any(start >= slot_start and end <= slot_end for slot_start, slot_end in free_by_day.get(block["day"], [])):
+            continue
+        if task.get("deadline"):
+            cutoff = dt.datetime.combine(
+                dt.date.fromisoformat(task["deadline"]), dt.time.min, start.tzinfo
+            ) - dt.timedelta(hours=constraints["deadline_buffer_hours"])
+            if end > cutoff:
+                continue
+        if task["category"] == "exercise":
+            preferred_day = task.get("preferred_day")
+            if preferred_day and block["day"] != preferred_day:
+                continue
+            if day in exercise_days:
+                continue
+        deep_work = task["category"] in ("study", "work")
+        used = work_minutes.get(block["day"], constraints.get("existing_deep_work_minutes", {}).get(block["day"], 0))
+        if deep_work and used + task["duration_mins"] > constraints["max_deep_work_minutes"]:
+            continue
+        if any(start < iso(item["end"]) and end > iso(item["start"]) for item in accepted if item["day"] == block["day"]):
+            continue
+        accepted.append({
+            "day": block["day"], "start": start.isoformat(), "end": end.isoformat(),
+            "category": task["category"], "title": task["title"], "source_ref": task.get("source_ref", task["id"]),
+            "rationale": str(block.get("rationale", ""))[:240], "task_id": task["id"],
+        })
+        seen.add(task["id"])
+        if task["category"] == "exercise":
+            exercise_days.add(day)
+        if deep_work:
+            work_minutes[block["day"]] = used + task["duration_mins"]
+    return accepted
+
+
+def subtract_planned_slots(free_slots, blocks):
+    result = []
+    for slot in free_slots:
+        intervals = [(iso(slot["start"]), iso(slot["end"]))]
+        for block in blocks:
+            if block["day"] != slot["day"]:
+                continue
+            block_start, block_end = iso(block["start"]), iso(block["end"])
+            updated = []
+            for start, end in intervals:
+                if block_end <= start or block_start >= end:
+                    updated.append((start, end))
+                else:
+                    if start < block_start:
+                        updated.append((start, block_start))
+                    if block_end < end:
+                        updated.append((block_end, end))
+            intervals = updated
+        result.extend({"day": slot["day"], "start": start.isoformat(), "end": end.isoformat()} for start, end in intervals if end > start)
+    return result
+
+
+def plan_with_ai(tasks, free_slots, constraints):
+    schema = {
+        "type": "object",
+        "properties": {
+            "blocks": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "task_id": {"type": "string"}, "day": {"type": "string"},
+                        "start": {"type": "string"}, "end": {"type": "string"},
+                        "category": {"type": "string"}, "title": {"type": "string"},
+                        "rationale": {"type": "string"},
+                    },
+                    "required": ["task_id", "day", "start", "end", "category", "title", "rationale"],
+                    "additionalProperties": False,
+                },
+            }
+        },
+        "required": ["blocks"],
+        "additionalProperties": False,
+    }
+    model_tasks = []
+    for task in tasks:
+        entry = {
+            key: task[key] for key in ("id", "category", "duration_mins", "deadline", "priority")
+            if key in task
+        }
+        source_ref = task.get("source_ref", "")
+        entry["title"] = "Personal admin reminder" if source_ref.startswith(("reminder:", "deadline:")) else task["title"]
+        if task.get("preferred_day"):
+            entry["preferred_day"] = task["preferred_day"]
+        model_tasks.append(entry)
+    payload = {
+        "model": os.environ.get("OPENAI_MODEL", "gpt-6.2-sol"),
+        "instructions": (
+            "Assign tasks to the exact supplied free slots. Do not invent, split, or change task IDs, "
+            "dates, durations, categories, or slot boundaries. Keep each block wholly inside one free slot. "
+            "Respect deadlines and deep-work limits. Prioritize urgent/high-priority tasks and distribute "
+            "exercise across the week. Give a brief rationale. Return only schema-conforming JSON."
+        ),
+        "input": json.dumps({"tasks": model_tasks, "free_slots": free_slots, "constraints": constraints}, ensure_ascii=False),
+        "text": {"format": {"type": "json_schema", "name": "time_plan", "strict": True, "schema": schema}},
+    }
+    result = json.loads(openai_text(payload))
+    if not isinstance(result, dict) or not isinstance(result.get("blocks"), list):
+        raise ValueError("AI returned an invalid time plan.")
+    return result["blocks"]
+
+
+def deterministic_plan(tasks, free_slots, constraints):
+    result = []
+    work_minutes = dict(constraints.get("existing_deep_work_minutes", {}))
+    ordered = sorted(
+        tasks,
+        key=lambda task: (task.get("deadline") or "9999-12-31", -task.get("priority", 3), task["id"]),
+    )
+    remaining = list(free_slots)
+    for task in ordered:
+        allocated = False
+        task_slots = remaining
+        preferred_day = task.get("preferred_day")
+        if preferred_day:
+            task_slots = sorted(remaining, key=lambda slot: slot["day"] != preferred_day)
+        for slot in task_slots:
+            if task.get("category") == "exercise" and slot["day"] in constraints.get("existing_exercise_days", []):
+                continue
+            start, end = iso(slot["start"]), iso(slot["end"])
+            if task.get("deadline"):
+                cutoff = dt.datetime.combine(
+                    dt.date.fromisoformat(task["deadline"]), dt.time.min, start.tzinfo
+                ) - dt.timedelta(hours=constraints["deadline_buffer_hours"])
+                end = min(end, cutoff)
+            duration = dt.timedelta(minutes=task["duration_mins"])
+            deep_work = task["category"] in ("study", "work")
+            used = work_minutes.get(slot["day"], 0)
+            if deep_work:
+                cap = constraints["max_deep_work_minutes"]
+                if used + task["duration_mins"] > cap:
+                    continue
+            if end - start < duration:
+                continue
+            block_end = start + duration
+            block = {
+                "day": slot["day"], "start": start.isoformat(), "end": block_end.isoformat(),
+                "category": task["category"], "title": task["title"],
+                "source_ref": task.get("source_ref", task["id"]),
+                "rationale": "Scheduled in the earliest available slot before its deadline.",
+                "task_id": task["id"],
+            }
+            result.append(block)
+            if task["category"] == "exercise":
+                constraints.setdefault("existing_exercise_days", []).append(slot["day"])
+            if deep_work:
+                work_minutes[slot["day"]] = used + task["duration_mins"]
+            remaining = subtract_planned_slots(remaining, [block])
+            allocated = True
+            break
+        if not allocated:
+            continue
+    return result
+
+
+def build_time_plan(day=None, use_ai=None):
+    day = day or now().date()
+    settings = config()
+    week_end = day + dt.timedelta(days=6)
+    try:
+        max_deep_work = float(settings.get("max_deep_work_hours_per_day", 4.0))
+        exercise_target = int(settings.get("exercise_sessions_per_week", 3))
+        exercise_duration = int(settings.get("exercise_duration_mins", 45))
+        deadline_buffer = int(settings.get("deadline_buffer_hours", 12))
+        horizon = int(settings.get("life_admin_horizon_days", 30))
+        if not 0 <= exercise_target <= 7 or not 15 <= exercise_duration <= 180 or not 0 <= deadline_buffer <= 72:
+            raise ValueError
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Invalid time planner limits in config.json.") from exc
+    if not 0.5 <= max_deep_work <= 12 or not 1 <= horizon <= 365:
+        raise ValueError("Invalid time planner limits in config.json.")
+    constraints = {
+        "max_deep_work_minutes": int(max_deep_work * 60),
+        "max_deep_work_hours_per_day": max_deep_work,
+        "deadline_buffer_hours": deadline_buffer,
+        "exercise_sessions_per_week": exercise_target,
+        "exercise_duration_mins": exercise_duration,
+    }
+    con = db()
+    try:
+        stored = [dict(row) for row in con.execute("select * from plan_blocks where day between ? and ?", (day.isoformat(), week_end.isoformat()))]
+        accepted = [item for item in stored if item["status"] == "accepted"]
+        slipped = [
+            item for item in stored
+            if item["status"] == "slipped" and iso(item["end"]) > now()
+        ]
+        counted = [item for item in stored if item["status"] in ("accepted", "done")]
+        accepted_work = {}
+        accepted_exercise = 0
+        accepted_exercise_days = []
+        for block in counted:
+            if block["category"] in ("study", "work"):
+                accepted_work[block["day"]] = accepted_work.get(block["day"], 0) + int(
+                    (iso(block["end"]) - iso(block["start"])).total_seconds() // 60)
+            if block["category"] == "exercise":
+                accepted_exercise += 1
+                accepted_exercise_days.append(block["day"])
+        constraints["existing_deep_work_minutes"] = accepted_work
+        constraints["existing_exercise_days"] = accepted_exercise_days
+        events = [dict(row) for row in con.execute("select start,end,title from events")]
+        events.extend({"start": item["start"], "end": item["end"], "title": item["title"]} for item in accepted)
+        events.extend({"start": item["start"], "end": item["end"], "title": item["title"]} for item in slipped)
+        free_slots = compute_free_slots(
+            day, events, sleep_start=settings.get("sleep_start", "23:30"),
+            sleep_end=settings.get("sleep_end", "07:30"))
+        done_refs = {
+            row["source_ref"] for row in con.execute(
+                "select source_ref from plan_blocks where status in ('accepted','done') and source_ref is not null")
+        }
+        tasks = [
+            dict(row) for row in con.execute("select * from tasks where status='open'")
+            if row["id"] not in done_refs
+        ]
+        mails = [dict(row) for row in con.execute("select * from mail")]
+        for mail in mails:
+            category = life_admin_category(mail)
+            analysis = mail_analysis(mail)
+            extraction = con.execute(
+                "select * from reminder_extractions where mail_id=?", (mail["id"],)).fetchone()
+            source_hash = hashlib.sha256((mail["subject"] + "\0" + mail["body"]).encode()).hexdigest()
+            if (settings.get("life_admin_use_ai") is True and extraction
+                    and extraction["source_hash"] == source_hash):
+                if extraction["category"] == "none":
+                    continue
+                category = extraction["category"]
+                dates = [dt.date.fromisoformat(extraction["due_date"])] if extraction["due_date"] else []
+                task_title = extraction["title"]
+            else:
+                dates = analysis["dates"]
+                task_title = mail["subject"] or "Review email notice"
+            if not dates and not category:
+                continue
+            for due_date in dates:
+                if not day - dt.timedelta(days=30) <= due_date <= min(week_end, day + dt.timedelta(days=horizon)):
+                    continue
+                rid = reminder_id(mail["id"], due_date)
+                state = con.execute("select status,snoozed_until from reminder_states where reminder_id=?", (rid,)).fetchone()
+                if state and state["status"] == "done":
+                    continue
+                if (state and state["status"] == "snoozed" and state["snoozed_until"]
+                        and state["snoozed_until"] > day.isoformat()):
+                    continue
+                source_ref = f"reminder:{rid}" if category else f"deadline:{mail['id']}:{due_date.isoformat()}"
+                if source_ref in done_refs:
+                    continue
+                task_id = "auto-" + hashlib.sha256(source_ref.encode()).hexdigest()[:20]
+                tasks.append({
+                    "id": task_id, "title": task_title,
+                    "category": "work", "duration_mins": 30 if category == "bill" else 45,
+                    "deadline": due_date.isoformat(), "priority": 5 if due_date <= day + dt.timedelta(days=2) else 3,
+                    "source_ref": source_ref,
+                })
+        exercise_days = [
+            (day + dt.timedelta(days=round(index * 6 / max(1, exercise_target - accepted_exercise - 1))))
+            for index in range(max(0, exercise_target - accepted_exercise))
+        ]
+        for index, exercise_day in enumerate(exercise_days):
+            task_id = f"exercise:{day.isoformat()}:{index + 1}"
+            tasks.append({
+                "id": task_id, "title": "Exercise", "category": "exercise",
+                "duration_mins": exercise_duration, "deadline": week_end.isoformat(),
+                "preferred_day": exercise_day.isoformat(),
+                "priority": 2, "source_ref": task_id,
+            })
+        seen_refs = set()
+        unique_tasks = []
+        for task in tasks:
+            ref = task.get("source_ref", task["id"])
+            if ref not in seen_refs:
+                seen_refs.add(ref)
+                unique_tasks.append(task)
+        tasks = unique_tasks
+        con.execute(
+            "delete from plan_blocks where day between ? and ? and status='proposed'",
+            (day.isoformat(), week_end.isoformat()))
+        con.commit()
+    finally:
+        con.close()
+
+    use_ai = settings.get("planner_use_ai", True) if use_ai is None else use_ai
+    if not isinstance(use_ai, bool):
+        raise ValueError("planner_use_ai must be true or false.")
+    warning = ""
+    proposed = []
+    if use_ai and os.environ.get("OPENAI_API_KEY") and tasks:
+        try:
+            proposed = plan_with_ai(tasks, free_slots, constraints)
+        except (OSError, ValueError, KeyError, TypeError, urllib.error.HTTPError):
+            warning = "AI planner unavailable; used deterministic scheduling."
+    accepted_ai = validate_and_repair_plan(proposed, tasks, free_slots, constraints)
+    remaining_tasks = [task for task in tasks if task["id"] not in {block["task_id"] for block in accepted_ai}]
+    remaining_slots = subtract_planned_slots(free_slots, accepted_ai)
+    repaired_constraints = dict(constraints)
+    repaired_work = dict(constraints["existing_deep_work_minutes"])
+    repaired_exercise_days = list(constraints["existing_exercise_days"])
+    for block in accepted_ai:
+        if block["category"] in ("study", "work"):
+            repaired_work[block["day"]] = repaired_work.get(block["day"], 0) + int(
+                (iso(block["end"]) - iso(block["start"])).total_seconds() // 60)
+        if block["category"] == "exercise":
+            repaired_exercise_days.append(block["day"])
+    repaired_constraints["existing_deep_work_minutes"] = repaired_work
+    repaired_constraints["existing_exercise_days"] = repaired_exercise_days
+    repaired = deterministic_plan(remaining_tasks, remaining_slots, repaired_constraints)
+    blocks = accepted_ai + repaired
+    if use_ai and not os.environ.get("OPENAI_API_KEY"):
+        warning = "API key unavailable; used deterministic scheduling."
+    planned_task_ids = {block["task_id"] for block in blocks}
+    unplanned = [task for task in tasks if task["id"] not in planned_task_ids]
+    con = db()
+    try:
+        with con:
+            for block in blocks:
+                block_id = hashlib.sha256(
+                    f"{block['source_ref']}\0{block['day']}\0{block['start']}".encode()
+                ).hexdigest()
+                con.execute(
+                    "insert or replace into plan_blocks values(?,?,?,?,?,?,?,?,?)",
+                    (block_id, block["day"], block["start"], block["end"], block["category"],
+                     block["title"], block["source_ref"], block["rationale"], "proposed"))
+    finally:
+        con.close()
+    return {"blocks": blocks, "unplanned": unplanned, "warning": warning}
+
+
+def plan_blocks_for(start_day, days=7):
+    end_day = start_day + dt.timedelta(days=days - 1)
+    con = db()
+    try:
+        return [dict(row) for row in con.execute(
+            "select * from plan_blocks where day between ? and ? order by day,start",
+            (start_day.isoformat(), end_day.isoformat()))]
+    finally:
+        con.close()
+
+
+def events_for_period(start_day, days=7):
+    timezone = ZoneInfo(config()["timezone"])
+    start = dt.datetime.combine(start_day, dt.time.min, timezone)
+    end = start + dt.timedelta(days=days)
+    con = db()
+    try:
+        rows = [dict(row) for row in con.execute("select * from events")]
+        return [row for row in rows if iso(row["start"]) < end and iso(row["end"]) > start]
+    finally:
+        con.close()
+
+
+def update_plan_block(block_id, action):
+    if action not in ("accept", "done", "slipped"):
+        raise ValueError("Invalid plan action.")
+    con = db()
+    try:
+        block = con.execute("select * from plan_blocks where id=?", (block_id,)).fetchone()
+        if not block:
+            raise ValueError("Plan block was not found.")
+        if action == "accept":
+            if block["status"] != "proposed":
+                raise ValueError("Only proposed blocks can be accepted.")
+            status = "accepted"
+        elif action == "done":
+            if block["status"] not in ("proposed", "accepted"):
+                raise ValueError("This block is no longer active.")
+            status = "done"
+        else:
+            if block["status"] != "accepted":
+                raise ValueError("Only accepted blocks can be marked slipped.")
+            status = "slipped"
+        with con:
+            con.execute("update plan_blocks set status=? where id=?", (status, block_id))
+            if action == "done":
+                con.execute("update tasks set status='done' where id=?", (block["source_ref"],))
+                if block["source_ref"] and block["source_ref"].startswith("reminder:"):
+                    con.execute(
+                        "insert or replace into reminder_states values(?,?,?,?)",
+                        (block["source_ref"].removeprefix("reminder:"), "done", None, now().isoformat()))
+    finally:
+        con.close()
+
+
+def accept_proposed_blocks(start_day, days=7):
+    end_day = start_day + dt.timedelta(days=days - 1)
+    con = db()
+    try:
+        with con:
+            cursor = con.execute(
+                "update plan_blocks set status='accepted' where status='proposed' and day between ? and ?",
+                (start_day.isoformat(), end_day.isoformat()))
+        return cursor.rowcount
+    finally:
+        con.close()
+
+
+def replan_calendar_conflicts(start_day=None):
+    start_day = start_day or now().date()
+    end_day = start_day + dt.timedelta(days=6)
+    con = db()
+    try:
+        blocks = [dict(row) for row in con.execute(
+            "select * from plan_blocks where status in ('proposed','accepted') and day between ? and ?",
+            (start_day.isoformat(), end_day.isoformat()))]
+        events = [dict(row) for row in con.execute("select start,end from events")]
+        conflicted_accepted = []
+        has_conflicts = False
+        for block in blocks:
+            start, end = iso(block["start"]), iso(block["end"])
+            if any(start < iso(event["end"]) and end > iso(event["start"]) for event in events):
+                has_conflicts = True
+                if block["status"] == "accepted":
+                    conflicted_accepted.append(block["id"])
+        if conflicted_accepted:
+            with con:
+                con.executemany(
+                    "update plan_blocks set status='slipped' where id=?",
+                    [(block_id,) for block_id in conflicted_accepted])
+    finally:
+        con.close()
+    if not has_conflicts:
+        return None
+    result = build_time_plan(start_day)
+    return {"slipped": len(conflicted_accepted), **result}
+
+
+def planner_tasks():
+    con = db()
+    try:
+        return [dict(row) for row in con.execute(
+            "select * from tasks where status='open' order by deadline,priority desc,title")]
+    finally:
+        con.close()
+
+
+def planner_health(blocks, tasks, events, settings):
+    warnings = []
+    active = [block for block in blocks if block["status"] in ("proposed", "accepted")]
+    counted = [block for block in blocks if block["status"] in ("proposed", "accepted", "done")]
+    deep_work = {}
+    exercise_days = set()
+    scheduled_sources = {block["source_ref"] for block in active}
+    task_by_id = {task["id"]: task for task in tasks}
+    calendar_conflicts = 0
+    deadline_violations = 0
+    for block in counted:
+        start, end = iso(block["start"]), iso(block["end"])
+        if block["category"] in ("study", "work"):
+            deep_work[block["day"]] = deep_work.get(block["day"], 0) + int(
+                (end - start).total_seconds() // 60)
+        if block["category"] == "exercise":
+            exercise_days.add(block["day"])
+        if block["status"] not in ("proposed", "accepted"):
+            continue
+        if any(start < iso(event["end"]) and end > iso(event["start"]) for event in events):
+            calendar_conflicts += 1
+            warnings.append(f"Calendar conflict: {block['title']} on {block['day']}.")
+        task = task_by_id.get(block["source_ref"])
+        if task and task.get("deadline"):
+            cutoff = dt.datetime.combine(
+                dt.date.fromisoformat(task["deadline"]), dt.time.min, end.tzinfo
+            ) - dt.timedelta(hours=int(settings.get("deadline_buffer_hours", 12)))
+            if end > cutoff:
+                deadline_violations += 1
+                warnings.append(f"Deadline buffer violated by {block['title']} on {block['day']}.")
+    cap = int(float(settings.get("max_deep_work_hours_per_day", 4)) * 60)
+    for work_day, minutes in deep_work.items():
+        if minutes > cap:
+            warnings.append(f"Deep-work limit exceeded on {work_day} ({minutes // 60}h {minutes % 60}m).")
+    target = int(settings.get("exercise_sessions_per_week", 3))
+    if len(exercise_days) < target:
+        warnings.append(f"Exercise target shortfall: {len(exercise_days)} of {target} sessions planned.")
+    unscheduled = [task for task in tasks if task["id"] not in scheduled_sources]
+    if unscheduled:
+        warnings.append(f"{len(unscheduled)} open task(s) have no active plan block.")
+    return {
+        "warnings": warnings,
+        "deep_work_minutes": deep_work,
+        "deep_work_cap_minutes": cap,
+        "exercise_sessions": len(exercise_days),
+        "exercise_target": target,
+        "calendar_conflicts": calendar_conflicts,
+        "deadline_buffer_violations": deadline_violations,
+        "unscheduled_tasks": len(unscheduled),
+    }
+
+
+def parse_multipart_form(content_type, body):
+    envelope = BytesParser(policy=policy.default).parsebytes(
+        b"Content-Type: " + content_type.encode("ascii") + b"\r\nMIME-Version: 1.0\r\n\r\n" + body)
+    if not envelope.is_multipart():
+        raise ValueError("Expected a multipart form upload.")
+    form, upload = {}, None
+    for part in envelope.iter_parts():
+        name = part.get_param("name", header="content-disposition")
+        if not name:
+            continue
+        content = part.get_payload(decode=True) or b""
+        filename = part.get_filename()
+        if filename is not None:
+            upload = (filename, content)
+        else:
+            charset = part.get_content_charset() or "utf-8"
+            form.setdefault(name, []).append(content.decode(charset))
+    return form, upload
 
 
 def choose_stories(con, kind, limit=5):
@@ -653,13 +1449,53 @@ def choose_stories(con, kind, limit=5):
     return chosen[:limit]
 
 
-def build_brief(day=None, use_ai=False):
+def local_admin_recommendation(brief):
+    reminder_rank = {"overdue": 0, "due_soon": 1}
+    reminders = [
+        item for item in brief.get("reminders", [])
+        if item["status"] == "open" and item["priority"] in reminder_rank
+    ]
+    if reminders:
+        item = min(reminders, key=lambda value: (
+            reminder_rank[value["priority"]], value["date"], value["title"].lower()))
+        delay = abs(item["days_until_due"])
+        reason = "This notice is overdue." if item["days_until_due"] < 0 else (
+            "This notice is due today." if delay == 0 else f"This notice is due in {delay} days.")
+        return {
+            "status": "ready", "priority_title": item["title"],
+            "reason": reason + " Check the original source before acting.",
+            "next_step": "Review the source and decide what to do.",
+            "source": f"Local life-admin reminder · {item['source']}",
+        }
+    current = now()
+    blocks = [
+        item for item in brief.get("plan_today", [])
+        if item["status"] in ("proposed", "accepted") and iso(item["end"]) > current
+    ]
+    if blocks:
+        item = min(blocks, key=lambda value: (
+            value["status"] != "accepted", iso(value["start"]), value["title"].lower()))
+        next_step = "Review and accept this proposed block." if item["status"] == "proposed" else "Prepare for this accepted block."
+        return {
+            "status": "ready", "priority_title": item["title"],
+            "reason": f"On today's plan at {iso(item['start']).strftime('%H:%M')}.",
+            "next_step": next_step, "source": "Local time plan",
+        }
+    return None
+
+
+def build_brief(day=None, use_ai=False, use_ai_extract=False):
     day = day or now().date(); con = db()
     old_row = con.execute("select body from briefs where day=?", (day.isoformat(),)).fetchone()
     old = json.loads(old_row["body"]) if old_row else {}
     events = [dict(x) for x in con.execute("select * from events")]
     mails = [dict(x) for x in con.execute("select * from mail")]
+    pdf_imports = {
+        row["mail_id"]: dict(row)
+        for row in con.execute("select mail_id,filename,page_count,scan_required from pdf_imports")
+    }
     due = []
+    review_needed = []
     horizon = config().get("life_admin_horizon_days", 30)
     if not isinstance(horizon, int) or isinstance(horizon, bool) or not 1 <= horizon <= 365:
         con.close()
@@ -669,17 +1505,56 @@ def build_brief(day=None, use_ai=False):
         for row in con.execute("select * from reminder_states")
     }
     reminders = []
+    ai_extraction_enabled = config().get("life_admin_use_ai") is True
     for row in mails:
         a = mail_analysis(row)
         reminder_category = life_admin_category(row)
+        source_hash = hashlib.sha256((row["subject"] + "\0" + row["body"]).encode()).hexdigest()
+        stored_extraction = con.execute(
+            "select * from reminder_extractions where mail_id=?", (row["id"],)).fetchone()
         extracted = None
+        if stored_extraction and stored_extraction["source_hash"] == source_hash and ai_extraction_enabled:
+            extracted = dict(stored_extraction)
+            if extracted["category"] != "none":
+                extracted["due_date"] = dt.date.fromisoformat(extracted["due_date"])
+        elif stored_extraction:
+            with con:
+                con.execute("delete from reminder_extractions where mail_id=?", (row["id"],))
+        pdf_info = pdf_imports.get(row["id"], {})
+        if pdf_info.get("scan_required"):
+            review_needed.append({
+                "mail_id": row["id"], "title": row["subject"], "source": row["source"],
+                "sender": row["sender"], "body": row["body"],
+                "scan_required": True,
+                "reason": "Scanned image-only PDF; manual review or OCR is required.",
+            })
+        if a["uncertain"]:
+            review_needed.append({
+                "mail_id": row["id"], "title": row["subject"], "source": row["source"],
+                "sender": row["sender"], "body": row["body"],
+                "reason": "Action keywords found, but no supported date was recognized.",
+            })
         extraction_warning = ""
-        if (use_ai and reminder_category and os.environ.get("OPENAI_API_KEY")
-                and len(a["possible_dates"]) > 1):
+        if ((use_ai or use_ai_extract) and ai_extraction_enabled
+                and os.environ.get("OPENAI_API_KEY")
+                and (reminder_category or a["uncertain"])
+                and (a["uncertain"] or len(a["possible_dates"]) > 1)):
             try:
-                extracted = extract_admin_with_ai(row, a)
+                fresh_extraction = extract_admin_with_ai(row, a)
+                if fresh_extraction is not None:
+                    extracted = fresh_extraction
+                    with con:
+                        con.execute(
+                            "insert or replace into reminder_extractions values(?,?,?,?,?,?,?,?,?)",
+                            (row["id"], source_hash, extracted["category"],
+                             extracted.get("title", ""), extracted.get("due_date").isoformat()
+                             if extracted.get("due_date") else None, extracted.get("amount", ""),
+                             extracted.get("confidence"), extracted.get("evidence_quote", ""),
+                             now().isoformat()))
             except (OSError, ValueError, KeyError, TypeError, urllib.error.HTTPError):
                 extraction_warning = "AI date check unavailable; verify the source."
+        if extracted and extracted["category"] == "none":
+            continue
 
         for date in a["dates"]:
             if day <= date <= day + dt.timedelta(days=7):
@@ -695,6 +1570,8 @@ def build_brief(day=None, use_ai=False):
             state = reminder_states.get(identifier, {})
             status = state.get("status", "open")
             snoozed_until = state.get("snoozed_until")
+            if status == "snoozed" and snoozed_until and snoozed_until <= day.isoformat():
+                status, snoozed_until = "open", None
             matching_events = [
                 event["title"] for event in events
                 if iso(event["start"]).date() == date
@@ -704,10 +1581,11 @@ def build_brief(day=None, use_ai=False):
             reminders.append({
                 "id": identifier,
                 "date": date.isoformat(),
-                "title": row["subject"],
+                "title": extracted["title"] if extracted else row["subject"],
                 "source": row["source"],
                 "sender": row["sender"],
                 "received": row["received"],
+                "scan_required": bool(pdf_info.get("scan_required", False)),
                 "mail_id": row["id"],
                 "category": selected_category,
                 "amount": extracted["amount"] if extracted else a["amount"],
@@ -741,10 +1619,18 @@ def build_brief(day=None, use_ai=False):
     clashes = []
     for d in due:
         if any(iso(e["start"]).date().isoformat() == d["date"] for e in events): clashes.append(d["title"])
-    brief = {"day":day.isoformat(),"events":today_events,"due":due,"news":news,"learning":papers[:3],"clashes":clashes,"reminders":reminders,"counts":{"mail":len(mails),"calendar":len(events)}}
-    evidence = {"events": today_events, "due": due, "reminders": reminders, "learning": papers[:3]}
+    plan_today = [
+        dict(row) for row in con.execute(
+            "select * from plan_blocks where day=? and status in ('proposed','accepted') order by start",
+            (day.isoformat(),))
+    ]
+    brief = {"day":day.isoformat(),"events":today_events,"due":due,"news":news,"learning":papers[:3],"clashes":clashes,"reminders":reminders,"review_needed":review_needed,"plan_today":plan_today,"counts":{"mail":len(mails),"calendar":len(events)}}
+    evidence = {"events": today_events, "due": due, "reminders": reminders, "plan_today": plan_today, "learning": papers[:3]}
     brief["evidence_hash"] = hashlib.sha256(json.dumps(evidence, sort_keys=True).encode()).hexdigest()
-    if old.get("evidence_hash") == brief["evidence_hash"] and old.get("agent", {}).get("status") == "ready":
+    local_priority = local_admin_recommendation(brief)
+    if local_priority:
+        brief["agent"] = local_priority
+    elif old.get("evidence_hash") == brief["evidence_hash"] and old.get("agent", {}).get("status") == "ready":
         brief["agent"] = old["agent"]
     elif use_ai and os.environ.get("OPENAI_API_KEY"):
         try: brief["agent"] = agent_recommendation(brief)
@@ -966,6 +1852,7 @@ STYLE = """
 .page-banner{display:flex;justify-content:space-between;gap:20px;align-items:center;padding:24px 27px;margin-bottom:18px;border:1px solid #dfe6f5;border-radius:17px;background:linear-gradient(115deg,#eef2ff,#f9fbff 68%)}.page-banner strong{display:block;font-size:24px;line-height:1.15;letter-spacing:-.04em}.page-banner p{margin:7px 0 0;color:#68778b;font-size:12px;max-width:540px}.page-banner .banner-mark{font-size:38px;line-height:1;color:#b6c3f7}.page-layout{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(280px,.85fr);gap:17px;align-items:start}.page-layout>.card{min-height:240px}.page-stack{display:grid;gap:17px}.overview-links{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}.workspace-link{display:block;background:#fff;border:1px solid var(--line);border-radius:15px;padding:19px 20px;box-shadow:var(--shadow);transition:transform .18s,box-shadow .18s}.workspace-link:hover{text-decoration:none;transform:translateY(-2px);box-shadow:0 12px 26px #1a2c4a12}.workspace-link .link-icon{display:grid;place-items:center;width:34px;height:34px;background:#eef1ff;color:#5267d9;border-radius:10px;margin-bottom:17px;font-size:17px}.workspace-link strong{display:block;font-size:13px;color:#243854}.workspace-link small{display:block;color:#8d9aac;font-size:11px;margin-top:5px}.workspace-link .arrow{float:right;color:#8c9bd6}.page-note{padding:15px 17px;background:#f7f9fd;border:1px solid #e9eef6;border-radius:11px;font-size:11px;color:#67778d;line-height:1.65}.page-note strong{color:#354661}.section-label{font-size:11px;letter-spacing:.13em;text-transform:uppercase;color:#8592a6;font-weight:800;margin:29px 0 12px}.mini-stat{display:flex;justify-content:space-between;gap:15px;padding:11px 0;border-bottom:1px solid #eef1f6;font-size:12px}.mini-stat:last-child{border:0}.mini-stat span{color:#8794a5}.mini-stat strong{text-align:right;color:#263b5a;font-weight:700}.side-action{display:inline-flex;margin-top:14px;color:#4258e8;font-size:11px;font-weight:750}.side-action:hover{text-decoration:underline}.page-layout .simple-row{padding:15px 0}.page-layout .event-row{min-height:72px}@media(max-width:900px){.page-layout{grid-template-columns:1fr}.overview-links{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:600px){.overview-links{grid-template-columns:1fr 1fr;gap:9px}.workspace-link{padding:14px}.workspace-link .link-icon{margin-bottom:10px}.page-banner{padding:20px}.page-banner strong{font-size:21px}.page-banner .banner-mark{font-size:28px}}@media(max-width:440px){.overview-links{grid-template-columns:1fr}.page-banner .banner-mark{display:none}}
 .tarot-section{margin-top:24px}.tarot-heading{display:flex;justify-content:space-between;align-items:end;gap:16px;margin:0 1px 13px}.tarot-heading h2{margin:4px 0 0;font-size:18px;letter-spacing:-.03em}.tarot-heading .eyebrow{color:#8c67ae}.tarot-heading small{font-size:11px;color:#8f95a6}.tarot-stage{position:relative;overflow:hidden;display:grid;grid-template-columns:minmax(0,1fr) 240px;align-items:center;gap:28px;min-height:315px;padding:32px 38px;background:radial-gradient(circle at 73% 45%,#765a9b55 0,transparent 28%),radial-gradient(circle at 8% 100%,#b186ba22 0,transparent 34%),linear-gradient(130deg,#201b38,#302442 66%,#1e1b33);border:1px solid #574b6b;border-radius:21px;box-shadow:0 18px 45px #231b3b22;color:#f6eddb}.tarot-stage:before{content:'✦  ·  ✧     ✦       ·    ✧';position:absolute;top:22px;right:32px;color:#d9bf8b66;letter-spacing:15px;font-size:13px;pointer-events:none}.tarot-copy,.tarot-form,.tarot-reading{position:relative;z-index:1}.tarot-kicker{display:block;color:#d3b889;font-size:10px;font-weight:800;letter-spacing:.22em;text-transform:uppercase}.tarot-copy h3{font:500 clamp(26px,3vw,38px)/1.15 Georgia,serif;letter-spacing:-.03em;margin:17px 0 13px;color:#fff8e9}.tarot-copy p{max-width:450px;font-size:13px;line-height:1.75;color:#d5c9dc;margin:0 0 20px}.tarot-meta{display:flex;align-items:center;gap:9px;color:#c5b2ce;font-size:11px}.tarot-meta:before{content:'✦';color:#d8bd80}.tarot-form{text-align:center;justify-self:center}.tarot-card{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;width:178px;height:252px;padding:15px;border:1px solid #dbc594;border-radius:12px;background:linear-gradient(145deg,#28233d,#433453 60%,#252039);color:#edd8a3;box-shadow:0 15px 34px #0f102250,0 0 0 5px #d4b77d18;isolation:isolate}.tarot-card:before{content:'';position:absolute;inset:8px;border:1px solid #d6b8798a;border-radius:7px;pointer-events:none}.tarot-card:after{content:'✦';position:absolute;top:17px;left:19px;color:#e4ce9b;font-size:11px}.tarot-back{cursor:pointer;transform:rotate(-6deg);transition:transform .3s,box-shadow .3s}.tarot-back:hover{transform:rotate(0) translateY(-9px);box-shadow:0 23px 42px #0f102270,0 0 0 5px #d4b77d28}.tarot-back:focus-visible{outline:3px solid #f1d591;outline-offset:5px}.tarot-back .tarot-seal{width:95px;height:95px;display:grid;place-items:center;border:1px solid #cbb080;border-radius:50%;font-size:50px;box-shadow:0 0 0 8px #bca06d16,0 0 0 18px #bca06d0b}.tarot-back small{position:absolute;bottom:21px;color:#d6c096;font-size:10px;letter-spacing:.18em}.tarot-form-caption{display:block;margin-top:17px;color:#e5d4ba;font-size:12px;font-weight:700}.tarot-reading-card{grid-template-columns:205px minmax(0,1fr);gap:32px}.tarot-front{justify-self:center;animation:tarot-reveal .65s ease-out both}.tarot-front .tarot-number{position:absolute;top:23px;font:13px Georgia,serif;letter-spacing:.18em}.tarot-front .tarot-symbol{font-size:64px;line-height:1;text-shadow:0 0 30px #eacb8a88}.tarot-front .tarot-card-name{position:absolute;bottom:31px;font:16px Georgia,serif;text-align:center;color:#fff3dc}.tarot-front .tarot-card-zh{position:absolute;bottom:16px;font-size:10px;color:#d6bd91;letter-spacing:.1em}.tarot-reading{min-width:0}.tarot-reading h3{margin:9px 0 8px;color:#fff7e9;font:500 25px Georgia,serif}.tarot-reading .tarot-overview{font-size:13px;line-height:1.7;color:#eadfeb;margin:0 0 14px}.tarot-reading-grid{display:grid;grid-template-columns:1fr 1fr;gap:9px}.tarot-reading-grid div{padding:12px 13px;background:#ffffff0d;border:1px solid #ffffff16;border-radius:10px}.tarot-reading-grid strong{display:block;color:#e5c989;font-size:10px;letter-spacing:.09em;margin-bottom:5px}.tarot-reading-grid p{margin:0;color:#e0d5e5;font-size:11px;line-height:1.6}.tarot-disclaimer{margin:10px 2px 0;color:#8d879a;font-size:10px}.tarot-setup{color:#d7c4d9;font-size:11px;margin-top:11px}.tarot-form.is-loading .tarot-back{pointer-events:none;opacity:.65;animation:tarot-pulse 1s ease-in-out infinite alternate}@keyframes tarot-reveal{from{opacity:0;transform:rotateY(-82deg) translateY(10px)}to{opacity:1;transform:rotateY(0) translateY(0)}}@keyframes tarot-pulse{to{box-shadow:0 0 0 9px #d4b77d30,0 15px 34px #0f102250}}@media(max-width:900px){.tarot-stage{grid-template-columns:1fr 200px}.tarot-reading-card{grid-template-columns:185px 1fr}}@media(max-width:650px){.tarot-stage,.tarot-reading-card{grid-template-columns:1fr;padding:27px;gap:26px}.tarot-form,.tarot-front{justify-self:center}.tarot-copy{text-align:center}.tarot-copy p{margin-left:auto;margin-right:auto}.tarot-meta{justify-content:center}.tarot-reading-grid{grid-template-columns:1fr 1fr}}@media(max-width:420px){.tarot-reading-grid{grid-template-columns:1fr}.tarot-heading{align-items:start;flex-direction:column;gap:3px}}
 .notice.error{color:#9b3d53;background:#fff0f2;border-color:#f5ced8}
+.admin-form{display:grid;gap:10px}.admin-form label{font-size:11px;color:#596a81;font-weight:700}.admin-form input,.admin-form select{width:100%;min-height:38px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink)}.admin-form .field-row{display:grid;grid-template-columns:1fr 1fr;gap:9px}.admin-form .check-row{display:flex;align-items:center;gap:8px}.admin-form .check-row input{width:auto;min-height:auto}.admin-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.admin-actions button{background:#f4f6fb;border:1px solid #e7ebf2;border-radius:7px;color:#53627a;padding:5px 8px;font-size:10px;font-weight:700}.admin-actions button:hover{background:#e8edff;color:#4258e8}.admin-badge{display:inline-block;border-radius:20px;padding:3px 7px;background:#eef1ff;color:#5063ca;font-size:9px;font-weight:800;text-transform:uppercase;letter-spacing:.04em}.admin-badge.overdue,.admin-badge.due_soon{background:#fff0e8;color:#ad5630}.admin-badge.done{background:#e7f8ef;color:#27845e}.admin-badge.snoozed{background:#f2effa;color:#7157a3}.admin-details{margin-top:8px;border-top:1px solid #eef1f6;padding-top:7px}.admin-details summary{font-size:10px}.admin-details pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;color:#66758a;font-family:inherit;font-size:11px;line-height:1.55;margin:8px 0 0}.planner-block{padding:12px 0;border-bottom:1px solid #eef1f6}.planner-block:last-child{border-bottom:0}.planner-block-head{display:flex;justify-content:space-between;gap:12px}.planner-block time{font-size:11px;font-weight:750;color:#51627a;white-space:nowrap}.planner-block small{display:block;color:#8794a5;font-size:10px;margin-top:4px}.health-list{margin:0;padding-left:17px;color:#8e5c27;font-size:11px}.admin-subheading{font-size:12px;font-weight:750;margin:18px 0 9px}.upload-hint{margin:0;color:#8b98a9;font-size:10px}
 .hero-clock-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,330px);align-items:center;gap:28px}.hero-clock-layout .hero-content{max-width:none}.hero-clock-layout .hero-head{justify-content:flex-start}.live-clock{--clock-progress:0%;position:relative;z-index:1;overflow:hidden;min-height:218px;padding:23px 25px;border:1px solid #c4d0ff42;border-radius:18px;background:linear-gradient(145deg,#ffffff1c,#ffffff08 58%),radial-gradient(circle at 90% 8%,#88a3ff33,transparent 45%);box-shadow:inset 0 1px #ffffff27,0 18px 36px #101b3540;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}.live-clock:before{content:'';position:absolute;inset:-80px auto auto -75px;width:185px;height:185px;border-radius:50%;background:#93b6ff19;filter:blur(22px);pointer-events:none}.clock-top{display:flex;align-items:center;justify-content:space-between;gap:12px;color:#c8d3ef;font-size:10px;font-weight:800;letter-spacing:.18em}.clock-live{display:inline-flex;align-items:center;gap:7px;color:#c8f6d9;letter-spacing:.12em}.clock-live:before{content:'';width:6px;height:6px;border-radius:50%;background:#8cf3bc;box-shadow:0 0 0 4px #8cf3bc1d,0 0 12px #8cf3bc99;animation:clock-glow 2s ease-in-out infinite}.clock-face{display:flex;align-items:center;justify-content:space-between;gap:9px;margin:19px 0 10px}.clock-digits{display:flex;align-items:baseline;white-space:nowrap;color:#fff;font-size:clamp(47px,5vw,66px);font-weight:670;line-height:1;letter-spacing:-.075em;font-variant-numeric:tabular-nums}.clock-digits span[data-hour],.clock-digits span[data-minute]{display:inline-block;min-width:1.35em}.clock-colon{display:inline-block;color:#bdc9fa;animation:clock-colon 1s ease-in-out infinite}.clock-seconds{align-self:flex-end;margin:0 0 5px 9px;color:#c6d5ff;font-size:23px;font-weight:550;letter-spacing:-.04em}.clock-orbit{position:relative;flex:none;width:57px;height:57px;border-radius:50%;background:conic-gradient(#b9f6d6 var(--clock-progress),#ffffff26 0);display:grid;place-items:center;box-shadow:0 0 20px #91eabc20}.clock-orbit:before{content:'';position:absolute;inset:4px;border-radius:50%;background:#26375c}.clock-orbit:after{content:'✦';position:relative;color:#d4e5ff;font-size:19px;text-shadow:0 0 16px #c4d5ff}.clock-date{color:#d7e0f3;font-size:13px;font-weight:650;letter-spacing:.01em}.clock-zone{display:flex;align-items:center;gap:7px;margin-top:7px;color:#91a8d2;font-size:10px;letter-spacing:.07em}.clock-zone:before{content:'◷';font-size:13px}.clock-bump{animation:clock-bump .34s ease-out}.clock-script-off{display:none}@keyframes clock-bump{from{opacity:.35;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}@keyframes clock-glow{50%{opacity:.45;box-shadow:0 0 0 5px #8cf3bc12,0 0 5px #8cf3bc55}}@keyframes clock-colon{50%{opacity:.4}}@media(max-width:1100px){.hero-clock-layout{grid-template-columns:minmax(0,1fr) 285px;gap:17px}.live-clock{padding:21px}.clock-digits{font-size:49px}.clock-orbit{width:48px;height:48px}}@media(max-width:900px){.hero-clock-layout{grid-template-columns:1fr}.live-clock{order:-1;min-height:auto}.clock-face{margin:15px 0 8px}.clock-digits{font-size:clamp(51px,7vw,64px)}}@media(max-width:440px){.live-clock{padding:19px}.clock-digits{font-size:clamp(42px,12vw,52px)}.clock-seconds{font-size:18px;margin-left:6px}.clock-orbit{width:43px;height:43px}.clock-date{font-size:12px}}@media(prefers-reduced-motion:reduce){.clock-live:before,.clock-colon,.clock-bump{animation:none!important}}
 /* Tarot draw transition */
 .tarot-form{position:relative;perspective:900px}
@@ -1412,7 +2299,37 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
     due = rows(brief["due"], lambda x: f"<div class='simple-row'><span class='row-badge amber'>↗</span><div class='row-body'><div class='row-title'>{esc(x['title'])}</div><div class='row-meta'>{esc(x['date'])} · {esc(x['source'])}</div></div></div>")
     news = rows(brief["news"], lambda x: f"<div class='simple-row'><span class='row-badge'>↗</span><div class='row-body'><a href='{esc(x['url'],quote=True)}' target='_blank' rel='noopener noreferrer'>{esc(x['title'])}</a><small>{'New since yesterday · ' if x['new_since_yesterday'] else ''}{esc(x['source'])}</small><form class='tiny-actions' method='post' action='/feedback'><input type='hidden' name='csrf' value='{CSRF}'><input type='hidden' name='page' value='/discover'><input type='hidden' name='id' value='{esc(x['id'],quote=True)}'><button name='choice' value='open'>Useful</button><button name='choice' value='skip'>Skip</button></form></div></div>")
     learning = rows(brief["learning"], lambda x: f"<div class='simple-row'><span class='row-badge green'>✦</span><div class='row-body'><a href='{esc(x['url'],quote=True)}' target='_blank' rel='noopener noreferrer'>{esc(x['title'])}</a><small>Read abstract → reproduce one idea → note a limitation</small></div></div>")
-    reminders = rows(brief["reminders"], lambda x: f"<div class='simple-row'><span class='row-badge amber'>!</span><div class='row-body'><div class='row-title'>{esc(x['title'])}</div><div class='row-meta'>{esc(x['date'])}</div></div></div>")
+    def reminder_row(x):
+        state = x["status"]
+        if state == "done":
+            controls = [("reopen", "Reopen")]
+        else:
+            controls = [("done", "Done"), ("snooze_3d", "Snooze 3d"), ("snooze_before_due", "Snooze until before due")]
+            if state == "snoozed":
+                controls.append(("reopen", "Reopen"))
+        forms = "".join(
+            f"<form method='post' action='/reminder-action'><input type='hidden' name='csrf' value='{CSRF}'>"
+            f"<input type='hidden' name='page' value='/life-admin'><input type='hidden' name='id' value='{esc(x['id'], quote=True)}'>"
+            f"<button name='action' value='{action}'>{label}</button></form>"
+            for action, label in controls)
+        details = (f"<details class='admin-details'><summary>Review source · {esc(x['sender'])} · {esc(x['source'])}</summary>"
+                   f"<pre>{esc(x['body'][:6000])}</pre></details>")
+        amount = f" · {esc(x['amount'])}" if x.get("amount") else ""
+        countdown = f"{abs(x['days_until_due'])} days overdue" if x["days_until_due"] < 0 else (
+            "Due today" if x["days_until_due"] == 0 else f"Due in {x['days_until_due']} days")
+        ambiguity = f" · Date may be ambiguous ({', '.join(esc(value) for value in x['alternate_dates'])})" if x["date_ambiguous"] else ""
+        status = f"<span class='admin-badge {esc(state)}'>{esc(state)}</span>"
+        priority = f"<span class='admin-badge {esc(x['priority'])}'>{esc(x['priority'].replace('_', ' '))}</span>"
+        scan_flag = "<span class='admin-badge overdue'>SCAN REQUIRED</span> " if x.get("scan_required") else ""
+        return (f"<div class='simple-row'><span class='row-badge amber'>!</span><div class='row-body'>"
+                f"<div class='row-title'>{esc(x['title'])}</div><div class='row-meta'>"
+                f"{scan_flag}<span class='admin-badge'>{esc(ADMIN_LABELS.get(x['category'], 'Reminder'))}</span> "
+                f"{priority} {status} · {esc(x['date'])} · {countdown}{amount}{ambiguity}</div>"
+                f"<div class='row-meta'>{esc(x['sender'])} · {esc(x['source'])}"
+                f"{' · ' + esc(x['extraction_warning']) if x['extraction_warning'] else ''}</div>"
+                f"{'<blockquote>' + esc(x['evidence_quote']) + '</blockquote>' if x['evidence_quote'] else ''}"
+                f"<div class='admin-actions'>{forms}</div>{details}</div></div>")
+    reminders = rows(brief["reminders"], reminder_row)
     clashes = rows(brief["clashes"], lambda x: f"<div class='simple-row'><span class='row-badge amber'>!</span><div class='row-body'><div class='row-title'>{esc(x)}</div><div class='row-meta'>Deadline falls on a busy day</div></div></div>")
     display_date = dt.date.fromisoformat(day).strftime("%a, %d %b %Y")
     name_raw = config()["name"]
@@ -1466,6 +2383,21 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
     def note(title, text, link=None, link_text=None):
         return (f"<div class='page-note'><strong>{title}</strong><br>{text}"
                 + (f"<br><a class='side-action' href='{link}'>{link_text} →</a>" if link else "") + "</div>")
+    today_plan = rows(brief.get("plan_today", []), lambda item:
+        f"<div class='simple-row'><span class='row-badge green'>◷</span><div class='row-body'>"
+        f"<div class='row-title'>{esc(iso(item['start']).strftime('%H:%M'))} · {esc(item['title'])}</div>"
+        f"<small>{esc(item['category'])} · {esc(item['status'])}</small></div></div>")
+    urgent_reminders = rows(
+        [item for item in brief.get("reminders", [])
+         if item["status"] == "open" and item["priority"] in ("overdue", "due_soon")],
+        lambda item: f"<div class='simple-row'><span class='row-badge amber'>!</span><div class='row-body'>"
+        f"<div class='row-title'>{esc(item['title'])}</div><small>{esc(item['date'])} · {esc(item['priority'].replace('_', ' '))}</small></div></div>")
+    overview_admin = section(
+        "Life admin & plan", "Today's local reminders and proposed / accepted blocks.",
+        f"{len(brief.get('plan_today', []))} blocks · {len([item for item in brief.get('reminders', []) if item['status'] == 'open' and item['priority'] in ('overdue', 'due_soon')])} urgent reminders",
+        f"<div class='page-layout'><div><h3 class='admin-subheading'>Today's plan</h3><ul class='list'>{today_plan}</ul></div>"
+        f"<div><h3 class='admin-subheading'>Urgent reminders</h3><ul class='list'>{urgent_reminders}</ul>"
+        "<a class='side-action' href='/life-admin'>Review life admin →</a></div></div>")
     links = (("/calendar", "◫", "Calendar", "See today's events"), ("/inbox", "✉", "Inbox & deadlines", "Review what is due"),
              ("/discover", "◇", "Discover", "Read your digest"), ("/learning", "✦", "Learning radar", "Explore papers"),
              ("/life-admin", "☼", "Life admin", "Check reminders"))
@@ -1477,7 +2409,7 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
         today = dt.date.fromisoformat(day)
         title, subtitle, eyebrow = f"{today:%A}, {today.day} {today:%B}", "Calendar, deadlines, and reading for today.", "TODAY"
         actions = action_form("/update", "Update", True)
-        content = hero + stats + link_grid + pet_panel(notice if notice.startswith(("Pet failed:", "Pet:")) else "")
+        content = hero + stats + overview_admin + link_grid + pet_panel(notice if notice.startswith(("Pet failed:", "Pet:")) else "")
     elif page == "/calendar":
         title, subtitle, eyebrow = "Calendar", "Events from your Apple Calendar.", "CALENDAR"
         month_html, selected_events, selected_date, month_key, month_count, synced = calendar_month_view(
@@ -1520,12 +2452,105 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
         content += "<div class='page-stack'>" + section("Reading steps", "For a paper you choose", "3 STEPS", "<div class='mini-stat'><span>01</span><strong>Read the abstract</strong></div><div class='mini-stat'><span>02</span><strong>Reproduce one idea</strong></div><div class='mini-stat'><span>03</span><strong>Note a limitation</strong></div>")
         content += note("Your settings", f"Level: {esc(config()['learning_level'])}. Interests come from your local config file.") + "</div></div>"
     else:
-        title, subtitle, eyebrow = "Life admin", "Bills, renewals, and other dates from email.", "REMINDERS"
+        title, subtitle, eyebrow = "Life admin", "Reminders and a realistic weekly plan, grounded in your sources.", "LIFE ADMIN · MODULES D & E"
         actions = mail_sync_button
-        content = banner("Bills and renewals", "Dates found in email; check the source before acting.", "☼")
-        content += "<div class='page-layout'>" + section("Reminders", "Renewals, bills and other notices", f"{len(brief['reminders'])} items", f"<ul class='list'>{reminders}</ul>")
-        content += "<div class='page-stack'>" + section("Overlapping dates", "Deadlines on calendar event days", f"{len(brief['clashes'])} overlaps", f"<ul class='list'>{clashes}</ul>")
-        content += note("Check the source", "Dates found in email may be incomplete. Open the original message for details.") + "</div></div>" + qq_dialog()
+        today = dt.date.fromisoformat(day)
+        settings = config()
+        plan = plan_blocks_for(today)
+        tasks = planner_tasks()
+        health = planner_health(plan, tasks, events_for_period(today), settings)
+        def block_row(block):
+            forms = []
+            if block["status"] == "proposed":
+                forms.append(("accept", "Accept"))
+            if block["status"] in ("proposed", "accepted"):
+                forms.append(("done", "Done"))
+            if block["status"] == "accepted":
+                forms.append(("slipped", "Slipped → re-plan"))
+            controls = "".join(
+                f"<form method='post' action='/plan-action'><input type='hidden' name='csrf' value='{CSRF}'>"
+                f"<input type='hidden' name='page' value='/life-admin'><input type='hidden' name='id' value='{esc(block['id'], quote=True)}'>"
+                f"<button name='action' value='{action}'>{label}</button></form>"
+                for action, label in forms)
+            return (f"<li><div class='planner-block'><div class='planner-block-head'><div class='row-title'>"
+                    f"{esc(block['title'])} <span class='admin-badge'>{esc(block['category'])}</span> "
+                    f"<span class='admin-badge {esc(block['status'])}'>{esc(block['status'])}</span></div>"
+                    f"<time>{esc(block['day'])} · {esc(iso(block['start']).strftime('%H:%M'))}–{esc(iso(block['end']).strftime('%H:%M'))}</time></div>"
+                    f"<small>{esc(block['rationale'] or 'Deterministic schedule')}</small>"
+                    f"<div class='admin-actions'>{controls}</div></div></li>")
+        plan_list = "".join(block_row(item) for item in plan) or "<li class='empty'>No plan yet. Add tasks or generate a weekly plan.</li>"
+        daily_health = "".join(
+            f"<div class='mini-stat'><span>{(today + dt.timedelta(days=offset)).strftime('%a %d %b')}</span>"
+            f"<strong>{health['deep_work_minutes'].get((today + dt.timedelta(days=offset)).isoformat(), 0) // 60}h "
+            f"{health['deep_work_minutes'].get((today + dt.timedelta(days=offset)).isoformat(), 0) % 60:02d}m / "
+            f"{health['deep_work_cap_minutes'] // 60}h</strong></div>"
+            for offset in range(7))
+        health_html = (
+            f"<div class='mini-stat'><span>Exercise sessions</span><strong>{health['exercise_sessions']} / {health['exercise_target']}</strong></div>"
+            f"<div class='mini-stat'><span>Deadline-buffer violations</span><strong>{health['deadline_buffer_violations']}</strong></div>"
+            f"<div class='mini-stat'><span>Calendar conflicts</span><strong>{health['calendar_conflicts']}</strong></div>"
+            f"<div class='mini-stat'><span>Open unscheduled tasks</span><strong>{health['unscheduled_tasks']}</strong></div>"
+            f"{daily_health}"
+            + (f"<ul class='health-list'>" + "".join(f"<li>{esc(item)}</li>" for item in health["warnings"]) + "</ul>"
+               if health["warnings"] else "<p class='row-meta'>No detected conflicts. Proposed blocks still need your approval.</p>"))
+        settings_form = (
+            f"<form class='admin-form' method='post' action='/planner-settings'><input type='hidden' name='csrf' value='{CSRF}'>"
+            "<input type='hidden' name='page' value='/life-admin'>"
+            f"<div class='field-row'><label>Sleep starts<input type='time' name='sleep_start' required value='{esc(settings.get('sleep_start', '23:30'), quote=True)}'></label>"
+            f"<label>Sleep ends<input type='time' name='sleep_end' required value='{esc(settings.get('sleep_end', '07:30'), quote=True)}'></label></div>"
+            f"<label>Deep-work cap (hours/day)<input type='number' name='max_deep_work_hours_per_day' min='0.5' max='12' step='0.5' required value='{settings.get('max_deep_work_hours_per_day', 4.0)}'></label>"
+            f"<div class='field-row'><label>Exercise sessions/week<input type='number' name='exercise_sessions_per_week' min='0' max='7' required value='{settings.get('exercise_sessions_per_week', 3)}'></label>"
+            f"<label>Exercise length (minutes)<input type='number' name='exercise_duration_mins' min='15' max='180' required value='{settings.get('exercise_duration_mins', 45)}'></label></div>"
+            f"<label>Deadline buffer (hours)<input type='number' name='deadline_buffer_hours' min='0' max='72' required value='{settings.get('deadline_buffer_hours', 12)}'></label>"
+            f"<label class='check-row'><input type='hidden' name='planner_use_ai' value='false'><input type='checkbox' name='planner_use_ai' value='true'{' checked' if settings.get('planner_use_ai', True) else ''}> Use AI planner when an API key is configured</label>"
+            f"<label class='check-row'><input type='hidden' name='life_admin_use_ai' value='false'><input type='checkbox' name='life_admin_use_ai' value='true'{' checked' if settings.get('life_admin_use_ai', False) else ''}> Allow AI extraction of ambiguous notices</label>"
+            "<p class='upload-hint'>When enabled, planner task details and free-time slots go to OpenAI. AI extraction is separate and sends source text only when opted in. Both can be disabled.</p>"
+            "<button class='button' type='submit'>Save planner settings</button></form>")
+        task_form = (
+            "<form class='admin-form' method='post' action='/add-task'><input type='hidden' name='csrf' value='" + CSRF + "'>"
+            "<input type='hidden' name='page' value='/life-admin'><label>Task title<input name='title' maxlength='160' required></label>"
+            "<div class='field-row'><label>Category<select name='category'><option value='study'>Study</option><option value='work'>Work</option><option value='exercise'>Exercise</option></select></label>"
+            "<label>Duration (minutes)<input type='number' name='duration_mins' min='15' max='480' value='60' required></label></div>"
+            "<div class='field-row'><label>Deadline (optional)<input type='date' name='deadline'></label>"
+            "<label>Priority<input type='number' name='priority' min='1' max='5' value='3'></label></div>"
+            "<button class='button' type='submit'>Add task</button></form>")
+        open_task_rows = "".join(
+            f"<li><div class='simple-row'><span class='row-badge'>◷</span><div class='row-body'><div class='row-title'>{esc(item['title'])}</div>"
+            f"<small>{esc(item['category'])} · {item['duration_mins']} min"
+            f"{' · due ' + esc(item['deadline']) if item['deadline'] else ''} · priority {item['priority']}</small></div></div></li>"
+            for item in tasks) or "<li class='empty'>No open manual tasks.</li>"
+        upload_form = (
+            "<form class='admin-form' method='post' action='/import-pdf' enctype='multipart/form-data'>"
+            f"<input type='hidden' name='csrf' value='{CSRF}'><input type='hidden' name='page' value='/life-admin'>"
+            "<label>Import a notice or bill (PDF)<input type='file' name='pdf' accept='application/pdf,.pdf' required></label>"
+            "<p class='upload-hint'>Up to 10 MB and 100 pages. Scanned PDFs are saved with a manual-review warning.</p>"
+            "<button class='button' type='submit'>Import PDF</button></form>")
+        extract_form = (
+            "<form method='post' action='/extract-life-admin'><input type='hidden' name='csrf' value='" + CSRF + "'>"
+            "<input type='hidden' name='page' value='/life-admin'>"
+            "<button class='button' type='submit'>Recheck ambiguous notices with AI</button></form>")
+        def review_row(x):
+            scan_badge = "<span class='admin-badge overdue'>SCAN REQUIRED</span> " if x.get("scan_required") else ""
+            return (f"<div class='simple-row'><span class='row-badge amber'>?</span><div class='row-body'><div class='row-title'>"
+                    f"{scan_badge}{esc(x['title'])}</div><small>{esc(x['sender'])} · {esc(x['source'])} · {esc(x['reason'])}</small>"
+                    f"<details class='admin-details'><summary>Review source</summary><pre>{esc(x['body'][:6000])}</pre></details></div></div>")
+        review_rows = rows(brief.get("review_needed", []), review_row)
+        content = banner("Life admin, made actionable", "Review the original notice, then plan the week around sleep, events, and deadlines.", "☼")
+        content += "<div class='page-layout'><div class='page-stack'>"
+        content += section("Life admin reminders", "Bills, renewals, and appointments · 30-day horizon", f"{len(brief['reminders'])} items", f"<ul class='list'>{reminders}</ul>")
+        content += section("Review needed", "Potential actions without a supported date", f"{len(brief.get('review_needed', []))} items", extract_form + f"<ul class='list'>{review_rows}</ul>")
+        content += section("Weekly time plan", "Proposals use the next seven days; accept before treating them as commitments.", f"{len(plan)} blocks",
+                           "<div class='admin-actions'><form method='post' action='/replan'><input type='hidden' name='csrf' value='" + CSRF + "'><input type='hidden' name='page' value='/life-admin'><button class='button button-primary' type='submit'>Generate / re-plan</button></form>"
+                           "<form method='post' action='/plan-accept-all'><input type='hidden' name='csrf' value='" + CSRF + "'><input type='hidden' name='page' value='/life-admin'><button class='button' type='submit'>Accept all proposals</button></form></div>"
+                           f"<ul class='list'>{plan_list}</ul>")
+        content += "</div><div class='page-stack'>"
+        content += section("Constraint health", "Live checks for saved weekly blocks", "HEALTH", health_html)
+        content += section("Quick add task", "Study, work, or exercise", "TASK", task_form + f"<ul class='list'>{open_task_rows}</ul>")
+        content += section("Planner limits & AI", "Settings are stored locally", "SETTINGS", settings_form)
+        content += section("Import PDF", "Text extraction stays on this device", "PDF", upload_form)
+        content += section("Overlapping dates", "Deadlines on calendar event days", f"{len(brief['clashes'])} overlaps", f"<ul class='list'>{clashes}</ul>")
+        content += note("Human review", "Daybook only suggests reminders and schedule blocks. It does not pay bills, book appointments, send mail, or modify calendars.")
+        content += "</div></div>" + qq_dialog()
 
     if page == "/" and notice.startswith(("Pet failed:", "Pet:")):
         notice = ""
@@ -1576,43 +2601,121 @@ def serve(port):
             self.respond(200,render(build_brief(), notice, page,
                                     query.get("month", [None])[0], query.get("day", [None])[0]))
         def do_POST(self):
-            length = int(self.headers.get("Content-Length", "0"))
-            if length > 10000: return self.respond(413,"Too large")
-            form=urllib.parse.parse_qs(self.rfile.read(length).decode())
-            if form.get("csrf", [""])[0] != CSRF: return self.respond(403,"Invalid request token")
-            page = form.get("page", ["/"])[0]
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                return self.respond(400, "Invalid content length")
+            is_upload = urllib.parse.urlsplit(self.path).path == "/import-pdf"
+            if length < 0 or length > (10_100_000 if is_upload else 10000):
+                return self.respond(413, "Too large")
+            body = self.rfile.read(length)
+            content_type = self.headers.get("Content-Type", "")
+            upload = None
+            try:
+                if content_type.lower().startswith("multipart/form-data"):
+                    form, upload = parse_multipart_form(content_type, body)
+                else:
+                    form = urllib.parse.parse_qs(body.decode("utf-8"))
+            except (UnicodeDecodeError, LookupError, ValueError) as exc:
+                return self.respond(400, f"Invalid form: {html.escape(str(exc))}")
+            if form.get("csrf", [""])[-1] != CSRF: return self.respond(403,"Invalid request token")
+            page = form.get("page", ["/"])[-1]
             if page not in PAGES: page = "/"
             try:
-                if self.path == "/sync-qq-mail":
-                    note = sync_qq_mail(form.get("email", [""])[0], form.get("authorization_code", [""])[0])
-                elif self.path == "/refresh":
+                path = urllib.parse.urlsplit(self.path).path
+                if path == "/sync-qq-mail":
+                    note = sync_qq_mail(form.get("email", [""])[-1], form.get("authorization_code", [""])[-1])
+                elif path == "/refresh":
                     result=fetch_feeds(); note=f"Feeds checked: {result['items_seen']} items; {len(result['feed_errors'])} source errors"
-                elif self.path in ("/update", "/sync-calendar"):
-                    requested_month = form.get("month", [None])[0] if page == "/calendar" else None
+                elif path in ("/update", "/sync-calendar"):
+                    requested_month = form.get("month", [None])[-1] if page == "/calendar" else None
                     note = sync_apple_calendar(requested_month)
-                elif self.path == "/sync-gmail": note=sync_gmail()
-                elif self.path == "/draw-tarot":
+                    replanned = replan_calendar_conflicts()
+                    if replanned:
+                        note += f" · Replanned after {replanned['slipped']} accepted block(s) conflicted with calendar events."
+                elif path == "/sync-gmail": note=sync_gmail()
+                elif path == "/import-pdf":
+                    if page != "/life-admin": return self.respond(400, "PDF import belongs to Life admin")
+                    if not upload:
+                        raise ValueError("Choose a PDF file.")
+                    filename, content = upload
+                    result = import_pdf_bytes(content, filename, "Upload", source_ref="upload")
+                    note = f"Imported {result['filename']} ({result['pages']} pages)."
+                    if result["scan_required"]:
+                        note += " Scanned PDF: manual review or OCR is required."
+                elif path == "/reminder-action":
+                    if page != "/life-admin": return self.respond(400, "Reminder actions belong to Life admin")
+                    action = form.get("action", [""])[-1]
+                    action = "snooze_3d" if action == "snooze" else action
+                    set_reminder_state(form.get("id", [""])[-1], action)
+                    note = "Reminder updated."
+                elif path == "/extract-life-admin":
+                    if page != "/life-admin": return self.respond(400, "Extraction belongs to Life admin")
+                    if not config().get("life_admin_use_ai"):
+                        raise ValueError("Enable AI extraction in Planner limits & AI first.")
+                    if not os.environ.get("OPENAI_API_KEY"):
+                        raise ValueError("Configure an OpenAI API key before using AI extraction.")
+                    note = "Ambiguous notices checked against their source text."
+                elif path == "/planner-settings":
+                    if page != "/life-admin": return self.respond(400, "Planner settings belong to Life admin")
+                    settings = {key: values[-1] for key, values in form.items()}
+                    save_planner_settings(settings)
+                    note = "Planner settings saved locally."
+                elif path == "/add-task":
+                    if page != "/life-admin": return self.respond(400, "Task intake belongs to Life admin")
+                    add_task(
+                        form.get("title", [""])[-1], form.get("category", [""])[-1],
+                        form.get("duration_mins", [""])[-1], form.get("deadline", [""])[-1],
+                        form.get("priority", ["3"])[-1])
+                    note = "Task added."
+                elif path == "/replan":
+                    if page != "/life-admin": return self.respond(400, "Planning belongs to Life admin")
+                    result = build_time_plan()
+                    note = f"Generated {len(result['blocks'])} proposed blocks."
+                    if result["warning"]:
+                        note += " " + result["warning"]
+                    if result["unplanned"]:
+                        note += " Could not schedule: " + ", ".join(item["title"] for item in result["unplanned"][:5]) + "."
+                elif path == "/plan-action":
+                    if page != "/life-admin": return self.respond(400, "Plan actions belong to Life admin")
+                    action = form.get("action", [""])[-1]
+                    update_plan_block(form.get("id", [""])[-1], action)
+                    note = {"accept": "Plan block accepted.", "done": "Plan block marked done.", "slipped": "Block marked slipped."}[action]
+                    if action == "slipped":
+                        result = build_time_plan()
+                        note += f" Generated {len(result['blocks'])} replacement proposal(s)."
+                        if result["unplanned"]:
+                            note += " Could not schedule: " + ", ".join(item["title"] for item in result["unplanned"][:5]) + "."
+                elif path == "/plan-accept-all":
+                    if page != "/life-admin": return self.respond(400, "Plan actions belong to Life admin")
+                    count = accept_proposed_blocks(now().date())
+                    note = f"Accepted {count} proposed blocks."
+                elif path == "/draw-tarot":
                     if page != "/calendar": return self.respond(400, "Tarot draw belongs to Calendar")
                     draw_daily_tarot()
                     note = "今日塔罗已揭晓。"
-                elif self.path == "/adopt-pet":
+                elif path == "/adopt-pet":
                     if page != "/": return self.respond(400, "Pet adoption belongs to Overview")
-                    note = "Pet: " + adopt_pet(form.get("species", [""])[0], form.get("name", [""])[0])
-                elif self.path == "/pet-chat":
+                    note = "Pet: " + adopt_pet(form.get("species", [""])[-1], form.get("name", [""])[-1])
+                elif path == "/pet-chat":
                     if page != "/": return self.respond(400, "Pet chat belongs to Overview")
-                    note = "Pet: " + talk_to_pet(form.get("message", [""])[0])
-                elif self.path == "/feedback":
-                    con=db(); sid=form.get("id",[""])[0]; choice=form.get("choice",[""])[0]
+                    note = "Pet: " + talk_to_pet(form.get("message", [""])[-1])
+                elif path == "/feedback":
+                    con=db(); sid=form.get("id",[""])[-1]; choice=form.get("choice",[""])[-1]
                     if choice not in ("open","skip") or not con.execute("select 1 from stories where id=?",(sid,)).fetchone(): raise ValueError("Invalid feedback")
                     con.execute("insert or replace into feedback values(?,?,?)",(sid,choice,now().isoformat())); con.commit(); con.close(); note="Feedback saved"
                 else: return self.respond(404,"Not found")
             except Exception as exc:
                 note = (f"抽牌失败：{exc}" if self.path == "/draw-tarot" else
                         f"Pet failed: {exc}" if self.path in ("/adopt-pet", "/pet-chat") else f"Action failed: {exc}")
-            build_brief(use_ai=self.path in ("/update", "/sync-calendar"))
+            path = urllib.parse.urlsplit(self.path).path
+            build_brief(
+                use_ai=path in ("/update", "/sync-calendar"),
+                use_ai_extract=path in ("/sync-qq-mail", "/sync-gmail", "/import-pdf", "/extract-life-admin")
+            )
             self.redirect_with_notice(page, note,
-                                      form.get("month", [None])[0] if page == "/calendar" else None,
-                                      form.get("day", [None])[0] if page == "/calendar" else None)
+                                      form.get("month", [None])[-1] if page == "/calendar" else None,
+                                      form.get("day", [None])[-1] if page == "/calendar" else None)
         def log_message(self, fmt,*args): print(fmt%args)
     server=ThreadingHTTPServer(("127.0.0.1",port),Handler)
     print(f"Open http://127.0.0.1:{port}")
@@ -1661,9 +2764,11 @@ def main():
     parser=argparse.ArgumentParser(); sub=parser.add_subparsers(dest="command",required=True)
     sub.add_parser("connect-gmail"); sub.add_parser("sync-gmail"); sub.add_parser("sync-apple-calendar"); sub.add_parser("refresh"); sub.add_parser("daily-brief"); sub.add_parser("seed-demo")
     b=sub.add_parser("brief"); b.add_argument("--ai", action="store_true", help="Generate a grounded AI priority when OPENAI_API_KEY is configured")
+    b.add_argument("--ai-extract", action="store_true", help="Use optional grounded life-admin extraction when enabled in config")
     s=sub.add_parser("serve"); s.add_argument("--port",type=int,default=8765)
     p=sub.add_parser("import-ics"); p.add_argument("path")
     p=sub.add_parser("import-eml"); p.add_argument("path")
+    p=sub.add_parser("import-pdf"); p.add_argument("path")
     p=sub.add_parser("draft-email"); p.add_argument("mail_id")
     args=parser.parse_args()
     if args.command in ("serve", "daily-brief", "brief", "draft-email", "sync-apple-calendar"):
@@ -1672,12 +2777,22 @@ def main():
     elif args.command=="sync-gmail": print(sync_gmail())
     elif args.command=="sync-apple-calendar": print(sync_apple_calendar())
     elif args.command=="refresh": print(fetch_feeds())
-    elif args.command=="brief": print(json.dumps(build_brief(use_ai=args.ai),ensure_ascii=False,indent=2))
+    elif args.command=="brief":
+        if args.ai_extract and not config().get("life_admin_use_ai"):
+            parser.error("--ai-extract requires life_admin_use_ai=true in data/config.json")
+        if args.ai_extract and not os.environ.get("OPENAI_API_KEY"):
+            parser.error("--ai-extract requires an OpenAI API key in API.txt or OPENAI_API_KEY")
+        print(json.dumps(build_brief(use_ai=args.ai, use_ai_extract=args.ai_extract),ensure_ascii=False,indent=2))
     elif args.command=="daily-brief": scheduler()
     elif args.command=="serve": serve(args.port)
     elif args.command=="seed-demo": seed_demo()
     elif args.command=="import-ics": print(import_ics(args.path),"events imported")
     elif args.command=="import-eml": print(import_eml(args.path),"messages imported")
+    elif args.command=="import-pdf":
+        result = import_pdf(args.path)
+        print(f"Imported {result['filename']} ({result['pages']} pages)")
+        if result["scan_required"]:
+            print("Warning: this PDF has no selectable text; manual review or OCR is required.")
     elif args.command=="draft-email":
         con=db(); msg=con.execute("select * from mail where id=?",(args.mail_id,)).fetchone(); con.close()
         if not msg: parser.error("Mail ID not found")
