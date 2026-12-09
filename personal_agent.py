@@ -45,8 +45,26 @@ TAROT_LOCK = threading.Lock()
 PET_LOCK = threading.Lock()
 PET_TYPES = {"cat": ("Cat", "curious and cozy"), "fox": ("Fox", "playful and clever"), "bunny": ("Bunny", "gentle and bright")}
 SCOPES = "https://www.googleapis.com/auth/gmail.readonly"
-DATE_RE = re.compile(r"\b(20\d{2}[-/](?:0?[1-9]|1[0-2])[-/](?:[0-2]?\d|3[01]))\b")
-KEYWORDS = ("deadline", "due", "submit", "payment", "renew", "expiry", "expire", "appointment", "截止", "到期", "缴费", "提交")
+MAIL_DATE_RE = re.compile(
+    r"(?<![0-9])(?P<year>20[0-9]{2})[-/年](?P<month>[0-9]{1,2})[-/月](?P<day>[0-9]{1,2})(?![0-9])日?"
+    r"|\b(?P<name>Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|"
+    r"Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
+    r"\.?\s+(?P<english_day>[0-9]{1,2}),?\s+(?P<english_year>20[0-9]{2})\b",
+    re.I,
+)
+MAIL_REPLY_RE = re.compile(r"\b(?:reply|respond|confirm|rsvp)\b|回复|确认", re.I)
+MAIL_ACTION_RE = re.compile(
+    r"\b(?:deadline|due|submit|pay|payment|renew(?:al)?|expir(?:y|es?|ation)|"
+    r"complete|return|upload|register)\b|截止|到期|缴费|提交|交付|续费|完成", re.I,
+)
+MAIL_DEADLINE_PREFIX_RE = re.compile(
+    r"\b(?:deadline|due|expires?|expiry(?: date)?|expiration(?: date)?)"
+    r"(?:\s+(?:is|on|by|of|set for))*\s*[:：]?\s*$|(?:截止(?:日期|时间)?|到期(?:日)?)(?:为|是)?\s*[:：]?\s*$",
+    re.I,
+)
+MAIL_DATE_BOUNDARY_RE = re.compile(r"[.;!?。；！？\n]")
+MAIL_DATE_CONNECTOR_RE = re.compile(r"\b(?:by|before|on|no later than)\s*$", re.I)
+MAIL_CHINESE_DEADLINE_RE = re.compile(r"^(?:之?前|截止|到期)|^[^。；！？\n]{0,24}(?:提交|缴费|回复|确认|完成|续费)")
 TAROT_CARDS = (
     ("00", "The Fool", "愚者", "new beginnings, curiosity, openness", "✧"),
     ("01", "The Magician", "魔术师", "initiative, skill, using what is at hand", "✦"),
@@ -409,18 +427,36 @@ def fetch_feeds():
 
 
 def mail_analysis(row):
-    text = row["subject"] + " " + row["body"]
-    dates = []
-    for hit in DATE_RE.findall(text):
-        try: dates.append(dt.date.fromisoformat(hit.replace("/", "-")))
-        except ValueError: pass
-    for month, day, year in re.findall(r"\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+(\d{1,2}),?\s+(20\d{2})\b", text, re.I):
-        try: dates.append(dt.datetime.strptime(f"{month[:3]} {day} {year}", "%b %d %Y").date())
-        except ValueError: pass
-    keyword = any(k in text.lower() for k in KEYWORDS)
-    urgent = any(k in text.lower() for k in ("reply", "respond", "confirm", "回复", "确认"))
-    category = "reply" if urgent else "action" if keyword or dates else "ignore"
-    return {"category": category, "dates": sorted(set(dates)), "uncertain": keyword and not dates}
+    text = f"{row['subject']}\n{row['body']}"
+    needs_reply = bool(MAIL_REPLY_RE.search(text))
+    needs_action = bool(MAIL_ACTION_RE.search(text))
+    dates = set()
+    previous_end = 0
+    for match in MAIL_DATE_RE.finditer(text):
+        prefix = MAIL_DATE_BOUNDARY_RE.split(text[previous_end:match.start()])[-1].strip()
+        suffix = text[match.end():].lstrip()
+        previous_end = match.end()
+        has_action = MAIL_ACTION_RE.search(prefix) or MAIL_REPLY_RE.search(prefix)
+        explicit_deadline = MAIL_DEADLINE_PREFIX_RE.search(prefix)
+        action_date = has_action and MAIL_DATE_CONNECTOR_RE.search(prefix)
+        chinese_deadline = (
+            re.search(r"(?:请于|请在|须在|应于|在|于)$", prefix)
+            and MAIL_CHINESE_DEADLINE_RE.match(suffix)
+        )
+        if not (explicit_deadline or action_date or chinese_deadline):
+            continue
+        try:
+            if match["year"]:
+                date = dt.date(int(match["year"]), int(match["month"]), int(match["day"]))
+            else:
+                date = dt.datetime.strptime(
+                    f"{match['name'][:3]} {match['english_day']} {match['english_year']}", "%b %d %Y"
+                ).date()
+        except ValueError:
+            continue
+        dates.add(date)
+    category = "reply" if needs_reply else "action" if needs_action or dates else "ignore"
+    return {"category": category, "dates": sorted(dates), "uncertain": category != "ignore" and not dates}
 
 
 def choose_stories(con, kind, limit=5):
@@ -1267,8 +1303,24 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
 
 
 def mail_table():
-    con = db(); rows = con.execute("select * from mail order by received desc limit 30").fetchall(); con.close()
-    return "<ul class='list'>" + ("".join(f"<li class='simple-row'><span class='row-badge'>✉</span><span class='row-body'><span class='row-title'>{html.escape(x['subject'])}</span><small>{html.escape(x['sender'])} · {html.escape(mail_analysis(x)['category'])}</small></span></li>" for x in rows) or "<li class='empty'>No mail imported yet.</li>") + "</ul>"
+    con = db()
+    rows = con.execute("select * from mail order by received desc limit 30").fetchall()
+    con.close()
+    items = []
+    for row in rows:
+        analysis = mail_analysis(row)
+        details = [row["sender"], analysis["category"]]
+        if analysis["dates"]:
+            dates = ", ".join(date.isoformat() for date in analysis["dates"])
+            details.append(f"Deadline: {dates}")
+        elif analysis["uncertain"]:
+            details.append("Date needs review")
+        metadata = html.escape(" · ".join(details))
+        items.append(
+            "<li class='simple-row'><span class='row-badge'>✉</span><span class='row-body'>"
+            f"<span class='row-title'>{html.escape(row['subject'])}</span><small>{metadata}</small></span></li>"
+        )
+    return "<ul class='list'>" + ("".join(items) or "<li class='empty'>No mail imported yet.</li>") + "</ul>"
 
 
 def serve(port):

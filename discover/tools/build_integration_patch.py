@@ -8,8 +8,8 @@ import difflib
 import hashlib
 from pathlib import Path
 
-BASELINE_SHA256 = "50c6309bf40eddf6337097656d75f7406d4dca9a94d6c7d2df39934aefcdc421"
-BASELINE_COMMIT = "4ba4af338f0fbfec2bf5f794a2cdb7435d38bb8b"
+BASELINE_SHA256 = "6b727bfee0be60e1924a60d43d8fc757050e4bafce06e1eb032253f57b2522ec"
+BASELINE_COMMIT = "ebe2c852c75625b9df90772c406fdc53d9e3dce9"
 ORIGINAL_DISCOVER = '''    elif page == "/discover":
         title, subtitle, eyebrow = "Discover", "Recent links from your feeds.", "FEEDS"
         actions = action_form("/refresh", "Refresh feeds", True)
