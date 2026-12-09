@@ -110,8 +110,9 @@ def db():
     create table if not exists briefs(day text primary key,body text,created text);
     create table if not exists proposals(id text primary key,kind text,payload text,status text);
     create table if not exists reminder_states(reminder_id text primary key,status text not null check(status in ('open','done','snoozed')),snoozed_until text,updated_at text not null);
-    create table if not exists reminder_extractions(mail_id text primary key,source_hash text not null,category text not null,title text not null,due_date text,amount text,confidence real,evidence_quote text,updated_at text not null,reason text not null default '');
+    create table if not exists reminder_extractions(mail_id text primary key,source_hash text not null,category text not null,email_type text not null default 'ignored' check(email_type in ('bill','renewal','appointment','others','ignored')),title text not null,due_date text,amount text,confidence real,evidence_quote text,updated_at text not null,reason text not null default '');
     create table if not exists mail_checks(mail_id text primary key,source_hash text not null,method text not null check(method in ('code','ai')),classification text not null check(classification in ('clear','ambiguous','ignored')),checked_at text not null,reason text not null default '',user_requested integer not null default 0);
+    create table if not exists reminder_manual_edits(mail_id text primary key,title text not null,email_type text not null check(email_type in ('bill','renewal','appointment','others','ignored')),due_date text,amount text not null default '',notes text not null default '',status text not null default 'open' check(status in ('open','done','snoozed')),snoozed_until text,updated_at text not null);
     create table if not exists tasks(id text primary key,title text not null,category text not null,duration_mins integer not null,deadline text,priority integer not null default 3,status text not null default 'open',scheduling_mode text not null default 'beforehand',earliest_start text,latest_start text,fixed_start text,min_lead_days integer not null default 2,prep_minutes integer not null default 0,prep_days_before integer not null default 1,buffer_before_minutes integer not null default 0,buffer_after_minutes integer not null default 0,max_chunk_minutes integer,min_chunk_minutes integer,preferred_time_of_day text,allowed_days text not null default '[]',blocked_days text not null default '[]',depends_on text not null default '[]');
     create table if not exists plan_blocks(id text primary key,day text not null,start text not null,end text not null,category text not null,title text not null,source_ref text,rationale text,status text not null default 'proposed');
     create table if not exists plan_block_details(block_id text primary key,task_id text,block_type text not null default 'main',scheduling_mode text not null default 'asap',reserved_start text,reserved_end text,buffer_before_minutes integer not null default 0,buffer_after_minutes integer not null default 0);
@@ -122,6 +123,14 @@ def db():
     extraction_columns = {row["name"] for row in con.execute("pragma table_info(reminder_extractions)")}
     if "reason" not in extraction_columns:
         con.execute("alter table reminder_extractions add column reason text not null default ''")
+    if "email_type" not in extraction_columns:
+        con.execute("alter table reminder_extractions add column email_type text")
+        con.execute(
+            "update reminder_extractions set email_type=case "
+            "when category in ('bill','renewal','appointment','others','ignored') then category "
+            "when category='none' then 'ignored' else 'others' end")
+    con.execute("update reminder_extractions set category='ignored' where category='none'")
+    con.execute("update reminder_extractions set category='others' where category='other'")
     check_columns = {row["name"] for row in con.execute("pragma table_info(mail_checks)")}
     if "user_requested" not in check_columns:
         con.execute("alter table mail_checks add column user_requested integer not null default 0")
@@ -536,7 +545,12 @@ ADMIN_LABELS = {
     "bill": "Bill",
     "renewal": "Renewal",
     "appointment": "Appointment",
+    "others": "Other actionable",
+    "ignored": "Ignored",
 }
+EMAIL_TYPES = ("bill", "renewal", "appointment", "others", "ignored")
+REMINDER_DUE_SOON_DAYS = 7
+REMINDER_LEAD_DAYS = {"bill": 7, "renewal": 30, "appointment": 3, "others": 7}
 
 
 def life_admin_category(row):
@@ -544,7 +558,37 @@ def life_admin_category(row):
     for category, pattern in ADMIN_PATTERNS:
         if pattern.search(text):
             return category
-    return ""
+    if mail_analysis(row)["category"] in ("action", "reply"):
+        return "others"
+    return "ignored"
+
+
+def urgency_time_tag(deadline, current_day, status="open"):
+    if status == "done":
+        return "completed"
+    if not deadline:
+        return "prepare"
+    try:
+        due_day = deadline if isinstance(deadline, dt.date) else dt.date.fromisoformat(str(deadline)[:10])
+    except (TypeError, ValueError):
+        return "prepare"
+    days_until_due = (due_day - current_day).days
+    if days_until_due < 0:
+        return "overdue"
+    if days_until_due == 0:
+        return "today"
+    if days_until_due <= REMINDER_DUE_SOON_DAYS:
+        return "due_soon"
+    return "prepare"
+
+
+def _resolved_deadline(value):
+    if not value:
+        return None
+    try:
+        return value if isinstance(value, dt.date) else dt.date.fromisoformat(str(value)[:10])
+    except (TypeError, ValueError):
+        return None
 
 
 def reminder_id(mail_id, due_date, category=""):
@@ -556,11 +600,16 @@ def extract_admin_with_ai(row, analysis):
     """Resolve date/category ambiguity only to dates supported by quoted source text."""
     if not os.environ.get("OPENAI_API_KEY"):
         return None
-    source = f"Subject: {row['subject']}\n{row['body'][:8000]}"
+    source = (
+        f"Subject: {row['subject']}\n"
+        f"Received: {row.get('received', '')}\n"
+        f"Body:\n{row['body'][:8000]}"
+    )
     schema = {
         "type": "object",
         "properties": {
-            "category": {"type": "string", "enum": ["bill", "renewal", "appointment", "none", "ambiguous"]},
+            "email_type": {"type": "string", "enum": list(EMAIL_TYPES)},
+            "classification": {"type": "string", "enum": ["clear", "ambiguous", "ignored"]},
             "title": {"type": "string"},
             "due_date": {"type": "string"},
             "amount": {"type": "string"},
@@ -568,19 +617,27 @@ def extract_admin_with_ai(row, analysis):
             "evidence_quote": {"type": "string"},
             "reason": {"type": "string"},
         },
-        "required": ["category", "title", "due_date", "amount", "confidence", "evidence_quote", "reason"],
+        "required": [
+            "email_type", "classification", "title", "due_date", "amount",
+            "confidence", "evidence_quote", "reason",
+        ],
         "additionalProperties": False,
     }
     payload = {
         "model": os.environ.get("OPENAI_MODEL", "gpt-6.2-sol"),
         "instructions": (
-            "Extract one actionable personal bill, renewal, or appointment from the supplied source. "
+            "Extract an actionable personal email item from the supplied source. Classify email_type "
+            "as bill, renewal, appointment, or others. Use others for a real deadline/actionable item "
+            "that does not fit the first three types; do not label it ignored merely because its type is "
+            "unusual. Use ignored only for non-actionable noise or irrelevant messages. "
             "Use only explicit source text; do not infer relative dates or invent a date or amount. "
             "Choose due_date only from supplied candidate dates. Quote the exact evidence supporting "
-            "the selected category and date. If the source is not actionable, use category none. If it "
-            "is actionable but its category or date cannot be resolved from the evidence, use category "
-            "ambiguous and explain why in reason. For none or ambiguous, leave title, due_date, amount, "
-            "and evidence_quote empty. Return schema-conforming JSON."
+            "the selected email_type and date. Use classification clear only when the actionable item "
+            "and one supported date are clear. If the item seems actionable but its date or type is "
+            "uncertain, use classification ambiguous, choose the best email_type (use others when it "
+            "does not fit bill, renewal, or appointment), and explain why in reason. For ambiguous or "
+            "ignored items, leave title, due_date, amount, and evidence_quote empty. For ignored, set "
+            "email_type to ignored. Return schema-conforming JSON."
         ),
         "input": json.dumps({
             "source": source,
@@ -598,27 +655,37 @@ def extract_admin_with_ai(row, analysis):
     result = json.loads(openai_text(payload))
     if not isinstance(result, dict):
         raise ValueError("Invalid life-admin extraction")
-    category = result.get("category")
+    email_type = result.get("email_type")
+    classification = result.get("classification")
     title = result.get("title")
     due_date = result.get("due_date")
     evidence = result.get("evidence_quote")
     amount = result.get("amount")
     confidence = result.get("confidence")
     reason = result.get("reason")
-    if category not in ("bill", "renewal", "appointment", "none", "ambiguous"):
-        raise ValueError("Invalid life-admin category")
+    if email_type not in EMAIL_TYPES or classification not in ("clear", "ambiguous", "ignored"):
+        raise ValueError("Invalid life-admin email type or classification")
     if (not isinstance(title, str) or not isinstance(due_date, str)
             or not isinstance(amount, str) or not isinstance(evidence, str)
             or isinstance(confidence, bool) or not isinstance(confidence, (int, float))
             or not 0 <= confidence <= 1
             or not isinstance(reason, str) or len(reason) > 300):
         raise ValueError("Invalid life-admin extraction fields")
-    if category in ("none", "ambiguous"):
+    if classification in ("ignored", "ambiguous"):
+        if (classification == "ignored") != (email_type == "ignored"):
+            raise ValueError("Email type and classification disagree.")
         if title or due_date or amount or evidence:
             raise ValueError("Unresolved extraction included reminder evidence")
-        if category == "ambiguous" and not reason.strip():
+        if classification == "ambiguous" and not reason.strip():
             raise ValueError("Ambiguous extraction needs an explanation")
-        return {"category": category, "reason": reason.strip()}
+        return {
+            "category": "ambiguous" if classification == "ambiguous" else "ignored",
+            "email_type": email_type,
+            "classification": classification,
+            "reason": reason.strip(),
+        }
+    if email_type == "ignored":
+        raise ValueError("A clear extraction must be actionable.")
     try:
         chosen = dt.date.fromisoformat(due_date)
     except (TypeError, ValueError) as exc:
@@ -638,7 +705,9 @@ def extract_admin_with_ai(row, analysis):
     if not title.strip() or len(title) > 160:
         raise ValueError("Invalid extracted reminder title")
     return {
-        "category": category,
+        "category": email_type,
+        "email_type": email_type,
+        "classification": "clear",
         "title": title.strip(),
         "due_date": chosen,
         "amount": amount[:80],
@@ -650,6 +719,8 @@ def extract_admin_with_ai(row, analysis):
 
 
 def code_mail_classification(analysis, category):
+    if category == "ignored":
+        return "ignored", "Code found no bill, renewal, appointment, or other actionable item."
     if category:
         if (analysis["uncertain"] or not analysis["dates"]
                 or len(analysis["possible_dates"]) > 1 or analysis["ambiguous_dates"]):
@@ -677,14 +748,72 @@ def save_admin_extraction(con, mail_id, source_hash, extraction):
     due_date = extraction.get("due_date")
     if isinstance(due_date, dt.date):
         due_date = due_date.isoformat()
+    email_type = extraction.get("email_type") or (
+        "ignored" if extraction.get("category") in ("none", "ignored")
+        else "others" if extraction.get("category") == "ambiguous"
+        else extraction.get("category", "others"))
+    category = extraction.get("category", email_type)
+    if category == "none":
+        category = "ignored"
     con.execute(
         "insert or replace into reminder_extractions "
-        "(mail_id,source_hash,category,title,due_date,amount,confidence,evidence_quote,updated_at,reason) "
-        "values(?,?,?,?,?,?,?,?,?,?)",
-        (mail_id, source_hash, extraction["category"], extraction.get("title", ""),
+        "(mail_id,source_hash,category,email_type,title,due_date,amount,confidence,evidence_quote,updated_at,reason) "
+        "values(?,?,?,?,?,?,?,?,?,?,?)",
+        (mail_id, source_hash, category, email_type, extraction.get("title", ""),
          due_date, extraction.get("amount", ""), extraction.get("confidence"),
          extraction.get("evidence_quote", ""), now().isoformat(),
          extraction.get("reason", "")))
+
+
+def save_admin_manual_edit(mail_id, title, email_type, due_date, amount, notes, status, snoozed_until=""):
+    mail_id = str(mail_id).strip()
+    title = str(title).strip()
+    email_type = str(email_type).strip()
+    amount = str(amount).strip()
+    notes = str(notes).strip()
+    status = str(status).strip()
+    due_date = str(due_date).strip()
+    snoozed_until = str(snoozed_until).strip()
+    if not mail_id or len(title) > 160 or not title:
+        raise ValueError("Reminder title must contain 1–160 characters.")
+    if email_type not in EMAIL_TYPES:
+        raise ValueError("Choose a valid reminder type.")
+    if status not in ("open", "done", "snoozed"):
+        raise ValueError("Choose open, done, or snoozed status.")
+    if len(amount) > 80:
+        raise ValueError("Amount must be 80 characters or fewer.")
+    if len(notes) > 1000:
+        raise ValueError("Notes must be 1,000 characters or fewer.")
+    if due_date:
+        try:
+            due_date = dt.date.fromisoformat(due_date).isoformat()
+        except ValueError as exc:
+            raise ValueError("Deadline must be a valid YYYY-MM-DD date.") from exc
+    if status == "snoozed":
+        if not snoozed_until:
+            raise ValueError("Enter a snoozed-until date.")
+        try:
+            snoozed_until = dt.date.fromisoformat(snoozed_until).isoformat()
+        except ValueError as exc:
+            raise ValueError("Snoozed-until must be a valid YYYY-MM-DD date.") from exc
+    else:
+        snoozed_until = ""
+    if email_type == "ignored":
+        due_date = ""
+    con = db()
+    try:
+        if not con.execute(
+                "select 1 from mail where id=? and source!='PDF'", (mail_id,)).fetchone():
+            raise ValueError("Email reminder was not found.")
+        with con:
+            con.execute(
+                "insert or replace into reminder_manual_edits "
+                "(mail_id,title,email_type,due_date,amount,notes,status,snoozed_until,updated_at) "
+                "values(?,?,?,?,?,?,?,?,?)",
+                (mail_id, title, email_type, due_date or None, amount, notes, status,
+                 snoozed_until or None, now().isoformat()))
+    finally:
+        con.close()
 
 
 def recheck_admin_mail_with_ai(scope):
@@ -699,7 +828,9 @@ def recheck_admin_mail_with_ai(scope):
         entries = [dict(row) for row in con.execute(
             "select m.*,c.source_hash as checked_hash,c.method,c.classification "
             "from mail m left join mail_checks c on c.mail_id=m.id "
-            "where m.source != 'PDF' order by m.received desc")]
+            "where m.source != 'PDF' and not exists "
+            "(select 1 from reminder_manual_edits e where e.mail_id=m.id) "
+            "order by m.received desc")]
     finally:
         con.close()
 
@@ -719,10 +850,7 @@ def recheck_admin_mail_with_ai(scope):
             extraction = extract_admin_with_ai(item, analysis)
             if extraction is None:
                 raise ValueError("AI extraction did not return a result.")
-            classification = (
-                "ambiguous" if extraction["category"] == "ambiguous"
-                else "ignored" if extraction["category"] == "none"
-                else "clear")
+            classification = extraction["classification"]
             checked.append((item, extraction, classification))
         except urllib.error.HTTPError as exc:
             failures.append(openai_error_message(exc))
@@ -781,6 +909,15 @@ def set_reminder_state(reminder_identifier, action, day=None):
             if target:
                 break
         if target is None:
+            for manual in con.execute(
+                    "select mail_id,due_date from reminder_manual_edits where due_date is not null"):
+                candidate = _resolved_deadline(manual["due_date"])
+                if candidate and reminder_id(manual["mail_id"], candidate) == reminder_identifier:
+                    mail = next((item for item in mails if item["id"] == manual["mail_id"]), None)
+                    if mail:
+                        target = mail, candidate
+                        break
+        if target is None:
             raise ValueError("Reminder source was not found.")
         mail, due_date = target
         status = "open"
@@ -796,6 +933,10 @@ def set_reminder_state(reminder_identifier, action, day=None):
             con.execute(
                 "insert or replace into reminder_states values(?,?,?,?)",
                 (reminder_identifier, status, snoozed_until, now().isoformat()))
+            con.execute(
+                "update reminder_manual_edits set status=?,snoozed_until=?,updated_at=? "
+                "where mail_id=?",
+                (status, snoozed_until, now().isoformat(), mail["id"]))
     finally:
         con.close()
 
@@ -1842,6 +1983,22 @@ def build_time_plan(day=None, use_ai=None):
         for mail in mails:
             category = life_admin_category(mail)
             analysis = mail_analysis(mail)
+            manual = con.execute(
+                "select title,email_type,due_date,status,snoozed_until from reminder_manual_edits "
+                "where mail_id=?", (mail["id"],)).fetchone()
+            if manual:
+                manual_deadline = _resolved_deadline(manual["due_date"])
+                if (manual["email_type"] == "ignored" or manual["status"] == "done"
+                        or (manual["status"] == "snoozed" and manual["snoozed_until"]
+                            and manual["snoozed_until"] > day.isoformat())
+                        or manual_deadline is None):
+                    continue
+                category = manual["email_type"]
+                dates = [manual_deadline]
+                task_title = manual["title"]
+            else:
+                dates = analysis["dates"]
+                task_title = mail["subject"] or "Review email notice"
             extraction = con.execute(
                 "select * from reminder_extractions where mail_id=?", (mail["id"],)).fetchone()
             check = con.execute(
@@ -1851,16 +2008,15 @@ def build_time_plan(day=None, use_ai=None):
             ai_override = (
                 check and check["method"] == "ai" and check["user_requested"]
                 and check["source_hash"] == source_hash)
-            if ((settings.get("life_admin_use_ai") is True or ai_override) and extraction
+            if (not manual and (settings.get("life_admin_use_ai") is True or ai_override) and extraction
                     and extraction["source_hash"] == source_hash):
-                if extraction["category"] in ("none", "ambiguous"):
+                if extraction["category"] in ("ignored", "ambiguous"):
                     continue
-                category = extraction["category"]
+                category = extraction["email_type"]
                 dates = [dt.date.fromisoformat(extraction["due_date"])] if extraction["due_date"] else []
                 task_title = extraction["title"]
-            else:
-                dates = analysis["dates"]
-                task_title = mail["subject"] or "Review email notice"
+            if category == "ignored":
+                continue
             if not dates and not category:
                 continue
             for due_date in dates:
@@ -2288,6 +2444,10 @@ def build_brief(day=None, use_ai=False, use_ai_extract=False):
         row["reminder_id"]: dict(row)
         for row in con.execute("select * from reminder_states")
     }
+    manual_edits = {
+        row["mail_id"]: dict(row)
+        for row in con.execute("select * from reminder_manual_edits")
+    }
     reminders = []
     verification_by_mail = {}
     ai_extraction_enabled = config().get("life_admin_use_ai") is True
@@ -2295,6 +2455,80 @@ def build_brief(day=None, use_ai=False, use_ai_extract=False):
         a = mail_analysis(row)
         reminder_category = life_admin_category(row)
         source_hash = hashlib.sha256((row["subject"] + "\0" + row["body"]).encode()).hexdigest()
+        manual = manual_edits.get(row["id"])
+        if manual:
+            manual_status = manual["status"]
+            snoozed_until = manual.get("snoozed_until")
+            if (manual_status == "snoozed"
+                    and (not snoozed_until or snoozed_until <= day.isoformat())):
+                manual_status, snoozed_until = "open", None
+                with con:
+                    con.execute(
+                        "update reminder_manual_edits set status='open',snoozed_until=null,updated_at=? "
+                        "where mail_id=?",
+                        (now().isoformat(), row["id"]))
+                manual.update({"status": manual_status, "snoozed_until": None})
+            email_type = manual["email_type"]
+            deadline = _resolved_deadline(manual.get("due_date"))
+            classification = (
+                "ignored" if email_type == "ignored"
+                else "clear" if deadline else "ambiguous")
+            verification = {
+                "source_hash": source_hash, "method": "human",
+                "classification": classification, "reason": manual.get("notes", ""),
+                "status": "human edited",
+            }
+            verification_by_mail[row["id"]] = verification
+            if classification == "ambiguous":
+                review_needed.append({
+                    "mail_id": row["id"], "title": manual["title"],
+                    "source": row["source"], "sender": row["sender"],
+                    "body": row["body"],
+                    "reason": manual.get("notes") or "This actionable reminder has no resolved deadline.",
+                })
+            if deadline and email_type != "ignored":
+                if manual_status != "done" and day <= deadline <= day + dt.timedelta(days=7):
+                    due.append({
+                        "date": deadline.isoformat(), "title": manual["title"],
+                        "source": row["source"], "mail_id": row["id"],
+                        "category": email_type,
+                    })
+                if day - dt.timedelta(days=30) <= deadline <= day + dt.timedelta(days=horizon):
+                    matching_events = [
+                        event["title"] for event in events
+                        if iso(event["start"]).date() == deadline
+                    ]
+                    time_tag = urgency_time_tag(deadline, day, manual_status)
+                    reminders.append({
+                        "id": reminder_id(row["id"], deadline),
+                        "date": deadline.isoformat(),
+                        "title": manual["title"],
+                        "source": row["source"],
+                        "sender": row["sender"],
+                        "received": row["received"],
+                        "mail_id": row["id"],
+                        "category": email_type,
+                        "email_type": email_type,
+                        "amount": manual["amount"],
+                        "confidence": None,
+                        "evidence_quote": "",
+                        "date_ambiguous": False,
+                        "alternate_dates": [],
+                        "days_until_due": (deadline - day).days,
+                        "priority": time_tag,
+                        "time_tag": time_tag,
+                        "lead_days": REMINDER_LEAD_DAYS.get(
+                            email_type, REMINDER_LEAD_DAYS["others"]),
+                        "event_titles": matching_events,
+                        "status": manual_status,
+                        "snoozed_until": snoozed_until,
+                        "extraction_warning": "",
+                        "verification_status": "human edited",
+                        "verification_reason": manual.get("notes", ""),
+                        "manual_notes": manual.get("notes", ""),
+                        "body": row["body"],
+                    })
+            continue
         stored_check = con.execute(
             "select * from mail_checks where mail_id=?", (row["id"],)).fetchone()
         if not stored_check or stored_check["source_hash"] != source_hash:
@@ -2325,13 +2559,21 @@ def build_brief(day=None, use_ai=False, use_ai_extract=False):
         if (stored_extraction and stored_extraction["source_hash"] == source_hash
                 and (ai_extraction_enabled or verification["method"] == "ai")):
             extracted = dict(stored_extraction)
-            if extracted["category"] not in ("none", "ambiguous"):
+            extracted["email_type"] = extracted.get("email_type") or (
+                "ignored" if extracted["category"] in ("none", "ignored")
+                else "others" if extracted["category"] == "ambiguous"
+                else extracted["category"])
+            if extracted["category"] == "none":
+                extracted["category"] = "ignored"
+            extracted["classification"] = (
+                "ambiguous" if extracted["category"] == "ambiguous"
+                else "ignored" if extracted["category"] == "ignored"
+                else "clear")
+            if extracted["category"] not in ("ignored", "ambiguous"):
                 extracted["due_date"] = dt.date.fromisoformat(extracted["due_date"])
             if verification["method"] != "ai":
                 classification = (
-                    "ambiguous" if extracted["category"] == "ambiguous"
-                    else "ignored" if extracted["category"] == "none"
-                    else "clear")
+                    extracted["classification"])
                 save_mail_check(
                     con, row["id"], source_hash, "ai", classification,
                     extracted.get("reason", ""))
@@ -2344,7 +2586,8 @@ def build_brief(day=None, use_ai=False, use_ai_extract=False):
         elif stored_extraction:
             with con:
                 con.execute("delete from reminder_extractions where mail_id=?", (row["id"],))
-        if a["uncertain"] or (reminder_category and len(a["possible_dates"]) > 1):
+        if a["uncertain"] or (
+                reminder_category != "ignored" and len(a["possible_dates"]) > 1):
             reason = (
                 "Action keywords were found, but rule-based date parsing could not confirm a supported date."
                 if a["uncertain"] else "The message contains multiple possible dates; the correct date needs confirmation."
@@ -2363,16 +2606,13 @@ def build_brief(day=None, use_ai=False, use_ai_extract=False):
         extraction_warning = ""
         if ((use_ai or use_ai_extract) and ai_extraction_enabled
                 and os.environ.get("OPENAI_API_KEY")
-                and (reminder_category or a["uncertain"])
+                and (reminder_category != "ignored" or a["uncertain"])
                 and (a["uncertain"] or len(a["possible_dates"]) > 1)):
             try:
                 fresh_extraction = extract_admin_with_ai(row, a)
                 if fresh_extraction is not None:
                     extracted = fresh_extraction
-                    classification = (
-                        "ambiguous" if extracted["category"] == "ambiguous"
-                        else "ignored" if extracted["category"] == "none"
-                        else "clear")
+                    classification = extracted["classification"]
                     with con:
                         save_admin_extraction(con, row["id"], source_hash, extracted)
                         save_mail_check(
@@ -2386,7 +2626,7 @@ def build_brief(day=None, use_ai=False, use_ai_extract=False):
                     verification_by_mail[row["id"]] = verification
             except (OSError, ValueError, KeyError, TypeError, urllib.error.HTTPError):
                 extraction_warning = "AI date check unavailable; verify the source."
-        if extracted and extracted["category"] == "none":
+        if extracted and extracted["category"] == "ignored":
             continue
         if extracted and extracted["category"] == "ambiguous":
             if review_entry is None:
@@ -2414,14 +2654,20 @@ def build_brief(day=None, use_ai=False, use_ai_extract=False):
             }
         if review_entry:
             review_needed.append(review_entry)
+        if verification["classification"] == "ambiguous":
+            continue
 
-        for date in a["dates"]:
-            if day <= date <= day + dt.timedelta(days=7):
+        selected_due_dates = (
+            [extracted["due_date"]] if extracted else a["dates"])
+        for date in selected_due_dates:
+            if (verification["classification"] == "clear"
+                    and day <= date <= day + dt.timedelta(days=7)):
                 due.append({"date":date.isoformat(), "title":row["subject"], "source":row["source"], "mail_id":row["id"], "category":a["category"]})
-        if not reminder_category and not extracted:
+        if reminder_category == "ignored" and not extracted:
             continue
         selected_dates = [extracted["due_date"]] if extracted else a["dates"]
-        selected_category = extracted["category"] if extracted else reminder_category
+        selected_category = (
+            extracted.get("email_type", extracted["category"]) if extracted else reminder_category)
         for date in selected_dates:
             if not day - dt.timedelta(days=30) <= date <= day + dt.timedelta(days=horizon):
                 continue
@@ -2435,8 +2681,9 @@ def build_brief(day=None, use_ai=False, use_ai_extract=False):
                 event["title"] for event in events
                 if iso(event["start"]).date() == date
             ]
-            lead_days = {"bill": 7, "renewal": 30, "appointment": 3}[selected_category]
+            lead_days = REMINDER_LEAD_DAYS.get(selected_category, REMINDER_LEAD_DAYS["others"])
             countdown = (date - day).days
+            time_tag = urgency_time_tag(date, day, status)
             reminders.append({
                 "id": identifier,
                 "date": date.isoformat(),
@@ -2446,6 +2693,7 @@ def build_brief(day=None, use_ai=False, use_ai_extract=False):
                 "received": row["received"],
                 "mail_id": row["id"],
                 "category": selected_category,
+                "email_type": selected_category,
                 "amount": extracted["amount"] if extracted else a["amount"],
                 "confidence": extracted["confidence"] if extracted else None,
                 "evidence_quote": extracted["evidence_quote"] if extracted else "",
@@ -2456,7 +2704,8 @@ def build_brief(day=None, use_ai=False, use_ai_extract=False):
                     if item["date"] == date and item["alternate_date"]
                 ],
                 "days_until_due": countdown,
-                "priority": "overdue" if countdown < 0 else "due_soon" if countdown <= 7 else "prepare" if countdown <= lead_days else "upcoming",
+                "priority": time_tag,
+                "time_tag": time_tag,
                 "lead_days": lead_days,
                 "event_titles": matching_events,
                 "status": status,
@@ -2479,13 +2728,53 @@ def build_brief(day=None, use_ai=False, use_ai_extract=False):
     admin_entries = []
     for row in mails:
         verification = verification_by_mail[row["id"]]
+        manual = manual_edits.get(row["id"])
+        if manual:
+            email_type = manual["email_type"]
+            deadline = _resolved_deadline(manual.get("due_date"))
+            classification = (
+                "ignored" if email_type == "ignored"
+                else "clear" if deadline else "ambiguous")
+            admin_entries.append({
+                "mail_id": row["id"],
+                "title": manual["title"],
+                "sender": row["sender"],
+                "source": row["source"],
+                "body": row["body"],
+                "category": email_type,
+                "email_type": email_type,
+                "classification": classification,
+                "method": "human",
+                "verification_status": "human edited",
+                "amount": manual["amount"],
+                "reason": manual.get("notes", ""),
+                "date": deadline.isoformat() if deadline else "",
+                "reminders": reminders_by_mail.get(row["id"], []),
+                "manual_notes": manual.get("notes", ""),
+                "status": manual["status"],
+                "snoozed_until": manual.get("snoozed_until"),
+                "manual_edited": True,
+            })
+            continue
         extraction = con.execute(
-            "select category,due_date,reason from reminder_extractions "
+            "select category,email_type,due_date,reason,amount from reminder_extractions "
             "where mail_id=? and source_hash=?",
             (row["id"], verification["source_hash"])).fetchone()
-        category = (
-            extraction["category"] if extraction and extraction["category"] not in ("none", "ambiguous")
-            else life_admin_category(row))
+        email_type = extraction["email_type"] if extraction else life_admin_category(row)
+        if email_type not in EMAIL_TYPES:
+            email_type = "others"
+        resolved_dates = sorted({
+            date for item in reminders_by_mail.get(row["id"], [])
+            if (date := _resolved_deadline(item.get("date"))) is not None
+        })
+        resolved_date = ""
+        if verification["classification"] != "ambiguous":
+            if extraction and extraction["category"] not in ("ignored", "ambiguous"):
+                resolved_date = extraction["due_date"] or ""
+            elif verification["classification"] == "clear":
+                code_dates = mail_analysis(row)["possible_dates"]
+                if len(code_dates) == 1:
+                    resolved_date = code_dates[0].isoformat()
         review_entry = review_by_mail.get(row["id"])
         admin_entries.append({
             "mail_id": row["id"],
@@ -2493,20 +2782,32 @@ def build_brief(day=None, use_ai=False, use_ai_extract=False):
             "sender": row["sender"],
             "source": row["source"],
             "body": row["body"],
-            "category": category or "other",
+            "category": email_type,
+            "email_type": email_type,
             "classification": verification["classification"],
             "method": verification["method"],
             "verification_status": verification["status"],
+            "amount": (
+                extraction["amount"] if extraction and extraction["amount"]
+                else mail_analysis(row)["amount"]),
             "reason": (
                 review_entry.get("reason", "") if review_entry
                 else verification.get("reason", "")),
-            "date": extraction["due_date"] if extraction and extraction["due_date"] else "",
+            "date": resolved_date,
             "reminders": reminders_by_mail.get(row["id"], []),
+            "status": "open",
+            "manual_notes": "",
+            "manual_edited": False,
         })
-    admin_entries.sort(key=lambda item: (
-        item["classification"] != "ambiguous",
-        item["title"].lower(),
-    ))
+    def admin_entry_sort_key(item):
+        deadline = None if item["classification"] == "ambiguous" else _resolved_deadline(item.get("date"))
+        return (
+            deadline is None,
+            deadline or dt.date.max,
+            item.get("mail_id", ""),
+            item.get("title", "").casefold(),
+        )
+    admin_entries.sort(key=admin_entry_sort_key)
     today_events = [e for e in events if iso(e["start"]).date() == day]
     news, papers = choose_stories(con,"news"), choose_stories(con,"paper")
     interests = config().get("learning_interests", [])
@@ -2860,6 +3161,23 @@ STYLE += """
 .reminder-filters select:focus-visible{outline:3px solid #c3ccff;outline-offset:2px;border-color:#6578e8;box-shadow:0 0 0 3px #4258e815}
 .reminder-filters button{border-radius:10px;background:#eef1fb;color:#5062a3;transition:background .18s,transform .18s}
 .reminder-filters button:hover{transform:translateY(-1px)}
+.admin-badge.time-tag.today{background:#ffdf72;color:#704300;box-shadow:0 0 0 2px #ffdf7250;font-size:10px}
+.admin-badge.time-tag.overdue{background:#ffe5df;color:#a23f31}
+.admin-badge.time-tag.due_soon{background:#fff0d6;color:#805215}
+.admin-badge.time-tag.prepare{background:#eaf0e8;color:#496b53}
+.verification-tag.human-edited-tag{border-color:#b9d8c6;background:#e6f4eb;color:#286b48;font-weight:850}
+.admin-edit{margin-top:9px;padding:0;border:0}
+.admin-edit-toggle{display:inline-flex;align-items:center;gap:6px;padding:6px 9px;border:1px solid #dfe5ef;border-radius:8px;background:#fff;color:#5266bd;font-size:10px;font-weight:750;transition:background .16s,border-color .16s,transform .16s}
+.admin-edit-toggle:hover{border-color:#b9c5f1;background:#f3f5ff;transform:translateY(-1px)}
+.admin-edit-toggle span:first-child{font-size:14px;line-height:1}
+.admin-reminder-form{display:grid;gap:9px;margin-top:8px;padding:13px;border:1px solid #e1e7f1;border-radius:11px;background:#f8faff}
+.admin-reminder-form label{display:grid;gap:4px;color:#596a81;font-size:10px;font-weight:750}
+.admin-reminder-form input,.admin-reminder-form select,.admin-reminder-form textarea{width:100%;min-height:36px;padding:7px 9px;border:1px solid #dce3ee;border-radius:8px;background:#fff;color:#26354b;font:inherit}
+.admin-reminder-form textarea{resize:vertical;min-height:62px}
+.admin-reminder-form .field-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.admin-edit-hint{color:#8794a5;font-size:9px;line-height:1.5}
+.admin-reminder-form .button{justify-self:start;min-height:36px;padding:7px 11px;font-size:10px}
+@media(max-width:500px){.admin-reminder-form .field-row{grid-template-columns:1fr}}
 .health-warning{position:relative;cursor:help;text-decoration:underline dotted #9b7651;text-underline-offset:3px}
 .health-warning:focus-visible{outline:2px solid #b89057;outline-offset:2px;border-radius:4px}
 .health-tooltip{position:absolute;z-index:40;left:0;bottom:calc(100% + 10px);width:max-content;max-width:min(360px,calc(100vw - 48px));padding:11px 13px;border:1px solid #d5c7ae;border-radius:10px;background:#1f2c42;color:#f8f6ef;box-shadow:0 10px 24px #17233c35;font-size:11px;font-weight:500;line-height:1.55;text-decoration:none;white-space:normal;pointer-events:none;opacity:0;visibility:hidden;transform:translateY(4px);transition:opacity .16s ease,transform .16s ease,visibility 0s linear .16s}
@@ -3247,10 +3565,49 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
     due = rows(brief["due"], lambda x: f"<div class='simple-row'><span class='row-badge amber'>↗</span><div class='row-body'><div class='row-title'>{esc(x['title'])}</div><div class='row-meta'>{esc(x['date'])} · {esc(x['source'])}</div></div></div>")
     news = rows(brief["news"], lambda x: f"<div class='simple-row'><span class='row-badge'>↗</span><div class='row-body'><a href='{esc(x['url'],quote=True)}' target='_blank' rel='noopener noreferrer'>{esc(x['title'])}</a><small>{'New since yesterday · ' if x['new_since_yesterday'] else ''}{esc(x['source'])}</small><form class='tiny-actions' method='post' action='/feedback'><input type='hidden' name='csrf' value='{CSRF}'><input type='hidden' name='page' value='/discover'><input type='hidden' name='id' value='{esc(x['id'],quote=True)}'><button name='choice' value='open'>Useful</button><button name='choice' value='skip'>Skip</button></form></div></div>")
     learning = rows(brief["learning"], lambda x: f"<div class='simple-row'><span class='row-badge green'>✦</span><div class='row-body'><a href='{esc(x['url'],quote=True)}' target='_blank' rel='noopener noreferrer'>{esc(x['title'])}</a><small>Read abstract → reproduce one idea → note a limitation</small></div></div>")
+    def admin_edit_panel(entry, due_date=None, amount=None, status=None, snoozed_until=None):
+        mail_id = entry["mail_id"]
+        current_date = _resolved_deadline(due_date if due_date is not None else entry.get("date"))
+        current_type = entry.get("email_type", entry.get("category", "others"))
+        current_status = status or entry.get("status", "open")
+        current_amount = (entry.get("amount") or "") if amount is None else (amount or "")
+        current_snooze = snoozed_until or entry.get("snoozed_until") or ""
+        fields = (
+            ("bill", "Bill"), ("renewal", "Renewal"), ("appointment", "Appointment"),
+            ("others", "Other actionable"), ("ignored", "Ignored"),
+        )
+        type_options = "".join(
+            f"<option value='{value}'{' selected' if current_type == value else ''}>{label}</option>"
+            for value, label in fields)
+        status_options = "".join(
+            f"<option value='{value}'{' selected' if current_status == value else ''}>{value.title()}</option>"
+            for value in ("open", "done", "snoozed"))
+        form_id = hashlib.sha256(
+            f"{mail_id}:{current_date.isoformat() if current_date else ''}".encode()).hexdigest()[:12]
+        return (
+            f"<details class='admin-edit'><summary class='admin-edit-toggle' aria-label='Edit reminder'>"
+            "<span aria-hidden='true'>✎</span><span>Edit</span></summary>"
+            f"<form class='admin-reminder-form' method='post' action='/edit-admin-reminder' id='admin-edit-{form_id}'>"
+            f"<input type='hidden' name='csrf' value='{CSRF}'>"
+            "<input type='hidden' name='page' value='/life-admin'>"
+            f"<input type='hidden' name='mail_id' value='{esc(mail_id, quote=True)}'>"
+            "<label>Reminder title<input name='title' maxlength='160' required "
+            f"value='{esc(entry.get('title', ''), quote=True)}'></label>"
+            "<div class='field-row'>"
+            f"<label>Type<select name='email_type'>{type_options}</select></label>"
+            f"<label>Deadline<input type='date' name='due_date' value='{current_date.isoformat() if current_date else ''}'></label>"
+            f"<label>Amount / currency<input name='amount' maxlength='80' value='{esc(current_amount, quote=True)}'></label>"
+            f"<label>Status<select name='status'>{status_options}</select></label>"
+            f"<label>Snoozed until<input type='date' name='snoozed_until' value='{esc(current_snooze, quote=True)}'></label>"
+            "</div><label>Notes<textarea name='notes' maxlength='1000' rows='3'>"
+            f"{esc(entry.get('manual_notes', entry.get('reason', '')))}</textarea></label>"
+            "<small class='admin-edit-hint'>The time tag is recalculated from the deadline and your configured timezone. "
+            "The original email subject and message are not changed.</small>"
+            "<button class='button button-primary' type='submit'>Save reminder</button></form></details>"
+        )
     def reminder_row(x):
         state = x["status"]
-        days_until_due = x["days_until_due"]
-        time_group = "overdue" if days_until_due < 0 else "due_soon" if days_until_due <= 7 else "prepare"
+        time_group = urgency_time_tag(x.get("date"), dt.date.fromisoformat(brief["day"]), state)
         if state == "done":
             controls = [("reopen", "Reopen")]
         else:
@@ -3269,58 +3626,102 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
             "Due today" if x["days_until_due"] == 0 else f"Due in {x['days_until_due']} days")
         ambiguity = f" · Date may be ambiguous ({', '.join(esc(value) for value in x['alternate_dates'])})" if x["date_ambiguous"] else ""
         status = f"<span class='admin-badge {esc(state)}'>{esc(state)}</span>"
-        verification = f"<span class='verification-tag'>{esc(x['verification_status'])}</span>"
-        priority = f"<span class='admin-badge {esc(x['priority'])}'>{esc(x['priority'].replace('_', ' '))}</span>"
+        verification_class = " human-edited-tag" if x["verification_status"] == "human edited" else ""
+        verification = (
+            f"<span class='verification-tag{verification_class}'>{esc(x['verification_status'])}</span>")
+        time_label = {
+            "today": "Today", "overdue": "Overdue",
+            "due_soon": "Due soon", "prepare": "Prepare",
+        }.get(time_group, "")
+        time_badge = (
+            f"<span class='admin-badge time-tag {esc(time_group)}'>{time_label}</span>"
+            if time_label else "")
         verification_reason = (
             f"<div class='row-meta verification-reason'>{esc(x['verification_reason'])}</div>"
             if x.get("verification_reason") else "")
+        edit_entry = {
+            "mail_id": x.get("mail_id", x["id"]), "title": x["title"],
+            "email_type": x["category"], "amount": x.get("amount", ""),
+            "manual_notes": x.get("manual_notes", ""), "status": state,
+        }
+        edit_panel = admin_edit_panel(
+            edit_entry, x["date"], x.get("amount", ""),
+            state, x.get("snoozed_until"))
         return (f"<div class='simple-row' data-reminder-row data-type='{esc(x['category'], quote=True)}' "
                 f"data-time='{time_group}' data-status='{esc(state, quote=True)}'>"
                 f"<span class='row-badge amber'>!</span><div class='row-body'>"
                 f"<div class='row-title'>{esc(x['title'])}</div><div class='row-meta'>"
                 f"<span class='admin-badge'>{esc(ADMIN_LABELS.get(x['category'], 'Reminder'))}</span> "
-                f"{priority} {status} {verification} · {esc(x['date'])} · {countdown}{amount}{ambiguity}</div>"
+                f"{time_badge} {status} {verification} · {esc(x['date'])} · {countdown}{amount}{ambiguity}</div>"
                 f"<div class='row-meta'>{esc(x['sender'])} · {esc(x['source'])}"
                 f"{' · ' + esc(x['extraction_warning']) if x['extraction_warning'] else ''}</div>"
                 f"{verification_reason}"
                 f"{'<blockquote>' + esc(x['evidence_quote']) + '</blockquote>' if x['evidence_quote'] else ''}"
-                f"<div class='admin-actions'>{forms}</div>{details}</div></div>")
+                f"<div class='admin-actions'>{forms}</div>"
+                f"{edit_panel}{details}</div></div>")
     def admin_entry_row(entry):
         date_label = ""
-        time_group = "prepare"
-        if entry["date"]:
-            parsed_date = dt.date.fromisoformat(entry["date"])
-            days_until = (parsed_date - dt.date.fromisoformat(brief["day"])).days
-            time_group = "overdue" if days_until < 0 else "due_soon" if days_until <= 7 else "prepare"
+        category = entry.get("email_type", entry["category"])
+        row_status = entry.get("status", "open")
+        time_group = (
+            "not_applicable" if category == "ignored"
+            else urgency_time_tag(
+                entry.get("date"), dt.date.fromisoformat(brief["day"]), row_status))
+        if entry.get("date") and _resolved_deadline(entry["date"]):
             date_label = f" · {esc(entry['date'])}"
-        category = entry["category"]
-        category_label = ADMIN_LABELS.get(category, "Other / ignored")
+        category_label = ADMIN_LABELS.get(category, "Other actionable")
+        time_label = {
+            "today": "Today", "overdue": "Overdue",
+            "due_soon": "Due soon", "prepare": "Prepare",
+        }.get(time_group, "")
+        time_badge = (
+            f"<span class='admin-badge time-tag {esc(time_group)}'>{time_label}</span>"
+            if time_label else "")
         reason = f"<div class='row-meta verification-reason'>{esc(entry['reason'])}</div>" if entry["reason"] else ""
+        status_badge = (
+            f"<span class='admin-badge {esc(row_status)}'>{esc(row_status)}</span>"
+            if entry.get("manual_edited") else "")
+        verification_class = " human-edited-tag" if entry["verification_status"] == "human edited" else ""
         details = (
             f"<details class='admin-details'><summary>Review source · {esc(entry['sender'])} · {esc(entry['source'])}</summary>"
             f"<pre>{esc(entry['body'][:6000])}</pre></details>")
         return (f"<div class='simple-row' data-reminder-row data-type='{esc(category, quote=True)}' "
-                f"data-time='{time_group}' data-status='open'>"
+                f"data-time='{time_group}' data-status='{esc(row_status, quote=True)}'>"
                 f"<span class='row-badge amber'>{'?' if entry['classification'] == 'ambiguous' else '✉'}</span>"
                 f"<div class='row-body'><div class='row-title'>{esc(entry['title'])}</div>"
                 f"<div class='row-meta'><span class='admin-badge'>{esc(category_label)}</span> "
-                f"<span class='verification-tag'>{esc(entry['verification_status'])}</span>{date_label}</div>"
+                f"{time_badge} {status_badge} <span class='verification-tag{verification_class}'>{esc(entry['verification_status'])}</span>{date_label}</div>"
                 f"<div class='row-meta'>{esc(entry['sender'])} · {esc(entry['source'])}</div>"
-                f"{reason}{details}</div></div>")
-    admin_rows = "".join(
-        f"<li>{reminder_row(reminder)}</li>" if entry["reminders"] else f"<li>{admin_entry_row(entry)}</li>"
-        for entry in brief.get("admin_entries", [])
-        for reminder in (entry["reminders"] or [None])
-    )
+                f"{reason}{admin_edit_panel(entry)}{details}</div></div>")
+    admin_items = []
+    for entry in brief.get("admin_entries", []):
+        if entry.get("reminders"):
+            for reminder in entry["reminders"]:
+                deadline = (
+                    None if entry.get("classification") == "ambiguous"
+                    else _resolved_deadline(reminder.get("date")))
+                admin_items.append((deadline, reminder.get("id", ""), reminder.get("title", ""),
+                                    reminder_row(reminder)))
+        else:
+            deadline = (
+                None if entry.get("classification") == "ambiguous"
+                else _resolved_deadline(entry.get("date")))
+            admin_items.append((deadline, entry.get("mail_id", ""), entry.get("title", ""),
+                                admin_entry_row(entry)))
+    admin_items.sort(key=lambda item: (
+        item[0] is None, item[0] or dt.date.max, item[1], item[2].casefold()))
+    admin_rows = "".join(f"<li>{item[3]}</li>" for item in admin_items)
     admin_rows = admin_rows or "<li class='empty'>No email entries to show yet.</li>"
     reminder_filters = (
         "<div class='reminder-filters' data-reminder-filters>"
         "<label>Type<select data-filter='type'><option value='all'>All types</option>"
         "<option value='bill'>Bill</option><option value='renewal'>Renewal</option>"
-        "<option value='appointment'>Appointment</option><option value='other'>Other / ignored</option></select></label>"
+        "<option value='appointment'>Appointment</option><option value='others'>Other actionable</option>"
+        "<option value='ignored'>Ignored</option></select></label>"
         "<label>Time<select data-filter='time'><option value='all'>All times</option>"
-        "<option value='overdue'>Overdue</option><option value='due_soon'>Due soon (0–7 days)</option>"
-        "<option value='prepare'>Prepare (8+ days)</option></select></label>"
+        "<option value='today'>Today</option><option value='overdue'>Overdue</option>"
+        "<option value='due_soon'>Due soon (1–7 days)</option>"
+        "<option value='prepare'>Prepare (8+ days or no fixed date)</option></select></label>"
         "<label>Status<select data-filter='status'><option value='all'>All statuses</option>"
         "<option value='open'>Open</option><option value='done'>Done</option>"
         "<option value='snoozed'>Snoozed</option></select></label>"
@@ -3622,6 +4023,9 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
         open_task_rows = "".join(open_task_row(item) for item in tasks) or "<li class='empty'>No open manual tasks.</li>"
         admin_entries = brief.get("admin_entries", [])
         ambiguous_count = sum(item.get("classification") == "ambiguous" for item in admin_entries)
+        ambiguous_ai_recheck = any(
+            item.get("classification") == "ambiguous" and item.get("method") != "human"
+            for item in admin_entries)
         code_checked = any(item.get("method") == "code" for item in admin_entries)
         def recheck_form(scope, label):
             return (
@@ -3629,7 +4033,7 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
                 f"<input type='hidden' name='page' value='/life-admin'><input type='hidden' name='scope' value='{scope}'>"
                 f"<button class='button' type='submit'>{label}</button></form>")
         recheck_actions = ""
-        if ambiguous_count:
+        if ambiguous_ai_recheck:
             recheck_actions += recheck_form("ambiguous", "Recheck ambiguous by AI")
         if code_checked:
             recheck_actions += recheck_form("code", "Recheck code-checked by AI")
@@ -3736,6 +4140,19 @@ def serve(port):
                     action = "snooze_3d" if action == "snooze" else action
                     set_reminder_state(form.get("id", [""])[-1], action)
                     note = "Reminder updated."
+                elif path == "/edit-admin-reminder":
+                    if page != "/life-admin": return self.respond(400, "Reminder editing belongs to Life admin")
+                    save_admin_manual_edit(
+                        form.get("mail_id", [""])[-1],
+                        form.get("title", [""])[-1],
+                        form.get("email_type", [""])[-1],
+                        form.get("due_date", [""])[-1],
+                        form.get("amount", [""])[-1],
+                        form.get("notes", [""])[-1],
+                        form.get("status", ["open"])[-1],
+                        form.get("snoozed_until", [""])[-1],
+                    )
+                    note = "Reminder saved; the human edit now takes precedence over code and AI checks."
                 elif path in ("/recheck-mail-ai", "/extract-life-admin"):
                     if page != "/life-admin": return self.respond(400, "AI email checks belong to Life admin")
                     scope = "ambiguous" if path == "/extract-life-admin" else form.get("scope", [""])[-1]
