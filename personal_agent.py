@@ -114,8 +114,9 @@ def db():
     create table if not exists mail_checks(mail_id text primary key,source_hash text not null,method text not null check(method in ('code','ai')),classification text not null check(classification in ('clear','ambiguous','ignored')),checked_at text not null,reason text not null default '',user_requested integer not null default 0);
     create table if not exists reminder_manual_edits(mail_id text primary key,title text not null,email_type text not null check(email_type in ('bill','renewal','appointment','others','ignored')),due_date text,amount text not null default '',notes text not null default '',status text not null default 'open' check(status in ('open','done','snoozed')),snoozed_until text,updated_at text not null);
     create table if not exists tasks(id text primary key,title text not null,category text not null,duration_mins integer not null,deadline text,priority integer not null default 3,status text not null default 'open',scheduling_mode text not null default 'beforehand',earliest_start text,latest_start text,fixed_start text,min_lead_days integer not null default 2,prep_minutes integer not null default 0,prep_days_before integer not null default 1,buffer_before_minutes integer not null default 0,buffer_after_minutes integer not null default 0,max_chunk_minutes integer,min_chunk_minutes integer,preferred_time_of_day text,allowed_days text not null default '[]',blocked_days text not null default '[]',depends_on text not null default '[]');
+    create table if not exists planner_runs(id integer primary key autoincrement,week_start text not null,week_end text not null,requested_mode text not null, effective_mode text not null,warning text not null default '',ai_rationale text not null default '',unplanned_json text not null default '[]',generated_at text not null,active integer not null default 1);
     create table if not exists plan_blocks(id text primary key,day text not null,start text not null,end text not null,category text not null,title text not null,source_ref text,rationale text,status text not null default 'proposed');
-    create table if not exists plan_block_details(block_id text primary key,task_id text,block_type text not null default 'main',scheduling_mode text not null default 'asap',reserved_start text,reserved_end text,buffer_before_minutes integer not null default 0,buffer_after_minutes integer not null default 0);
+    create table if not exists plan_block_details(block_id text primary key,task_id text,block_type text not null default 'main',scheduling_mode text not null default 'asap',reserved_start text,reserved_end text,buffer_before_minutes integer not null default 0,buffer_after_minutes integer not null default 0,planner_mode text not null default 'legacy',run_id integer);
     create table if not exists tarot_readings(day text primary key,card_id text not null,reading text not null,created text not null);
     create table if not exists pet(id integer primary key check(id=1),species text not null,name text not null,adopted_at text not null);
     create table if not exists pet_messages(id integer primary key autoincrement,role text not null,body text not null,created_at text not null);
@@ -155,6 +156,11 @@ def db():
     for column, definition in task_migrations.items():
         if column not in task_columns:
             con.execute(f"alter table tasks add column {column} {definition}")
+    detail_columns = {row["name"] for row in con.execute("pragma table_info(plan_block_details)")}
+    if "planner_mode" not in detail_columns:
+        con.execute("alter table plan_block_details add column planner_mode text not null default 'legacy'")
+    if "run_id" not in detail_columns:
+        con.execute("alter table plan_block_details add column run_id integer")
     return con
 
 
@@ -1488,12 +1494,6 @@ def _candidate_blocks(task, duration, slots, constraints, block_type="main", lat
     deadline = task.get("deadline")
     cutoff = deadline_cutoff(
         deadline, constraints.get("deadline_buffer_hours", 0), timezone) if deadline else None
-    if task.get("scheduling_mode") == "beforehand" and deadline:
-        cutoff = min(
-            cutoff,
-            deadline_cutoff(deadline, constraints.get("deadline_buffer_hours", 0), timezone)
-            - dt.timedelta(days=int(task.get("min_lead_days", 2))),
-        )
     if latest_end:
         cutoff = min(cutoff, latest_end) if cutoff else latest_end
     preferred = task.get("preferred_time_of_day")
@@ -1575,13 +1575,24 @@ def _fixed_main_block(task, slots, constraints):
     }
 
 
+def _priority_level(priority):
+    try:
+        value = int(priority)
+    except (TypeError, ValueError):
+        value = 3
+    return "high" if value >= 4 else "low" if value <= 2 else "medium"
+
+
 def _task_order(tasks, priority_order=None):
     by_id = {task["id"]: task for task in tasks}
     preferred_ids = [identifier for identifier in (priority_order or []) if identifier in by_id]
     rank = {identifier: index for index, identifier in enumerate(preferred_ids)}
+    tier_order = {"high": 0, "medium": 1, "low": 2}
     roots = sorted(
         tasks,
         key=lambda task: (
+            tier_order[_priority_level(task.get("priority", 3))],
+            0 if task.get("scheduling_mode") in ("on_the_dot", "prep_and_fixed") else 1,
             rank.get(task["id"], len(rank)),
             task.get("deadline") or "9999-12-31",
             -int(task.get("priority", 3)),
@@ -1696,12 +1707,18 @@ def _schedule_tasks(tasks, free_slots, constraints, preferences=None):
                               and (task["category"] != "exercise" or (
                                   candidate["day"] not in exercise_days
                                   and candidate["day"] not in {block["day"] for block in task_blocks}))]
+                lead_cutoff = None
                 if task.get("scheduling_mode") == "beforehand" and task.get("deadline"):
+                    lead_cutoff = deadline_cutoff(
+                        task["deadline"], constraints.get("deadline_buffer_hours", 0),
+                        ZoneInfo(config()["timezone"])) - dt.timedelta(
+                            days=int(task.get("min_lead_days", 2)))
                     target_day = deadline_cutoff(
                         task["deadline"], constraints.get("deadline_buffer_hours", 0),
                         ZoneInfo(config()["timezone"])).date() - dt.timedelta(
                             days=int(task.get("min_lead_days", 2)))
                     candidates.sort(key=lambda block: (
+                        0 if iso(block["reserved_end"]) <= lead_cutoff else 1,
                         abs((dt.date.fromisoformat(block["day"]) - target_day).days),
                         iso(block["start"])))
                 else:
@@ -1710,6 +1727,7 @@ def _schedule_tasks(tasks, free_slots, constraints, preferences=None):
                     ai_slots.get(task["id"], []))}
                 if task.get("scheduling_mode") != "asap" and slot_preference:
                     candidates.sort(key=lambda block: (
+                        0 if lead_cutoff is None or iso(block["reserved_end"]) <= lead_cutoff else 1,
                         slot_preference.get(block["slot_id"], len(slot_preference)),
                         (abs((dt.date.fromisoformat(block["day"]) - target_day).days)
                          if task.get("scheduling_mode") == "beforehand" and task.get("deadline") else 0),
@@ -1717,6 +1735,14 @@ def _schedule_tasks(tasks, free_slots, constraints, preferences=None):
                 chosen = next((candidate for candidate in candidates if can_add(task_blocks + [candidate])), None)
                 if chosen is None:
                     reason = "No available slot satisfies the deadline, time window, buffers, day rules, or daily cap."
+                    if task.get("deadline"):
+                        hard_cutoff = deadline_cutoff(
+                            task["deadline"], constraints.get("deadline_buffer_hours", 0),
+                            ZoneInfo(config()["timezone"]))
+                        if now() > hard_cutoff:
+                            reason = (
+                                f"The deadline and required buffer passed on {task['deadline']}; "
+                                "post-deadline scheduling is not permitted.")
                     break
                 chosen["rationale"] = (
                     "Scheduled at the earliest feasible time." if task.get("scheduling_mode") == "asap"
@@ -1790,11 +1816,6 @@ def validate_plan(proposed, tasks, free_slots, constraints):
             continue
         if task.get("deadline") and reserved_end > deadline_cutoff(
                 task["deadline"], constraints.get("deadline_buffer_hours", 0), start.tzinfo):
-            continue
-        if (task.get("scheduling_mode") == "beforehand" and task.get("deadline")
-                and reserved_end > deadline_cutoff(
-                    task["deadline"], constraints.get("deadline_buffer_hours", 0), start.tzinfo)
-                - dt.timedelta(days=int(task.get("min_lead_days", 2)))):
             continue
         if task.get("earliest_start") and start < iso(task["earliest_start"]):
             continue
@@ -1896,7 +1917,7 @@ def validate_and_repair_plan(proposed, tasks, free_slots, constraints):
     return validate_plan(proposed, tasks, free_slots, constraints)
 
 
-def plan_with_ai(tasks, free_slots, constraints, events=None, replan_note=""):
+def plan_with_ai(tasks, free_slots, constraints, events=None):
     schema = {
         "type": "object",
         "properties": {
@@ -1946,11 +1967,11 @@ def plan_with_ai(tasks, free_slots, constraints, events=None, replan_note=""):
         "model": os.environ.get("OPENAI_MODEL", "gpt-6.2-sol"),
         "instructions": (
             "Return a priority order and preferred IDs of the supplied free slots only. "
+            "Priority values 4-5 are high and must be scheduled before medium (3) and low (1-2) tasks. "
+            "Python will enforce that ordering and may leave low-priority tasks unscheduled when capacity is limited. "
             "Do not produce dates, times, or schedule blocks. Python enforces all deadlines, "
             "fixed appointments, buffers, dependencies, sleep, calendar conflicts, and daily caps. "
-            "Do not invent task or slot IDs. Explain the prioritization briefly."
-            + (f"\nUser replan instructions (preferences only; never override hard constraints): {replan_note[:1000]}"
-               if replan_note else "")),
+            "Do not invent task or slot IDs. Explain the prioritization briefly."),
         "input": json.dumps({
             "tasks": model_tasks,
             "existing_calendar_events": events or constraints.get("calendar_events", []),
@@ -1987,14 +2008,24 @@ def plan_with_ai(tasks, free_slots, constraints, events=None, replan_note=""):
     }
 
 
-def deterministic_plan(tasks, free_slots, constraints, preferences=None):
-    blocks, _ = _schedule_tasks(tasks, free_slots, constraints, preferences)
-    return blocks
+def deterministic_plan(tasks, free_slots, constraints, preferences=None, return_diagnostics=False):
+    blocks, unplanned = _schedule_tasks(tasks, free_slots, constraints, preferences)
+    return (blocks, unplanned) if return_diagnostics else blocks
 
 
-def build_time_plan(day=None, use_ai=None, replan_note=""):
+def build_time_plan(day=None, use_ai=None, mode=None):
     day = day or now().date()
     settings = config()
+    if mode is not None:
+        if mode not in ("ai", "code"):
+            raise ValueError("Planner mode must be 'ai' or 'code'.")
+        requested_mode = mode
+    else:
+        use_ai = settings.get("planner_use_ai", True) if use_ai is None else use_ai
+        if not isinstance(use_ai, bool):
+            raise ValueError("planner_use_ai must be true or false.")
+        requested_mode = "ai" if use_ai else "code"
+    use_ai = requested_mode == "ai"
     week_end = day + dt.timedelta(days=6)
     try:
         max_deep_work = float(settings.get("max_deep_work_hours_per_day", 4.0))
@@ -2170,24 +2201,26 @@ def build_time_plan(day=None, use_ai=None, replan_note=""):
                 seen_refs.add(ref)
                 unique_tasks.append(task)
         tasks = unique_tasks
-        con.execute(
-            "delete from plan_blocks where day between ? and ? and status='proposed'",
-            (day.isoformat(), week_end.isoformat()))
         con.commit()
     finally:
         con.close()
 
-    use_ai = settings.get("planner_use_ai", True) if use_ai is None else use_ai
-    if not isinstance(use_ai, bool):
-        raise ValueError("planner_use_ai must be true or false.")
     warning = ""
     preferences = {}
+    effective_mode = requested_mode if not tasks else "code"
     if use_ai and os.environ.get("OPENAI_API_KEY") and tasks:
         try:
-            preferences = plan_with_ai(tasks, free_slots, constraints, events, replan_note)
+            preferences = plan_with_ai(tasks, free_slots, constraints, events)
+            effective_mode = "ai"
         except (OSError, ValueError, KeyError, TypeError, urllib.error.HTTPError) as exc:
             warning = f"AI planner unavailable ({exc}); used deterministic scheduling."
-    generated, unplanned = _schedule_tasks(tasks, free_slots, constraints, preferences)
+    if use_ai and not os.environ.get("OPENAI_API_KEY"):
+        warning = "AI planner enabled but OPENAI_API_KEY is unavailable; used deterministic scheduling."
+    if effective_mode == "ai":
+        generated, unplanned = _schedule_tasks(tasks, free_slots, constraints, preferences)
+    else:
+        generated, unplanned = deterministic_plan(
+            tasks, free_slots, constraints, return_diagnostics=True)
     blocks = validate_plan(generated, tasks, free_slots, constraints)
     valid_main_minutes = {}
     for block in blocks:
@@ -2203,21 +2236,39 @@ def build_time_plan(day=None, use_ai=None, replan_note=""):
                 "reason", "Only part of this task fits the remaining slots; schedule the remainder later.")
             known_unplanned[task["id"]] = existing
     unplanned = list(known_unplanned.values())
-    if use_ai and not os.environ.get("OPENAI_API_KEY"):
-        warning = "AI planner enabled but OPENAI_API_KEY is unavailable; used deterministic scheduling."
-    if not use_ai:
-        warning = "AI planner disabled; used deterministic scheduling."
+    for item in unplanned:
+        scheduled_minutes = int(item.get("scheduled_minutes", 0))
+        item["priority_level"] = _priority_level(item.get("priority", 3))
+        item["remaining_minutes"] = max(
+            0, int(item.get("duration_mins", 0)) - scheduled_minutes)
+    high_priority_unplanned = [
+        item for item in unplanned if item["priority_level"] == "high"]
+    if high_priority_unplanned:
+        titles = ", ".join(item["title"] for item in high_priority_unplanned[:3])
+        high_warning = (
+            f"High-priority tasks need attention because they could not be fully scheduled: {titles}.")
+        warning = f"{warning} {high_warning}".strip()
     con = db()
     try:
         with con:
             old_ids = [row["id"] for row in con.execute(
-                "select id from plan_blocks where day between ? and ? and status='proposed'",
-                (day.isoformat(), week_end.isoformat()))]
+                "select id from plan_blocks where status='proposed'")]
             if old_ids:
-                con.executemany("delete from plan_block_details where block_id=?", [(item,) for item in old_ids])
+                con.executemany(
+                    "update plan_blocks set status='superseded' where id=?",
+                    [(item,) for item in old_ids])
+            con.execute("update planner_runs set active=0 where active=1")
+            run_cursor = con.execute(
+                "insert into planner_runs(week_start,week_end,requested_mode,effective_mode,"
+                "warning,ai_rationale,unplanned_json,generated_at,active) "
+                "values(?,?,?,?,?,?,?,?,1)",
+                (day.isoformat(), week_end.isoformat(), requested_mode, effective_mode,
+                 warning, preferences.get("rationale", ""),
+                 json.dumps(unplanned, ensure_ascii=False), now().isoformat()))
+            run_id = run_cursor.lastrowid
             for block in blocks:
                 block_id = hashlib.sha256(
-                    f"{block['source_ref']}\0{block['day']}\0{block['start']}\0{block.get('block_type', 'main')}".encode()
+                    f"{run_id}\0{block['source_ref']}\0{block['day']}\0{block['start']}\0{block.get('block_type', 'main')}".encode()
                 ).hexdigest()
                 con.execute(
                     "insert or replace into plan_blocks values(?,?,?,?,?,?,?,?,?)",
@@ -2226,18 +2277,24 @@ def build_time_plan(day=None, use_ai=None, replan_note=""):
                 con.execute(
                     "insert or replace into plan_block_details("
                     "block_id,task_id,block_type,scheduling_mode,reserved_start,reserved_end,"
-                    "buffer_before_minutes,buffer_after_minutes) values(?,?,?,?,?,?,?,?)",
+                    "buffer_before_minutes,buffer_after_minutes,planner_mode,run_id) "
+                    "values(?,?,?,?,?,?,?,?,?,?)",
                     (block_id, block.get("task_id"), block.get("block_type", "main"),
                      block.get("scheduling_mode", "asap"), block.get("reserved_start", block["start"]),
                      block.get("reserved_end", block["end"]), block.get("buffer_before_minutes", 0),
-                     block.get("buffer_after_minutes", 0)))
+                     block.get("buffer_after_minutes", 0), effective_mode, run_id))
     finally:
         con.close()
     return {
         "blocks": blocks,
         "unplanned": unplanned,
+        "skipped": [item for item in unplanned if item["priority_level"] == "low"],
+        "high_priority_unplanned": high_priority_unplanned,
         "warning": warning,
         "ai_rationale": preferences.get("rationale", ""),
+        "requested_mode": requested_mode,
+        "effective_mode": effective_mode,
+        "run_id": run_id,
     }
 
 
@@ -2247,10 +2304,28 @@ def plan_blocks_for(start_day, days=7):
     try:
         return [dict(row) for row in con.execute(
             "select p.*,d.task_id,d.block_type,d.scheduling_mode as detail_mode,"
-            "d.reserved_start,d.reserved_end,d.buffer_before_minutes,d.buffer_after_minutes "
+            "d.reserved_start,d.reserved_end,d.buffer_before_minutes,d.buffer_after_minutes,"
+            "d.planner_mode,d.run_id "
             "from plan_blocks p left join plan_block_details d on d.block_id=p.id "
-            "where p.day between ? and ? and p.status!='cancelled' order by p.day,p.start",
+            "where p.day between ? and ? and p.status not in ('cancelled','superseded') "
+            "order by p.day,p.start",
             (start_day.isoformat(), end_day.isoformat()))]
+    finally:
+        con.close()
+
+
+def planner_run_for(day=None):
+    day = day or now().date()
+    con = db()
+    try:
+        row = con.execute(
+            "select * from planner_runs where active=1 and week_start=?",
+            (day.isoformat(),)).fetchone()
+        if not row:
+            return None
+        result = dict(row)
+        result["unplanned"] = json.loads(result.pop("unplanned_json") or "[]")
+        return result
     finally:
         con.close()
 
@@ -2357,7 +2432,9 @@ def replan_calendar_conflicts(start_day=None):
         con.close()
     if not has_conflicts:
         return None
-    result = build_time_plan(start_day)
+    active_run = planner_run_for(start_day)
+    result = build_time_plan(
+        start_day, mode=active_run["requested_mode"] if active_run else None)
     return {"slipped": len(conflicted_accepted), **result}
 
 
@@ -2415,7 +2492,9 @@ def planner_health(blocks, tasks, events, settings):
                 warnings.append(f"Deadline buffer violated by {block['title']} on {block['day']}.")
             if (task.get("scheduling_mode") == "beforehand"
                     and reserved_end > cutoff - dt.timedelta(days=int(task.get("min_lead_days", 2)))):
-                warnings.append(f"Advance scheduling lead violated by {block['title']} on {block['day']}.")
+                warnings.append(
+                    f"Advance target missed for {block['title']} on {block['day']}; "
+                    "the planner used the nearest feasible slot before the deadline.")
         if task and task.get("scheduling_mode") == "on_the_dot" and start != iso(task["fixed_start"]):
             warnings.append(f"Fixed-time violation: {block['title']} was shifted from its requested start.")
         if (task and task.get("scheduling_mode") == "prep_and_fixed"
@@ -2454,7 +2533,8 @@ def planner_health(blocks, tasks, events, settings):
                 if mode == "prep_and_fixed" else
                 "Prerequisite tasks must be planned and completed before this task can start."
                 if task.get("depends_on") else
-                f"Advance target is {task.get('min_lead_days', 2)} day(s) before the deadline."
+                f"The planner targets {task.get('min_lead_days', 2)} day(s) before the deadline, "
+                "then falls back to a later slot only if it still meets the hard deadline buffer."
                 if mode == "beforehand" else
                 "Review its time window, buffers, day restrictions, dependencies, and daily cap.")
             task_details.append(
@@ -3284,7 +3364,6 @@ STYLE += """
 .admin-reminder-form .field-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .admin-edit-hint{color:#8794a5;font-size:9px;line-height:1.5}
 .admin-reminder-form .button{justify-self:start;min-height:36px;padding:7px 11px;font-size:10px}
-.admin-form{width:100%;min-width:0}.admin-form label{min-width:0}.admin-form input,.admin-form select,.admin-form textarea{min-width:0;max-width:100%;box-sizing:border-box}.admin-form .field-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr);min-width:0}.quick-add-basic{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:9px;min-width:0}.quick-add-basic>.task-title-field{grid-column:1/-1}.quick-add-basic label{min-width:0}.quick-add-basic input,.quick-add-basic select{width:100%}.quick-add-advanced{margin-top:10px;border:1px solid #e5eaf3;border-radius:10px;background:#fafbfe;overflow:hidden}.quick-add-advanced summary{list-style:none;display:flex;align-items:center;gap:7px;padding:9px 10px;border-top:0;margin:0}.quick-add-advanced summary::-webkit-details-marker{display:none}.quick-add-advanced summary:before{content:'▸';display:inline-block;width:12px;color:#6275c8;transition:transform .16s}.quick-add-advanced[open] summary:before{content:'▾'}.quick-add-advanced-content{display:grid;gap:9px;padding:10px;border-top:1px solid #edf1f7}.quick-add-advanced-content .field-row{min-width:0}.quick-add-submit{width:100%;margin-top:10px}.replan-note-form{display:grid;gap:8px;margin:8px 0 12px}.replan-note-form label{display:grid;gap:4px;color:#596a81;font-size:10px;font-weight:750}.replan-note-form textarea{width:100%;min-height:66px;resize:vertical;box-sizing:border-box}.replan-note-form .admin-actions{margin:0}
 .reminder-card-header{display:flex;align-items:flex-start;gap:12px;min-width:0}
 .reminder-card-content{flex:1 1 auto;min-width:0}
 .reminder-card-content .row-title{padding-right:4px}
@@ -3297,13 +3376,15 @@ STYLE += """
 .reminder-card-header>.admin-edit[open] .admin-edit-toggle{margin-left:auto}
 .reminder-card-header>.admin-edit[open] .admin-reminder-form{width:100%}
 @media(max-width:900px){.reminder-card-header>.admin-edit[open]{flex-basis:min(360px,58%)}}
-@media(max-width:600px){.quick-add-basic{grid-template-columns:minmax(0,1fr)}.quick-add-basic>.task-title-field{grid-column:auto}.admin-form .field-row{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:600px){.reminder-card-header{flex-wrap:wrap}.reminder-card-content{flex-basis:calc(100% - 54px)}.reminder-card-header>.admin-edit[open]{flex-basis:100%;order:2}.reminder-card-header>.admin-edit[open] .admin-edit-toggle{margin-left:0}.admin-reminder-form .field-row{grid-template-columns:1fr}}
 .health-warning{position:relative;cursor:help;text-decoration:underline dotted #9b7651;text-underline-offset:3px}
 .health-warning:focus-visible{outline:2px solid #b89057;outline-offset:2px;border-radius:4px}
 .health-tooltip{position:absolute;z-index:40;left:0;bottom:calc(100% + 10px);width:max-content;max-width:min(360px,calc(100vw - 48px));padding:11px 13px;border:1px solid #d5c7ae;border-radius:10px;background:#1f2c42;color:#f8f6ef;box-shadow:0 10px 24px #17233c35;font-size:11px;font-weight:500;line-height:1.55;text-decoration:none;white-space:normal;pointer-events:none;opacity:0;visibility:hidden;transform:translateY(4px);transition:opacity .16s ease,transform .16s ease,visibility 0s linear .16s}
 .health-tooltip:after{content:'';position:absolute;left:14px;top:100%;border:6px solid transparent;border-top-color:#1f2c42}
 .health-warning:hover .health-tooltip,.health-warning:focus .health-tooltip{opacity:1;visibility:visible;transform:none;transition-delay:1s,1s,1s}
+.quick-add-form{min-width:0;max-width:100%}.quick-add-form label{min-width:0;overflow-wrap:anywhere}.quick-add-form input,.quick-add-form select{min-width:0;max-width:100%}.quick-add-form .field-row{grid-template-columns:repeat(2,minmax(0,1fr));min-width:0}.quick-add-advanced{min-width:0;margin-top:3px;padding:10px 0 0;border-top:1px solid #eef1f6}.quick-add-advanced>summary{list-style:none;display:flex;align-items:center;gap:7px;padding:3px 0;color:#53627a}.quick-add-advanced>summary::-webkit-details-marker{display:none}.quick-add-advanced>summary:before{content:'▸';font-size:13px;color:#5367d8}.quick-add-advanced[open]>summary:before{content:'▾'}
+@media(max-width:600px){.quick-add-form .field-row{grid-template-columns:minmax(0,1fr)}}
+.button-compact{min-height:34px;padding:6px 10px;font-size:10px}.planner-generate-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.planner-generate-actions .button{min-height:42px;padding:10px 14px;font-size:12px}.planner-generate-actions .button-compact{min-height:34px;padding:6px 10px;font-size:10px}.planner-generate-actions .button-primary{background:var(--blue);border-color:var(--blue);color:#fff}.planner-generate-actions .button-primary:hover{background:var(--blue-dark)}.planner-run-summary{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:12px 0 8px;padding:9px 11px;border:1px solid #e6ebf4;border-radius:9px;background:#f8faff;color:#40516c;font-size:11px}.planner-run-summary small{color:#8a97aa;font-size:9px}.planner-warning{margin:8px 0;padding:10px 12px;border:1px solid #efc98f;border-radius:9px;background:#fff7e8;color:#82551d;font-size:11px}.planner-unscheduled{margin-top:14px;padding-top:10px;border-top:1px solid #eef1f6}.planner-unscheduled h3{margin:0 0 4px;font-size:12px;color:#53627a}.planner-mode{background:#e8f4f2;color:#27766c}
 """
 
 
@@ -3594,20 +3675,19 @@ REMINDER_FILTER_SCRIPT = """<script>
 })();
 </script>"""
 
+
 QUICK_ADD_SCRIPT = """<script>
 (() => {
-  document.querySelectorAll('.quick-add-advanced').forEach(details => {
-    const sync = () => {
-      details.querySelectorAll('input, select, textarea').forEach(control => {
-        control.disabled = !details.open;
-      });
-    };
-    details.addEventListener('toggle', sync);
-    sync();
-  });
+  const advanced = document.querySelector('.quick-add-advanced');
+  if (!advanced) return;
+  const controls = [...advanced.querySelectorAll('input, select, textarea')];
+  const syncDisabledState = () => {
+    for (const control of controls) control.disabled = !advanced.open;
+  };
+  advanced.addEventListener('toggle', syncDisabledState);
+  syncDisabledState();
 })();
 </script>"""
-
 
 def calendar_month_view(today, month=None, day=None):
     """Render a month grid from imported events; highlight today and the chosen day."""
@@ -3998,6 +4078,7 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
         today = dt.date.fromisoformat(day)
         settings = config()
         plan = plan_blocks_for(today)
+        planner_run = planner_run_for(today)
         tasks = planner_tasks()
         health = planner_health(plan, tasks, events_for_period(today), settings)
         def block_row(block):
@@ -4014,9 +4095,12 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
                 f"<button name='action' value='{action}'>{label}</button></form>"
                 for action, label in forms)
             mode = block.get("detail_mode") or "asap"
+            planner_mode = block.get("planner_mode") or "legacy"
             block_type = block.get("block_type") or "main"
             badges = (
                 f"<span class='admin-badge'>{esc(mode.replace('_', ' '))}</span>"
+                + (f" <span class='admin-badge planner-mode'>{esc(planner_mode)} plan</span>"
+                   if planner_mode in ("ai", "code") else "")
                 + (" <span class='admin-badge'>Preparation</span>" if block_type == "prep" else ""))
             before = int(block.get("buffer_before_minutes") or 0)
             after = int(block.get("buffer_after_minutes") or 0)
@@ -4032,6 +4116,48 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
                     f"{buffer_label}"
                     f"<div class='admin-actions'>{controls}</div></div></li>")
         plan_list = "".join(block_row(item) for item in plan) or "<li class='empty'>No plan yet. Add tasks or generate a weekly plan.</li>"
+        def unscheduled_row(item):
+            level = item.get("priority_level") or _priority_level(item.get("priority", 3))
+            scheduled = int(item.get("scheduled_minutes", 0))
+            total = int(item.get("duration_mins", 0))
+            if level == "low" and scheduled == 0:
+                status = "Skipped"
+            elif scheduled:
+                status = "Partially scheduled"
+            else:
+                status = "Unscheduled"
+            label = f"{level.title()} priority · {status}"
+            if scheduled:
+                label += f" · {scheduled}/{total} min scheduled"
+            return (f"<li><div class='simple-row'><span class='row-badge amber'>!</span>"
+                    f"<div class='row-body'><div class='row-title'>{esc(item['title'])} "
+                    f"<span class='admin-badge'>{esc(label)}</span></div>"
+                    f"<small>{esc(item.get('reason', 'No valid slot was available.'))}</small></div></div></li>")
+        run_status = ""
+        if planner_run:
+            requested = planner_run["requested_mode"]
+            effective = planner_run["effective_mode"]
+            if requested == effective == "ai":
+                mode_label = "AI-assisted plan"
+            elif requested == effective == "code":
+                mode_label = "Deterministic code plan"
+            else:
+                mode_label = "AI requested · deterministic code fallback"
+            run_status = (
+                f"<div class='planner-run-summary'><strong>{mode_label}</strong>"
+                f"<small>Generated {esc(planner_run['generated_at'])}</small></div>")
+            if planner_run.get("warning"):
+                run_status += (
+                    f"<div class='planner-warning' role='alert'>{esc(planner_run['warning'])}</div>")
+            if planner_run.get("ai_rationale"):
+                run_status += (
+                    f"<p class='row-meta'>AI prioritization: {esc(planner_run['ai_rationale'])}</p>")
+            if planner_run["unplanned"]:
+                unscheduled = "".join(
+                    unscheduled_row(item) for item in planner_run["unplanned"])
+                run_status += (
+                    "<div class='planner-unscheduled'><h3>Skipped / Unscheduled</h3>"
+                    f"<ul class='list'>{unscheduled}</ul></div>")
         def duration_label(minutes):
             hours, remaining = divmod(minutes, 60)
             return f"{hours}h {remaining:02d}m"
@@ -4073,6 +4199,8 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
         def task_schedule_form(action, item=None):
             item = item or {}
             task_id = item.get("id")
+            quick_add = task_id is None
+            disabled = " disabled" if quick_add else ""
             def value(key, default=""):
                 return esc(str(item.get(key, default) if item.get(key) is not None else default), quote=True)
             def datetime_value(key):
@@ -4102,54 +4230,42 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
             hidden_id = (
                 f"<input type='hidden' name='id' value='{esc(task_id, quote=True)}'>"
                 if task_id else "")
-            if action == "/add-task":
-                advanced = (
-                    "<details class='quick-add-advanced'>"
-                    "<summary>Advanced</summary>"
-                    "<div class='quick-add-advanced-content'>"
-                    f"<div class='field-row'><label>Earliest start<input type='datetime-local' name='earliest_start' disabled></label>"
-                    "<label>Latest start<input type='datetime-local' name='latest_start' disabled></label></div>"
-                    "<label>Fixed start (on-the-dot / prep-and-fixed)<input type='datetime-local' name='fixed_start' disabled></label>"
-                    "<div class='field-row'><label>Minimum lead before deadline (days)<input type='number' name='min_lead_days' min='0' max='365' value='2' disabled></label>"
-                    "<label>Preferred time<select name='preferred_time_of_day' disabled><option value=''>Any time</option>"
-                    + "".join(f"<option value='{candidate}'>{candidate.title()}</option>" for candidate in TIME_OF_DAY_WINDOWS)
-                    + "</select></label></div>"
-                    "<div class='field-row'><label>Preparation (minutes)<input type='number' name='prep_minutes' min='0' max='480' value='30' disabled></label>"
-                    "<label>Prepare this many days before fixed start<input type='number' name='prep_days_before' min='0' max='30' value='1' disabled></label></div>"
-                    "<div class='field-row'><label>Buffer before (minutes)<input type='number' name='buffer_before_minutes' min='0' max='720' value='0' disabled></label>"
-                    "<label>Buffer after (minutes)<input type='number' name='buffer_after_minutes' min='0' max='720' value='0' disabled></label></div>"
-                    "<div class='field-row'><label>Maximum chunk (minutes)<input type='number' name='max_chunk_minutes' min='15' max='480' disabled></label>"
-                    "<label>Minimum chunk (minutes)<input type='number' name='min_chunk_minutes' min='15' max='480' disabled></label></div>"
-                    "<div class='field-row'><label>Allowed weekdays (empty means any)<select name='allowed_days' multiple size='4' disabled>"
-                    f"{day_options}</select></label><label>Blocked weekdays<select name='blocked_days' multiple size='4' disabled>{blocked_options}</select></label></div>"
-                    f"<label>Depends on<select name='depends_on' multiple size='4' disabled>{dependencies}</select></label>"
-                    "</div></details>"
-                )
-                return (
-                    f"<form class='admin-form quick-add-form' method='post' action='{action}'>"
-                    f"<input type='hidden' name='csrf' value='{CSRF}'><input type='hidden' name='page' value='/life-admin'>{hidden_id}"
-                    "<div class='quick-add-basic'>"
-                    f"<label class='task-title-field'>Task title<input name='title' maxlength='160' required value='{value('title')}'></label>"
-                    f"<label>Category<select name='category'>{categories}</select></label>"
-                    f"<label>Duration (minutes)<input type='number' name='duration_mins' min='15' max='480' value='60' required></label>"
-                    f"<label>DDL (deadline)<input type='date' name='deadline' value=''></label>"
-                    f"<label>Priority<input type='number' name='priority' min='1' max='5' value='3'></label>"
-                    f"<label>Schedule mode<select name='scheduling_mode'>{modes}</select></label>"
-                    "</div>"
-                    f"{advanced}<button class='button quick-add-submit' type='submit'>Add task</button></form>")
-            return (
-                f"<form class='admin-form' method='post' action='{action}'>"
-                f"<input type='hidden' name='csrf' value='{CSRF}'><input type='hidden' name='page' value='/life-admin'>{hidden_id}"
+            basic_fields = (
                 f"<label>Task title<input name='title' maxlength='160' required value='{value('title')}'></label>"
                 f"<div class='field-row'><label>Category<select name='category'>{categories}</select></label>"
                 f"<label>Duration (minutes)<input type='number' name='duration_mins' min='15' max='480' value='{value('duration_mins', 60)}' required></label></div>"
                 f"<div class='field-row'><label>Deadline<input type='date' name='deadline' value='{value('deadline')}'></label>"
-                f"<label>Priority<input type='number' name='priority' min='1' max='5' value='{value('priority', 3)}'></label></div>"
-                f"<label>Scheduling mode<select name='scheduling_mode'>{modes}</select></label>"
-                f"<div class='field-row'><label>Earliest start<input type='datetime-local' name='earliest_start' value='{esc(datetime_value('earliest_start'), quote=True)}'></label>"
-                f"<label>Latest start<input type='datetime-local' name='latest_start' value='{esc(datetime_value('latest_start'), quote=True)}'></label></div>"
-                f"<label>Fixed start (on-the-dot / prep-and-fixed)<input type='datetime-local' name='fixed_start' value='{esc(datetime_value('fixed_start'), quote=True)}'></label>"
-                f"<button class='button' type='submit'>Save task changes</button></form>")
+                f"<label>Priority (1–2 low · 3 medium · 4–5 high)<input type='number' name='priority' min='1' max='5' value='{value('priority', 3)}'></label></div>"
+                f"<label>{'Schedule mode' if quick_add else 'Scheduling mode'}<select name='scheduling_mode'>{modes}</select></label>")
+            advanced_fields = (
+                f"<div class='field-row'><label>Earliest start<input type='datetime-local' name='earliest_start' value='{esc(datetime_value('earliest_start'), quote=True)}'{disabled}></label>"
+                f"<label>Latest start<input type='datetime-local' name='latest_start' value='{esc(datetime_value('latest_start'), quote=True)}'{disabled}></label></div>"
+                f"<label>Fixed start (on-the-dot / prep-and-fixed)<input type='datetime-local' name='fixed_start' value='{esc(datetime_value('fixed_start'), quote=True)}'{disabled}></label>"
+                f"<div class='field-row'><label>Target lead before deadline (days)<input type='number' name='min_lead_days' min='0' max='365' value='{value('min_lead_days', 2)}'{disabled}></label>"
+                f"<label>Preferred time<select name='preferred_time_of_day'{disabled}><option value=''>Any time</option>"
+                + "".join(
+                    f"<option value='{candidate}'{' selected' if item.get('preferred_time_of_day') == candidate else ''}>"
+                    f"{candidate.title()}</option>" for candidate in TIME_OF_DAY_WINDOWS)
+                + "</select></label></div>"
+                + f"<div class='field-row'><label>Preparation (minutes)<input type='number' name='prep_minutes' min='0' max='480' value='{value('prep_minutes', 30)}'{disabled}></label>"
+                f"<label>Prepare this many days before fixed start<input type='number' name='prep_days_before' min='0' max='30' value='{value('prep_days_before', 1)}'{disabled}></label></div>"
+                f"<div class='field-row'><label>Buffer before (minutes)<input type='number' name='buffer_before_minutes' min='0' max='720' value='{value('buffer_before_minutes', 0)}'{disabled}></label>"
+                f"<label>Buffer after (minutes)<input type='number' name='buffer_after_minutes' min='0' max='720' value='{value('buffer_after_minutes', 0)}'{disabled}></label></div>"
+                f"<div class='field-row'><label>Maximum chunk (minutes)<input type='number' name='max_chunk_minutes' min='15' max='480' value='{value('max_chunk_minutes')}'{disabled}></label>"
+                f"<label>Minimum chunk (minutes)<input type='number' name='min_chunk_minutes' min='15' max='480' value='{value('min_chunk_minutes')}'{disabled}></label></div>"
+                "<details><summary>Day restrictions and prerequisites</summary>"
+                f"<div class='field-row'><label>Allowed weekdays (empty means any)<select name='allowed_days' multiple size='4'{disabled}>{day_options}</select></label>"
+                f"<label>Blocked weekdays<select name='blocked_days' multiple size='4'{disabled}>{blocked_options}</select></label></div>"
+                f"<label>Depends on<select name='depends_on' multiple size='4'{disabled}>{dependencies}</select></label></details>")
+            advanced_section = (
+                f"<details class='quick-add-advanced'><summary>Advanced</summary>{advanced_fields}</details>"
+                if quick_add else advanced_fields)
+            form_class = "admin-form quick-add-form" if quick_add else "admin-form"
+            return (
+                f"<form class='{form_class}' method='post' action='{action}'>"
+                f"<input type='hidden' name='csrf' value='{CSRF}'><input type='hidden' name='page' value='/life-admin'>{hidden_id}"
+                f"{basic_fields}{advanced_section}"
+                f"<button class='button' type='submit'>{'Save task changes' if task_id else 'Add task'}</button></form>")
         task_form = task_schedule_form("/add-task")
         def open_task_row(item):
             cancel_form = (
@@ -4176,7 +4292,7 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
             return (f"<li><div class='simple-row'><span class='row-badge'>◷</span><div class='row-body'>"
                     f"<div class='row-title'>{esc(item['title'])}</div>"
                     f"<small>{esc(item['category'])} · {item['duration_mins']} min"
-                    f"{' · due ' + esc(item['deadline']) if item['deadline'] else ''} · priority {item['priority']}</small>"
+                    f"{' · due ' + esc(item['deadline']) if item['deadline'] else ''} · priority {item['priority']} ({_priority_level(item['priority'])})</small>"
                     f"<small class='row-meta'>{esc(schedule_meta)}</small>{edit_form}"
                     f"<div class='admin-actions'>{cancel_form}</div></div></div></li>")
         open_task_rows = "".join(open_task_row(item) for item in tasks) or "<li class='empty'>No open manual tasks.</li>"
@@ -4197,18 +4313,6 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
         if code_checked:
             recheck_actions += recheck_form("code", "Recheck code-checked by AI")
         recheck_actions += recheck_form("all", "Recheck all by AI")
-        slipped_count = sum(item["status"] == "slipped" for item in plan)
-        replan_note = (
-            "<form class='replan-note-form' method='post' action='/replan'>"
-            f"<input type='hidden' name='csrf' value='{CSRF}'>"
-            "<input type='hidden' name='page' value='/life-admin'>"
-            "<label>Optional note for the AI planner"
-            "<textarea name='replan_note' maxlength='1000' rows='3' "
-            "placeholder='Example: Move study blocks to mornings; keep the first block after 9 AM.'></textarea></label>"
-            "<div class='admin-actions'><button class='button button-primary' type='submit'>Replan with note</button></div>"
-            "</form>"
-            if slipped_count else ""
-        )
         ambiguity_warning = (
             f"<div class='ambiguous-warning' role='alert'><strong>Ambiguous emails need attention.</strong> "
             f"{ambiguous_count} item(s) are classified as ambiguous.</div>"
@@ -4217,10 +4321,11 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
         content += "<div class='page-layout'><div class='page-stack'>"
         content += section("Admin reminders", "Email subject and body only · verification status and actionable reminders", f"{len(admin_entries)} emails", ambiguity_warning + f"<div class='admin-actions recheck-actions'>{recheck_actions}</div>" + reminder_filters + reminder_list)
         content += section("Weekly time plan", "Proposals use the next seven days; accept before treating them as commitments.", f"{len(plan)} blocks",
-                           "<div class='admin-actions'><form method='post' action='/replan'><input type='hidden' name='csrf' value='" + CSRF + "'><input type='hidden' name='page' value='/life-admin'><button class='button button-primary' type='submit'>Generate / re-plan</button></form>"
+                           "<div class='admin-actions'><div class='planner-generate-actions'>"
+                           "<form method='post' action='/replan'><input type='hidden' name='csrf' value='" + CSRF + "'><input type='hidden' name='page' value='/life-admin'><input type='hidden' name='mode' value='ai'><button class='button button-primary' type='submit'>Plan with AI</button></form>"
+                           "<form method='post' action='/replan'><input type='hidden' name='csrf' value='" + CSRF + "'><input type='hidden' name='page' value='/life-admin'><input type='hidden' name='mode' value='code'><button class='button button-compact' type='submit'>Plan with Code</button></form></div>"
                            "<form method='post' action='/plan-accept-all'><input type='hidden' name='csrf' value='" + CSRF + "'><input type='hidden' name='page' value='/life-admin'><button class='button' type='submit'>Accept all proposals</button></form></div>"
-                           f"{replan_note}"
-                           f"<ul class='list'>{plan_list}</ul>")
+                           + run_status + f"<ul class='list'>{plan_list}</ul>")
         content += "</div><div class='page-stack'>"
         content += section("Constraint health", "Live checks for saved weekly blocks", "HEALTH", health_html)
         content += section("Quick add task", "Study, work, or exercise", "TASK", task_form + f"<ul class='list'>{open_task_rows}</ul>")
@@ -4234,9 +4339,8 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
     notice_class = "notice error" if notice.startswith(("Action failed:", "抽牌失败：")) else "notice"
     top_date = "" if page == "/" else f"<span class='date-chip'>{esc(display_date)}</span>"
     page_script = CLOCK_SCRIPT + PET_SCRIPT if page == "/" else (
-        TAROT_SCRIPT if page == "/calendar"
-        else REMINDER_FILTER_SCRIPT + QUICK_ADD_SCRIPT if page == "/life-admin"
-        else "")
+        TAROT_SCRIPT if page == "/calendar" else (
+            REMINDER_FILTER_SCRIPT + QUICK_ADD_SCRIPT if page == "/life-admin" else ""))
     heading_html = esc(title)
     folio = f"{list(PAGES).index(page) + 1:02d} / {len(PAGES):02d}"
     return f"""<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><meta name='theme-color' content='#315d57'><title>{esc(page_name)} · Daybook</title><style>{STYLE}</style></head><body>
@@ -4390,9 +4494,12 @@ def serve(port):
                         note += f" Removed {removed_blocks} active plan block(s)."
                 elif path == "/replan":
                     if page != "/life-admin": return self.respond(400, "Planning belongs to Life admin")
-                    replan_note = form.get("replan_note", [""])[-1].strip()[:1000]
-                    result = build_time_plan(replan_note=replan_note)
-                    note = f"Generated {len(result['blocks'])} proposed blocks."
+                    requested_mode = form.get("mode", ["ai"])[-1]
+                    result = build_time_plan(mode=requested_mode)
+                    mode_label = (
+                        "AI-assisted" if result["effective_mode"] == "ai"
+                        else "deterministic code")
+                    note = f"Generated {len(result['blocks'])} proposed blocks with the {mode_label} planner."
                     if result["warning"]:
                         note += " " + result["warning"]
                     if result.get("ai_rationale"):
@@ -4407,8 +4514,9 @@ def serve(port):
                     update_plan_block(form.get("id", [""])[-1], action)
                     note = {"accept": "Plan block accepted.", "done": "Plan block marked done.", "slipped": "Block marked slipped."}[action]
                     if action == "slipped":
-                        replan_note = form.get("replan_note", [""])[-1].strip()[:1000]
-                        result = build_time_plan(replan_note=replan_note)
+                        active_run = planner_run_for()
+                        result = build_time_plan(
+                            mode=active_run["requested_mode"] if active_run else None)
                         note += f" Generated {len(result['blocks'])} replacement proposal(s)."
                         if result["warning"]:
                             note += " " + result["warning"]

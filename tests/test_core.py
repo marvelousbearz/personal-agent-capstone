@@ -880,30 +880,6 @@ class CoreTests(unittest.TestCase):
         self.assertIn("priority_order", api.call_args.args[0]["text"]["format"]["schema"]["properties"])
         self.assertNotIn("blocks", api.call_args.args[0]["text"]["format"]["schema"]["properties"])
 
-    def test_planner_replan_note_is_passed_only_as_preference_context(self):
-        task = {
-            "id": "task-1", "title": "Draft report", "category": "work",
-            "duration_mins": 60, "deadline": "2026-12-10", "priority": 3,
-            "scheduling_mode": "beforehand",
-        }
-        response = json.dumps({
-            "priority_order": ["task-1"],
-            "preferred_slots": [{"task_id": "task-1", "slot_ids": ["slot-1"]}],
-            "rationale": "Use the preferred morning slot.",
-        })
-        slots = [{
-            "day": "2026-12-04", "start": "2026-12-04T09:00:00+08:00",
-            "end": "2026-12-04T10:00:00+08:00",
-        }]
-        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(
-                agent, "openai_text", return_value=response) as api:
-            agent.plan_with_ai(
-                [task], slots, {"calendar_events": []},
-                replan_note="Keep this task before 10 AM.")
-        instructions = api.call_args.args[0]["instructions"]
-        self.assertIn("Keep this task before 10 AM.", instructions)
-        self.assertIn("never override hard constraints", instructions)
-
     def test_ics_import_is_idempotent(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -1009,31 +985,6 @@ class CoreTests(unittest.TestCase):
                 self.assertIn("data-reminder-list", life_admin)
                 self.assertIn("data-reminder-clear", life_admin)
 
-    def test_quick_add_uses_basic_fields_and_disabled_advanced_details(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            settings_path = root / "config.json"
-            settings_path.write_text(json.dumps({
-                "timezone": "Asia/Singapore", "life_admin_horizon_days": 30,
-                "life_admin_use_ai": False, "exercise_sessions_per_week": 0,
-                "planner_use_ai": False,
-            }))
-            with patch.object(agent, "DATA", root), patch.object(
-                    agent, "DB", root / "test.sqlite3"), patch.object(
-                    agent, "CONFIG", settings_path):
-                markup = agent.render(agent.build_brief(agent.now().date()), page="/life-admin")
-        self.assertIn("quick-add-basic", markup)
-        self.assertIn("Task title", markup)
-        self.assertIn("DDL (deadline)", markup)
-        self.assertIn("Schedule mode", markup)
-        self.assertIn("<summary>Advanced</summary>", markup)
-        self.assertIn("name='earliest_start' disabled", markup)
-        self.assertIn("name='allowed_days' multiple size='4' disabled", markup)
-        self.assertIn("control.disabled = !details.open", markup)
-        self.assertIn(".quick-add-basic{", agent.STYLE)
-        self.assertIn(".quick-add-advanced{", agent.STYLE)
-        self.assertIn("max-width:100%", agent.STYLE)
-
     def test_life_admin_reminders_render_filter_data_and_scroll_container(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -1092,6 +1043,36 @@ class CoreTests(unittest.TestCase):
         self.assertIn("No reminders match these filters.", markup)
         self.assertIn("filters.addEventListener('change', update)", markup)
         self.assertIn("data-reminder-clear", markup)
+
+    def test_quick_add_groups_advanced_fields_and_disables_them_until_open(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            settings_path = root / "config.json"
+            settings_path.write_text(json.dumps({
+                "timezone": "Asia/Singapore", "life_admin_horizon_days": 30,
+                "life_admin_use_ai": False, "exercise_sessions_per_week": 0,
+                "planner_use_ai": False,
+            }))
+            with patch.object(agent, "DATA", root), patch.object(
+                    agent, "DB", root / "test.sqlite3"), patch.object(
+                    agent, "CONFIG", settings_path):
+                markup = agent.render(
+                    agent.build_brief(agent.now().date()), page="/life-admin")
+
+        self.assertIn("quick-add-form", markup)
+        self.assertIn("Task title<input name='title'", markup)
+        self.assertIn("name='category'", markup)
+        self.assertIn("name='duration_mins'", markup)
+        self.assertIn("name='deadline'", markup)
+        self.assertIn("name='priority'", markup)
+        self.assertIn("name='scheduling_mode'", markup)
+        self.assertIn("<summary>Advanced</summary>", markup)
+        self.assertRegex(markup, r"name='earliest_start'[^>]* disabled")
+        self.assertRegex(markup, r"name='allowed_days'[^>]* disabled")
+        self.assertRegex(markup, r"name='depends_on'[^>]* disabled")
+        self.assertIn("control.disabled = !advanced.open", markup)
+        self.assertIn(".quick-add-form .field-row{", agent.STYLE)
+        self.assertIn(".quick-add-advanced[open]>summary:before", agent.STYLE)
 
     def test_admin_reminders_sort_dates_first_and_render_today_others_and_ignored(self):
         today = dt.date(2026, 12, 4)
@@ -1481,6 +1462,35 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(asap[0]["day"], "2026-12-07")
         self.assertEqual(beforehand[0]["day"], "2026-12-08")
 
+    def test_beforehand_falls_back_to_available_predeadline_slot_but_not_after_deadline(self):
+        task = {
+            "id": "due-today", "title": "Upload slides", "category": "work",
+            "duration_mins": 45, "deadline": "2026-12-10", "priority": 5,
+            "scheduling_mode": "beforehand", "min_lead_days": 1,
+            "allowed_days": [], "blocked_days": [], "depends_on": [],
+        }
+        due_day_slot = [{
+            "day": "2026-12-10", "start": "2026-12-10T09:00:00+08:00",
+            "end": "2026-12-10T11:00:00+08:00",
+        }]
+        constraints = {
+            "deadline_buffer_hours": 12, "max_deep_work_minutes": 240,
+            "existing_deep_work_minutes": {}, "existing_exercise_days": [],
+            "calendar_events": [],
+        }
+        with patch.object(agent, "config", return_value={"timezone": "Asia/Singapore"}):
+            blocks, unplanned = agent._schedule_tasks([task], due_day_slot, constraints)
+            validated = agent.validate_plan(blocks, [task], due_day_slot, constraints)
+            overdue_task = {**task, "id": "overdue", "deadline": "2026-12-09"}
+            overdue_blocks, overdue = agent._schedule_tasks(
+                [overdue_task], due_day_slot, constraints)
+
+        self.assertFalse(unplanned)
+        self.assertEqual(len(validated), 1)
+        self.assertEqual(validated[0]["day"], "2026-12-10")
+        self.assertFalse(overdue_blocks)
+        self.assertIn("post-deadline scheduling is not permitted", overdue[0]["reason"])
+
     def test_fixed_mode_reserves_buffers_and_reports_conflict_without_shifting(self):
         task = {
             "id": "fixed", "title": "Appointment", "category": "work", "duration_mins": 60,
@@ -1617,8 +1627,169 @@ class CoreTests(unittest.TestCase):
                     result = agent.build_time_plan(start_day, use_ai=True)
                 self.assertEqual(len(result["blocks"]), 1)
                 self.assertIn("used deterministic scheduling", result["warning"])
+                self.assertEqual(result["requested_mode"], "ai")
+                self.assertEqual(result["effective_mode"], "code")
                 self.assertEqual(result["blocks"][0]["day"], start_day.isoformat())
                 self.assertFalse(result["unplanned"])
+
+    def test_code_plan_prioritizes_high_tasks_and_reports_low_skips(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            settings_path = root / "config.json"
+            settings_path.write_text(json.dumps({
+                "timezone": "Asia/Singapore", "sleep_start": "23:30", "sleep_end": "07:30",
+                "max_deep_work_hours_per_day": 0.5, "exercise_sessions_per_week": 0,
+                "exercise_duration_mins": 45, "deadline_buffer_hours": 0,
+                "life_admin_horizon_days": 30, "planner_use_ai": True,
+                "life_admin_use_ai": False,
+            }))
+            start_day = agent.now().date() + dt.timedelta(days=2)
+            with patch.object(agent, "DATA", root), patch.object(
+                    agent, "DB", root / "test.sqlite3"), patch.object(
+                    agent, "CONFIG", settings_path), patch.object(
+                    agent, "openai_text", side_effect=AssertionError("code mode called AI")):
+                fits = agent.add_task("High priority brief", "work", 30, priority=5)
+                cannot_fit = agent.add_task("High priority report", "study", 60, priority=4)
+                low = agent.add_task("Low priority reading", "study", 60, priority=1)
+                result = agent.build_time_plan(start_day, mode="code")
+                scheduled_ids = {block["task_id"] for block in result["blocks"]}
+
+                self.assertIn(fits, scheduled_ids)
+                self.assertNotIn(cannot_fit, scheduled_ids)
+                self.assertNotIn(low, scheduled_ids)
+                self.assertEqual([item["id"] for item in result["skipped"]], [low])
+                self.assertIn("High-priority tasks need attention", result["warning"])
+                self.assertIn("High priority report", result["warning"])
+
+                run = agent.planner_run_for(start_day)
+                self.assertEqual(run["requested_mode"], "code")
+                self.assertEqual(run["effective_mode"], "code")
+                self.assertEqual(
+                    next(item for item in run["unplanned"] if item["id"] == low)["priority_level"],
+                    "low")
+                markup = agent.render(agent.build_brief(start_day), page="/life-admin")
+                self.assertIn("Skipped / Unscheduled", markup)
+                self.assertIn("High-priority tasks need attention", markup)
+                self.assertIn("name='mode' value='ai'", markup)
+                self.assertIn("name='mode' value='code'", markup)
+                self.assertIn("Plan with AI", markup)
+                self.assertIn("Plan with Code", markup)
+                self.assertIn("class='button button-compact'", markup)
+
+    def test_new_planner_mode_supersedes_proposals_and_retains_mode_history(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            settings_path = root / "config.json"
+            settings_path.write_text(json.dumps({
+                "timezone": "Asia/Singapore", "sleep_start": "23:30", "sleep_end": "07:30",
+                "max_deep_work_hours_per_day": 4, "exercise_sessions_per_week": 0,
+                "exercise_duration_mins": 45, "deadline_buffer_hours": 0,
+                "life_admin_horizon_days": 30, "planner_use_ai": True,
+                "life_admin_use_ai": False,
+            }))
+            start_day = agent.now().date() + dt.timedelta(days=2)
+            with patch.object(agent, "DATA", root), patch.object(
+                    agent, "DB", root / "test.sqlite3"), patch.object(
+                    agent, "CONFIG", settings_path), patch.dict(
+                    os.environ, {"OPENAI_API_KEY": "test-key"}):
+                task_id = agent.add_task("Write report", "study", 60, priority=4)
+                code_result = agent.build_time_plan(start_day, mode="code")
+                old_blocks = agent.plan_blocks_for(start_day)
+                self.assertEqual(old_blocks[0]["planner_mode"], "code")
+
+                response = json.dumps({
+                    "priority_order": [task_id], "preferred_slots": [],
+                    "rationale": "Prioritize the high-priority report.",
+                })
+                with patch.object(agent, "openai_text", return_value=response) as api:
+                    ai_result = agent.build_time_plan(start_day)
+
+                self.assertEqual(ai_result["effective_mode"], "ai")
+                api.assert_called_once()
+                current_blocks = agent.plan_blocks_for(start_day)
+                self.assertEqual(len(current_blocks), len(ai_result["blocks"]))
+                self.assertTrue(all(item["planner_mode"] == "ai" for item in current_blocks))
+                self.assertTrue(set(item["id"] for item in old_blocks).isdisjoint(
+                    item["id"] for item in current_blocks))
+                con = agent.db()
+                old_statuses = con.execute(
+                    "select status from plan_blocks where id in (%s)" %
+                    ",".join("?" for _ in old_blocks),
+                    [item["id"] for item in old_blocks]).fetchall()
+                runs = con.execute(
+                    "select requested_mode,effective_mode,active from planner_runs order by id").fetchall()
+                con.close()
+                self.assertTrue(all(row["status"] == "superseded" for row in old_statuses))
+                self.assertEqual(
+                    [(row["requested_mode"], row["effective_mode"], row["active"]) for row in runs],
+                    [("code", "code", 0), ("ai", "ai", 1)])
+
+    def test_plan_with_code_route_keeps_csrf_and_prg_behavior(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            settings_path = root / "config.json"
+            settings_path.write_text(json.dumps({
+                "timezone": "Asia/Singapore", "sleep_start": "23:30", "sleep_end": "07:30",
+                "max_deep_work_hours_per_day": 4, "exercise_sessions_per_week": 0,
+                "exercise_duration_mins": 45, "deadline_buffer_hours": 0,
+                "life_admin_horizon_days": 30, "planner_use_ai": True,
+                "life_admin_use_ai": False,
+            }))
+            server_box = {}
+            ready = threading.Event()
+
+            class CaptureServer(agent.ThreadingHTTPServer):
+                def __init__(self, *args, **kwargs):
+                    super().__init__(*args, **kwargs)
+                    server_box["server"] = self
+                    ready.set()
+
+            with patch.object(agent, "DATA", root), patch.object(
+                    agent, "DB", root / "test.sqlite3"), patch.object(
+                    agent, "CONFIG", settings_path), patch.object(
+                    agent, "KEY_FILE", root / "missing_API.txt"), patch.object(
+                    agent, "ThreadingHTTPServer", CaptureServer), patch.dict(
+                    os.environ, {"OPENAI_API_KEY": ""}), patch.object(
+                    agent, "openai_text", side_effect=AssertionError("code mode called AI")):
+                agent.add_task("Finish report", "study", 60, priority=4)
+                thread = threading.Thread(target=agent.serve, args=(0,), daemon=True)
+                thread.start()
+                self.assertTrue(ready.wait(3))
+                server = server_box["server"]
+                try:
+                    def post(values):
+                        connection = http.client.HTTPConnection(
+                            "127.0.0.1", server.server_port, timeout=3)
+                        connection.request(
+                            "POST", "/replan",
+                            body=urllib.parse.urlencode(values),
+                            headers={"Content-Type": "application/x-www-form-urlencoded"})
+                        response = connection.getresponse()
+                        result = (response.status, response.getheader("Location"))
+                        response.read()
+                        connection.close()
+                        return result
+
+                    values = {"csrf": agent.CSRF, "page": "/life-admin", "mode": "code"}
+                    rejected_status, _ = post({**values, "csrf": "bad-token"})
+                    self.assertEqual(rejected_status, 403)
+                    status, location = post(values)
+                    self.assertEqual(status, 303)
+                    self.assertTrue(location.startswith("/life-admin?notice="))
+
+                    connection = http.client.HTTPConnection(
+                        "127.0.0.1", server.server_port, timeout=3)
+                    connection.request("GET", location)
+                    response = connection.getresponse()
+                    page = response.read().decode("utf-8")
+                    connection.close()
+                    self.assertEqual(response.status, 200)
+                    self.assertIn("Deterministic code plan", page)
+                    self.assertIn("Generated 1 proposed blocks with the deterministic code planner.", page)
+                finally:
+                    server.shutdown()
+                    server.server_close()
+                    thread.join(3)
 
     def test_ai_preferences_only_choose_supplied_slots_and_python_places_the_block(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -1867,9 +2038,6 @@ class CoreTests(unittest.TestCase):
                 current = agent.plan_blocks_for(start_day)
                 self.assertEqual(next(item for item in current if item["id"] == original["id"])["status"], "slipped")
                 self.assertTrue(any(item["source_ref"] == original["source_ref"] and item["start"] != original["start"] for item in replanned["blocks"]))
-                markup = agent.render(agent.build_brief(start_day), page="/life-admin")
-                self.assertIn("Optional note for the AI planner", markup)
-                self.assertIn("name='replan_note'", markup)
 
     def test_calendar_conflicts_mark_accepted_blocks_slipped_and_replan(self):
         with tempfile.TemporaryDirectory() as temp:
