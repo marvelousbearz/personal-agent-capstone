@@ -1,18 +1,18 @@
 {
   "version": 1,
   "timezone": "Asia/Singapore",
-  "interests": ["AI agents", "evaluation", "multimodal AI"],
+  "interests": ["AI", "science", "space", "privacy", "security"],
   "sources": [
     {
-      "id": "bbc-technology",
-      "name": "BBC Technology",
-      "url": "https://feeds.bbci.co.uk/news/technology/rss.xml",
+      "id": "eff-updates",
+      "name": "Electronic Frontier Foundation",
+      "url": "https://www.eff.org/rss/updates.xml",
       "kind": "feed"
     },
     {
-      "id": "guardian-technology",
-      "name": "The Guardian Technology",
-      "url": "https://www.theguardian.com/technology/rss",
+      "id": "nasa-news",
+      "name": "NASA",
+      "url": "https://www.nasa.gov/news-release/feed/",
       "kind": "feed"
     }
   ]

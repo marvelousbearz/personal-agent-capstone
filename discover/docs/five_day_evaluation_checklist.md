@@ -32,7 +32,7 @@ Use this with the [blank daily record](five_day_evaluation_record.md) and [evalu
 
 ## Commands and evidence locations
 
-Use the existing reviewed Python environment; no installation is needed for these forms. Follow the detailed commands and model-JSON format in the [protocol](evaluation_protocol.md), but add `--data-dir data/discover-study/live-state` to **every** state-dependent command so technical profiles cannot leak into the study. Pass the same participant-approved `--interests` and `--timezone` on each command. Save the approved source configuration at `data/discover-study/sources.json` and pass it explicitly to `refresh`, `serve` and `daily`; omitting `--sources` loads the bundled defaults.
+Use the existing reviewed Python environment; no installation is needed for these forms. Follow the detailed commands and model-JSON format in the [protocol](evaluation_protocol.md), but add `--data-dir data/discover-study/live-state` to **every** state-dependent command so technical profiles cannot leak into the study. Pass the same participant-approved `--interests` and `--timezone` on each command. Save the approved source configuration at `data/discover-study/sources.json` and pass it explicitly to `refresh`, `serve` and `daily`; omitting `--sources` uses the local profile when present, otherwise the bundled defaults. The optional [offline A/B/C form](evaluation_form.md) can collect answers after an actual model response and unscored packet exist; it does not supply either one.
 
 The command sequence is:
 

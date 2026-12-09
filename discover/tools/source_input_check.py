@@ -1,6 +1,6 @@
-"""Explicit public-input collection and isolated replay; never participant data.
+"""Historical public-input collector and isolated replay; never participant data.
 
-Uses the reviewed production HTTPS transport and only fixed publisher endpoints.
+New collection is on hold after source-access review; offline validation remains.
 Containment is a Python audit guard, not an operating-system sandbox.
 """
 from __future__ import annotations
@@ -49,6 +49,13 @@ def main():
     parser.add_argument("mode", choices=("collect", "validate"))
     parser.add_argument("--profile", type=Path)
     args = parser.parse_args()
+    if args.mode == "collect":
+        parser.error(
+            "Collection is on hold after source-access review. These historical fixed-source "
+            "collectors must not fetch new inputs. For current permitted feed checks, use "
+            "discover/sources.example.json with discover/tools/live_check.py --sources "
+            "discover/sources.example.json. The validate mode remains available for existing "
+            "captures. See discover/docs/source_access_decision.md.")
     root = Path(__file__).resolve().parents[2]
     scratch = (root / "data" / "discover-input-checks").resolve()
     scratch.mkdir(parents=True, exist_ok=True)

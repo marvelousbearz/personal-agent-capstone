@@ -1,8 +1,8 @@
 # Leader handoff
 
-Hoon owns Discover, the Track 1 Module B news and social digest. Start with the [current integration validation](integration_validation.md), [component README](../README.md), and [English engineering materials](submission_materials.md). The [pre-PR responsibility audit](pre_pr_review.md) preserves the earlier standalone release and must not be read as the current integration result. Full course completion and actual human evaluation remain unestablished.
+Hoon owns Discover, the Track 1 Module B news and social digest. Start with the [latest follow-up validation](remaining_work_validation.md), [integration validation](integration_validation.md), [component README](../README.md), and [English engineering materials](submission_materials.md). The [pre-PR responsibility audit](pre_pr_review.md) preserves the earlier standalone release and must not be read as the current integration result. Full course completion and actual human evaluation remain unestablished.
 
-Hoon's PowerPoint, slide copy, speaker notes and presentation-only reviews remain in a separate local handoff. They are not reintroduced by this integration. Existing leader-owned presentation files on main are retained unchanged.
+Hoon's personal PowerPoint, slide copy, speaker notes and presentation-only reviews remain in a separate local handoff. The authorized shared HTML/ZIP contribution updates only Discover slides 10 and 11; the other 13 slides and common styles/scripts are preserved. Separate local review PDFs remain outside Git. This follow-up changes no presentation file.
 
 ## Authorized scope and current behavior
 

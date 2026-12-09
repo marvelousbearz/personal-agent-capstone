@@ -1,16 +1,20 @@
 # Discover engineering and contribution materials
 
-Prepared December 9, 2026, Asia/Singapore, for Hoon and the team leader. All authored materials are English. This development PR includes implementation explanations, functional verification and contribution records. The final six-slide PowerPoint, slide source, presentation script, merge guide and presentation-only review records are preserved in a separate local handoff for delivery to the leader. They are excluded from the current branch files and PR diff. Earlier Git history is retained. Final team PDFs, the merged team PowerPoint, a recorded video and human evaluation remain incomplete.
+Prepared December 9, 2026, Asia/Singapore, for Hoon and the team leader. All authored materials are English. This PR includes implementation explanations, functional verification and contribution records. The personal six-slide PowerPoint and its supporting materials remain in a separate local handoff, excluded from this branch. The authorized Discover contribution to the shared team HTML and ZIP is present under `presentation/`, limited to slides 10 and 11. Separate local review PDFs are not repository files. Final team PDFs, a recorded team video and human evaluation remain incomplete.
 
 ## Read and reuse
 
 | Material | Use |
 | --- | --- |
+| [Latest follow-up validation](remaining_work_validation.md) | Use the newer source/attribution/form/scheduling evidence and actual remaining owners; previous release counts remain historical |
 | [Code walkthrough](code_walkthrough.md) | Understand the implementation, exact ranking rules, state and boundaries |
 | [Failure analysis](failure_analysis.md) | Trace observed/reproduced defects to root causes, fixes and regression evidence |
 | [Contribution statement](contribution_statement.md) | Prepare Teams.pdf with honest Codex attribution and unfilled team percentages |
 | [Demo runbook](demo_runbook.md) | Rehearse the labelled replay/live path with an unused demo profile |
 | [Current integration validation](integration_validation.md) | Review the applied Discover-only host connection, fresh checks, independent findings and merge conditions |
+| [Source access and course scope](source_access_decision.md) | Use current official-feed choices and distinguish publisher permission from instructor acceptance |
+| [Real-clock schedule validation](scheduling_validation.md) | Inspect bounded production CLI due-time/restart evidence and remaining overnight limitations |
+| [Offline evaluation form](evaluation_form.md) | Collect actual A/B/C ratings without hand-editing frozen evidence; practice mode cannot count as a human observation |
 | [Archived independent materials review](https://github.com/marvelousbearz/personal-agent-capstone/blob/d54d26d7fbb2befef27d50a22a4609c1a2552b49/discover/docs/reviews/materials_review.md) | Read the historical disposition in its immutable source revision; the separate archive is excluded from the current development tree |
 | [Historical pre-PR responsibility review](pre_pr_review.md) | Preserve the earlier standalone release's evidence and incomplete course requirements |
 

@@ -2,6 +2,8 @@
 
 Date: December 9, 2026, Asia/Singapore. Baseline release: `88ba57bc00de5cd02d18ac2da107161fe5953d9a`.
 
+> **Current collection hold:** This is a historical validation record. Following the [source-access decision](source_access_decision.md), both historical collectors reject `collect` before profile creation or network access. Do not run the collection command below to fetch new inputs. `validate` remains available for existing captured profiles. For current permitted feed checks, use `python -I -B discover/tools/live_check.py --sources discover/sources.example.json` with the [current source list](../sources.example.json). The recorded results and captures below are preserved unchanged.
+
 ## Result and evidence boundary
 
 The follow-up verifies actual public newsletter and YouTube-associated transcript input through the production CLI, alongside real RSS evidence. It also corrects two prior-day comparison defects and validates local-date boundaries with an injected application clock. It does not claim an observed wall-clock rollover, a working Reddit connection, or participant evaluation.

@@ -227,10 +227,15 @@ class ConfigurationTests(unittest.TestCase):
         factory.assert_called_once_with(self.data, timezone="Asia/Singapore", interests=("AI", "biology"))
         self.assertEqual(factory.return_value.refresh_sources.call_args.args[0], ())
 
-    def test_bundled_example_matches_unchanged_default_settings(self):
+    def test_bundled_example_sets_selected_interests_without_changing_fallback(self):
         source = Path(__file__).resolve().parents[1] / "profile.example.json"
         self.save(json.loads(source.read_text(encoding="utf-8")))
-        self.assertEqual(resolve_settings(self.data), resolve_settings(self.root / "absent"))
+        selected = resolve_settings(self.data)
+        fallback = resolve_settings(self.root / "absent")
+        self.assertEqual(selected.interests, ("AI", "science", "space", "privacy", "security"))
+        self.assertEqual(fallback.interests, ("AI agents", "evaluation", "multimodal AI"))
+        self.assertEqual(selected.timezone, fallback.timezone)
+        self.assertEqual(selected.sources, fallback.sources)
 
 
 if __name__ == "__main__":

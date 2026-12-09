@@ -1,5 +1,7 @@
 # Discover
 
+Latest follow-up: [224-test regression, EFF/NASA live check, real-clock execution and offline evaluation form](docs/remaining_work_validation.md). This includes current source decisions, observed quality failures and remaining human/team tasks; earlier validation files retain their original release evidence.
+
 For the leader's development review, start with the [English materials index](docs/submission_materials.md): code walkthrough, individually analyzed development failures, contribution statement with Codex disclosure, and a demo runbook. The PowerPoint, slide authoring source, presentation script and presentation-only reviews are delivered separately from this development PR. These materials retain the distinction between engineering checks and the pending actual participant evaluation. The [historical independent materials review](https://github.com/marvelousbearz/personal-agent-capstone/blob/d54d26d7fbb2befef27d50a22a4609c1a2552b49/discover/docs/reviews/materials_review.md) is archived outside the current development tree; this immutable link preserves the original documentation review outcome.
 
 Hoon's isolated news and reading digest for the Personal Agent capstone. It normalizes supported public feeds or user-supplied newsletter/transcript files, ranks relevant recent stories, explains selections, and learns from Open, Useful, Skip and Undo. It uses only Python's standard library and makes no paid model calls.
@@ -29,7 +31,7 @@ uv run python -m discover serve
 
 Open http://127.0.0.1:8766/discover for that preview. With no saved digest the first page is intentionally empty. **Refresh sources** explicitly downloads the configured feeds, using `discover/sources.example.json` when no profile or explicit source list is supplied. GET requests only display cached data. External feeds may be unavailable; the page reports source health and retains the last successful digest.
 
-No API key is required. Do not add credentials to source URLs or files. The default sources are BBC Technology and The Guardian Technology, verified in the December 9 live run. `sources.optional.json` contains the YouTube metadata example. Reddit ended RSS support on November 13, 2026; `sources.retired.json` is a negative diagnostic example, not a working feed. Approved Reddit access remains an external prerequisite. Recheck active providers on the demonstration machine.
+No API key is required. Do not add credentials to source URLs or files. The current default/example and live-check sources are official EFF Updates and NASA RSS. New BBC/Guardian collection is paused pending applicable permission checks; their earlier technical results remain historical. Feed bylines are preserved, and EFF/NASA source credits and usage links are displayed. Read the [source-access decision](docs/source_access_decision.md), including third-party exceptions and the unresolved course scope. `sources.optional.json` contains a YouTube metadata example, not full captions. `sources.retired.json` is a negative Reddit diagnostic, not a working feed. Approved Reddit access remains an external prerequisite.
 
 The course uses uv. This implementation was verified using an existing bundled Python 3.12 runtime without installing packages or running uv sync. Follow the local security audit before introducing new external software.
 
@@ -54,15 +56,16 @@ Set interests with one comma-separated argument, for example `python -m discover
 
 ## Discover profile
 
-Copy [profile.example.json](profile.example.json) to `data/discover-profile.json` and edit the local copy. For a separate CLI data directory, place the file beside that directory's `discover.sqlite3`. The ignored profile is local configuration, not a settings page or a team configuration-schema change.
+Copy [profile.example.json](profile.example.json) to `data/discover-profile.json` and edit the local copy. For a separate CLI data directory, place the file beside that directory's `discover.sqlite3`. The ignored profile is local configuration, not a settings page or a team configuration-schema change. The example selects practical AI/digital tools, science/space, and privacy/security through the five keywords below; the no-profile fallback interests remain unchanged. Existing private profiles and explicit `--sources` arguments override the new feed examples, so inspect them before collection. Do not overwrite an existing profile without preserving its settings.
 
 ```json
 {
   "version": 1,
   "timezone": "Asia/Singapore",
-  "interests": ["AI agents", "evaluation", "multimodal AI"],
+  "interests": ["AI", "science", "space", "privacy", "security"],
   "sources": [
-    {"id": "bbc-technology", "name": "BBC Technology", "url": "https://feeds.bbci.co.uk/news/technology/rss.xml", "kind": "feed"}
+    {"id": "eff-updates", "name": "Electronic Frontier Foundation", "url": "https://www.eff.org/rss/updates.xml", "kind": "feed"},
+    {"id": "nasa-news", "name": "NASA", "url": "https://www.nasa.gov/news-release/feed/", "kind": "feed"}
   ]
 }
 ```

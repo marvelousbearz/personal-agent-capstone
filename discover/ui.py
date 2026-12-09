@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import html
 import uuid
+import urllib.parse
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .ingestion import canonical_url
@@ -195,6 +196,26 @@ def _status(view, failed, source_count):
     return f"<div class='discover-status{kind}' role='status'><div><strong>{_text(heading)}</strong><p>{_text(body)}</p></div></div>"
 
 
+def _attribution(item):
+    """Show supplied authors and known publisher terms without loading assets."""
+    provenance = item.get("provenance") or []
+    bylines = [entry[8:] for entry in provenance
+               if isinstance(entry, str) and entry.startswith("Byline: ")]
+    parts = ["Feed byline: " + _text("; ".join(bylines)[:1600])] if bylines else []
+    article = _url(item.get("url"))
+    source = _url(item.get("source_url"))
+    hosts = [urllib.parse.urlsplit(url).hostname or "" for url in (article, source) if url]
+    if len(hosts) == 2 and all(host == "eff.org" or host.endswith(".eff.org") for host in hosts):
+        parts.append("Original text: Electronic Frontier Foundation. "
+                     "<a href='https://creativecommons.org/licenses/by/4.0/' target='_blank' rel='noopener noreferrer'>CC BY 4.0</a>. "
+                     "Shortened source excerpt; credited third-party exceptions may apply. "
+                     "<a href='https://www.eff.org/copyright' target='_blank' rel='noopener noreferrer'>Source terms</a>.")
+    elif len(hosts) == 2 and all(host == "nasa.gov" or host.endswith(".nasa.gov") for host in hosts):
+        parts.append("Source: NASA. Shortened text excerpt; no endorsement implied. "
+                     "<a href='https://www.nasa.gov/nasa-brand-center/images-and-media/' target='_blank' rel='noopener noreferrer'>Usage guidance and third-party exceptions</a>.")
+    return "<p class='discover-fineprint'>" + "<br>".join(parts) + "</p>" if parts else ""
+
+
 def _story(item, index, snapshot_id, csrf, timezone):
     title = str(item.get("title") or "Untitled source item")
     identifier = item.get("id", "")
@@ -233,7 +254,7 @@ def _story(item, index, snapshot_id, csrf, timezone):
             f"<span>Published {_text(_time(item.get('published_at'), timezone))}</span></div>"
             f"<p class='discover-excerpt'><span class='discover-excerpt-label'>Source excerpt</span>{_text(summary)}</p>"
             f"<p class='discover-reason'><strong>Why it appears</strong><br>{_text(reason)}</p>"
-            f"<div class='discover-actions'>{actions}</div>{feedback}</article></li>")
+            f"<div class='discover-actions'>{actions}</div>{feedback}{_attribution(item)}</article></li>")
 
 
 def _sources_panel(sources, timezone):

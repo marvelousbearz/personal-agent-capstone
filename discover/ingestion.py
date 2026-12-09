@@ -281,8 +281,22 @@ def parse_feed(payload: bytes, source: Source, as_of: dt.datetime) -> list[Artic
                 excerpt = next((" ".join(node.itertext()).strip() for node in item.iter()
                                 if _local(node.tag) == "description"), "")
             is_video = any(_local(node.tag) == "videoid" for node in item.iter())
-            articles.append(_article(source, title, urllib.parse.urljoin(source.url, link), excerpt,
-                                     published, stamp, "video_metadata" if is_video else "feed_excerpt"))
+            article = _article(source, title, urllib.parse.urljoin(source.url, link), excerpt,
+                               published, stamp, "video_metadata" if is_video else "feed_excerpt")
+            # Preserve the supplied byline without treating it as a verified identity.
+            # This travels with existing evidence rather than changing the schema.
+            authors = []
+            for node in item:
+                if _local(node.tag) not in ("creator", "author"):
+                    continue
+                author = _plain(_child(node, ("name",)) or (node.text or ""), 200)
+                if author and author not in authors:
+                    authors.append(author)
+                if len(authors) == 8:
+                    break
+            if authors:
+                article = replace(article, provenance=article.provenance + ("Byline: " + "; ".join(authors),))
+            articles.append(article)
         except (IngestionError, ValueError, UnicodeError):
             # One malformed entry must not discard healthy entries from the source.
             continue

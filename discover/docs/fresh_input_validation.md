@@ -2,6 +2,8 @@
 
 Date: December 9, 2026, Asia/Singapore. Baseline release: `77805dc8369889857273cf1f75422d2751461101`.
 
+> **Current collection hold:** This is a historical validation record. Following the [source-access decision](source_access_decision.md), both historical collectors reject `collect` before profile creation or network access. Do not run the collection command below to fetch new inputs. `validate` remains available for existing captured profiles. For current permitted feed checks, use `python -I -B discover/tools/live_check.py --sources discover/sources.example.json` with the [current source list](../sources.example.json). The recorded results and captures below are preserved unchanged.
+
 ## What this follow-up establishes
 
 The previous real-input check used an old newsletter and a transcript without a verified publication timestamp. This follow-up obtains two currently eligible English inputs and runs them through the actual CLI, database, ranking, saved view and HTML renderer. It distinguishes being eligible, appearing in a focused recommendation list, and being selected among competing RSS stories. None of these technical checks is a user rating or proof of recommendation quality.
