@@ -2,10 +2,14 @@ import datetime as dt
 import base64
 import csv
 import html
+import http.client
 import io
 import json
 import os
+import sqlite3
 import subprocess
+import threading
+import urllib.parse
 import urllib.error
 import tempfile
 import unittest
@@ -108,7 +112,7 @@ class CoreTests(unittest.TestCase):
         good = {
             "category": "renewal", "title": "Insurance renewal", "due_date": "2026-12-10",
             "amount": "SGD 80", "confidence": 0.9,
-            "evidence_quote": "Renewal due Dec 10, 2026. Amount SGD 80.",
+            "evidence_quote": "Renewal due Dec 10, 2026. Amount SGD 80.", "reason": "",
         }
         with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(agent, "openai_text", return_value=json.dumps(good)):
             self.assertEqual(agent.extract_admin_with_ai(row, analysis)["title"], "Insurance renewal")
@@ -132,6 +136,7 @@ class CoreTests(unittest.TestCase):
             row = {
                 "category": "renewal", "title": "Policy renewal", "due_date": due_date.isoformat(),
                 "amount": "", "confidence": 0.9, "evidence_quote": f"renewal due {due_date.isoformat()}",
+                "reason": "",
             }
             with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"), patch.object(agent, "CONFIG", settings_path):
                 con = agent.db()
@@ -145,6 +150,8 @@ class CoreTests(unittest.TestCase):
                 self.assertEqual(api.call_count, 1)
                 self.assertEqual([item["date"] for item in first["reminders"]], [due_date.isoformat()])
                 self.assertEqual([item["date"] for item in second["reminders"]], [due_date.isoformat()])
+                self.assertEqual(first["review_needed"], [])
+                self.assertEqual(second["review_needed"], [])
                 plan = agent.build_time_plan(today, use_ai=False)
                 self.assertIn(f"reminder:{agent.reminder_id('policy', due_date)}", {
                     item["source_ref"] for item in plan["blocks"]})
@@ -153,18 +160,464 @@ class CoreTests(unittest.TestCase):
                 self.assertEqual({item["date"] for item in disabled["reminders"]}, {
                     issue_date.isoformat(), due_date.isoformat()})
 
+    def test_ai_review_resolution_and_ambiguity_reason_persist(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            settings_path = root / "config.json"
+            settings_path.write_text(json.dumps({
+                "timezone": "Asia/Singapore", "life_admin_horizon_days": 30,
+                "life_admin_use_ai": True, "exercise_sessions_per_week": 0,
+                "planner_use_ai": False,
+            }))
+            today = agent.now().date()
+            ambiguous = {
+                "category": "ambiguous", "title": "", "due_date": "", "amount": "",
+                "confidence": 0.0, "evidence_quote": "",
+                "reason": "The date could mean November 12 or December 11.",
+            }
+            not_actionable = {
+                "category": "none", "title": "", "due_date": "", "amount": "",
+                "confidence": 0.0, "evidence_quote": "", "reason": "No actionable notice found.",
+            }
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"), patch.object(agent, "CONFIG", settings_path):
+                con = agent.db()
+                con.executemany("insert into mail values(?,?,?,?,?,?)", [
+                    ("ambiguous", "insurer@example.org", "Insurance renewal", "Renewal due 11/12/2026", agent.now().isoformat(), "EML"),
+                    ("irrelevant", "updates@example.org", "Renewal update", "Renewal notice; please review your account. No due date is provided.", agent.now().isoformat(), "EML"),
+                ])
+                con.commit()
+                con.close()
+                def classify_notice(payload):
+                    source = json.loads(payload["input"])["source"]
+                    return json.dumps(ambiguous if "11/12/2026" in source else not_actionable)
+                with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(agent, "openai_text", side_effect=classify_notice) as api:
+                    first = agent.build_brief(today, use_ai_extract=True)
+                    second = agent.build_brief(today)
+
+            self.assertEqual(api.call_count, 2)
+            self.assertEqual([item["mail_id"] for item in first["review_needed"]], ["ambiguous"])
+            self.assertEqual(
+                first["review_needed"][0]["reason"],
+                "AI also found this notice ambiguous: The date could mean November 12 or December 11.")
+            self.assertEqual(second["review_needed"], first["review_needed"])
+            self.assertEqual(first["reminders"], [])
+
+    def test_admin_reminder_verification_persists_and_ai_overrides_code(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            settings_path = root / "config.json"
+            settings_path.write_text(json.dumps({
+                "timezone": "Asia/Singapore", "life_admin_horizon_days": 30,
+                "life_admin_use_ai": False, "exercise_sessions_per_week": 0,
+                "planner_use_ai": False,
+            }))
+            today = agent.now().date()
+            due_date = today + dt.timedelta(days=5)
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"), patch.object(agent, "CONFIG", settings_path):
+                con = agent.db()
+                con.executemany("insert into mail values(?,?,?,?,?,?)", [
+                    ("clear", "utility@example.org", "Electricity bill", f"Payment due {due_date.isoformat()}", agent.now().isoformat(), "EML"),
+                    ("ambiguous", "insurer@example.org", "Insurance renewal", "Renewal due 11/12/2026", agent.now().isoformat(), "EML"),
+                    ("ignored", "updates@example.org", "Lunch order delivered", "Your food order was delivered.", agent.now().isoformat(), "EML"),
+                ])
+                con.commit()
+                con.close()
+
+                brief = agent.build_brief(today)
+                initial = {item["mail_id"]: item for item in brief["admin_entries"]}
+                self.assertEqual(initial["clear"]["verification_status"], "clear checked by code")
+                self.assertEqual(initial["ambiguous"]["verification_status"], "ambiguous checked by code")
+                self.assertEqual(initial["ignored"]["verification_status"], "ignored checked by code")
+                self.assertEqual(len(initial), 3)
+
+                markup = agent.render(brief, page="/life-admin")
+                self.assertIn("Admin reminders", markup)
+                self.assertNotIn(">Review needed</h2>", markup)
+                self.assertIn("class='ambiguous-warning' role='alert'", markup)
+                self.assertIn("Recheck ambiguous by AI", markup)
+                self.assertIn("Recheck code-checked by AI", markup)
+                self.assertIn("Recheck all by AI", markup)
+                self.assertIn("clear checked by code", markup)
+                self.assertIn("ambiguous checked by code", markup)
+                self.assertIn("ignored checked by code", markup)
+                self.assertIn("name='csrf' value='" + agent.CSRF + "'", markup)
+                self.assertIn("name='page' value='/life-admin'", markup)
+                self.assertEqual(agent.verification_label("", ""), "not verified")
+
+                ai_clear = {
+                    "category": "renewal", "title": "Insurance renewal",
+                    "due_date": "2026-12-11", "amount": "", "confidence": 0.9,
+                    "evidence_quote": "Renewal due 11/12/2026", "reason": "",
+                }
+                with patch.object(agent, "KEY_FILE", root / "API.txt"), patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(agent, "openai_text", return_value=json.dumps(ai_clear)) as api:
+                    note = agent.recheck_admin_mail_with_ai("ambiguous")
+                self.assertEqual(api.call_count, 1)
+                self.assertIn("1 clear, 0 ambiguous, 0 ignored", note)
+
+                after_ambiguous = {item["mail_id"]: item for item in agent.build_brief(today)["admin_entries"]}
+                self.assertEqual(after_ambiguous["ambiguous"]["verification_status"], "clear checked by ai")
+                self.assertEqual(after_ambiguous["clear"]["verification_status"], "clear checked by code")
+                self.assertEqual(after_ambiguous["ignored"]["verification_status"], "ignored checked by code")
+                markup = agent.render(agent.build_brief(today), page="/life-admin")
+                self.assertNotIn("class='ambiguous-warning' role='alert'", markup)
+                self.assertNotIn("Recheck ambiguous by AI", markup)
+                self.assertIn("Recheck code-checked by AI", markup)
+
+                ai_ignored = {
+                    "category": "none", "title": "", "due_date": "", "amount": "",
+                    "confidence": 0.95, "evidence_quote": "", "reason": "No actionable notice.",
+                }
+                def all_result(payload):
+                    source = payload["input"]
+                    if "Lunch order delivered" in source:
+                        return json.dumps(ai_ignored)
+                    if "Electricity bill" in source:
+                        return json.dumps({
+                            **ai_clear, "category": "bill", "title": "Electricity bill",
+                            "due_date": due_date.isoformat(),
+                            "evidence_quote": f"Payment due {due_date.isoformat()}",
+                        })
+                    return json.dumps(ai_clear)
+                with patch.object(agent, "KEY_FILE", root / "API.txt"), patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(
+                        agent, "openai_text", side_effect=all_result) as api:
+                    note = agent.recheck_admin_mail_with_ai("code")
+                self.assertEqual(api.call_count, 2)
+                self.assertIn("1 clear, 0 ambiguous, 1 ignored", note)
+                code_rechecked = {item["mail_id"]: item for item in agent.build_brief(today)["admin_entries"]}
+                self.assertEqual(code_rechecked["ambiguous"]["verification_status"], "clear checked by ai")
+                self.assertEqual(code_rechecked["clear"]["verification_status"], "clear checked by ai")
+                self.assertEqual(code_rechecked["ignored"]["verification_status"], "ignored checked by ai")
+
+                with patch.object(agent, "KEY_FILE", root / "API.txt"), patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(
+                        agent, "openai_text", side_effect=all_result) as api:
+                    note = agent.recheck_admin_mail_with_ai("all")
+                self.assertEqual(api.call_count, 3)
+                self.assertIn("2 clear, 0 ambiguous, 1 ignored", note)
+
+                final = {item["mail_id"]: item for item in agent.build_brief(today)["admin_entries"]}
+                self.assertEqual(final["clear"]["verification_status"], "clear checked by ai")
+                self.assertEqual(final["ambiguous"]["verification_status"], "clear checked by ai")
+                self.assertEqual(final["ignored"]["verification_status"], "ignored checked by ai")
+                markup = agent.render(agent.build_brief(today), page="/life-admin")
+                self.assertNotIn("Recheck code-checked by AI", markup)
+                self.assertIn("Recheck all by AI", markup)
+                con = agent.db()
+                con.execute(
+                    "update mail set body=? where id='ignored'",
+                    (f"Insurance renewal due {due_date.isoformat()}",))
+                con.commit()
+                con.close()
+                changed = {item["mail_id"]: item for item in agent.build_brief(today)["admin_entries"]}
+                self.assertEqual(changed["ignored"]["verification_status"], "clear checked by code")
+
+    def test_admin_ai_recheck_errors_do_not_change_check_state(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            settings_path = root / "config.json"
+            settings_path.write_text(json.dumps({
+                "timezone": "Asia/Singapore", "life_admin_horizon_days": 30,
+                "life_admin_use_ai": False, "exercise_sessions_per_week": 0,
+                "planner_use_ai": False,
+            }))
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"), patch.object(agent, "CONFIG", settings_path):
+                con = agent.db()
+                con.execute(
+                    "insert into mail values(?,?,?,?,?,?)",
+                    ("notice", "sender@example.org", "Policy renewal", "Renewal due 2026-12-20", agent.now().isoformat(), "EML"))
+                con.commit()
+                con.close()
+                agent.build_brief()
+                with patch.object(agent, "KEY_FILE", root / "missing_API.txt"), patch.dict(os.environ, {"OPENAI_API_KEY": ""}):
+                    with self.assertRaisesRegex(ValueError, "OPENAI_API_KEY"):
+                        agent.recheck_admin_mail_with_ai("all")
+
+                error = urllib.error.HTTPError(
+                    "https://api.openai.com/v1/responses", 503, "Unavailable", {},
+                    io.BytesIO(b'{"error":{"message":"unavailable"}}'))
+                with patch.object(agent, "KEY_FILE", root / "missing_API.txt"), patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(
+                        agent, "openai_text", side_effect=error):
+                    with self.assertRaisesRegex(RuntimeError, "HTTP 503"):
+                        agent.recheck_admin_mail_with_ai("all")
+
+                con = agent.db()
+                check = con.execute("select method,classification from mail_checks where mail_id='notice'").fetchone()
+                messages = con.execute("select count(*) from mail").fetchone()[0]
+                events = con.execute("select count(*) from events").fetchone()[0]
+                con.close()
+                self.assertEqual(tuple(check), ("code", "clear"))
+                self.assertEqual(messages, 1)
+                self.assertEqual(events, 0)
+
+    def test_ai_recheck_code_scope_keeps_successes_when_one_message_fails(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            settings_path = root / "config.json"
+            settings_path.write_text(json.dumps({
+                "timezone": "Asia/Singapore", "life_admin_horizon_days": 30,
+                "life_admin_use_ai": False, "exercise_sessions_per_week": 0,
+                "planner_use_ai": False,
+            }))
+            today = agent.now().date()
+            due_date = today + dt.timedelta(days=5)
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"), patch.object(agent, "CONFIG", settings_path):
+                con = agent.db()
+                con.executemany("insert into mail values(?,?,?,?,?,?)", [
+                    ("success", "billing@example.org", "Electricity bill", f"Payment due {due_date.isoformat()}", agent.now().isoformat(), "EML"),
+                    ("failure", "insurer@example.org", "Insurance renewal", f"Renewal due {due_date.isoformat()}", agent.now().isoformat(), "EML"),
+                ])
+                con.commit()
+                con.close()
+                agent.build_brief(today)
+
+                api_error = urllib.error.HTTPError(
+                    "https://api.openai.com/v1/responses", 503, "Unavailable", {},
+                    io.BytesIO(b'{"error":{"message":"unavailable"}}'))
+                ai_clear = {
+                    "category": "bill", "title": "Electricity bill",
+                    "due_date": due_date.isoformat(), "amount": "", "confidence": 0.9,
+                    "evidence_quote": f"Payment due {due_date.isoformat()}", "reason": "",
+                }
+                def check_one(payload):
+                    if "Insurance renewal" in payload["input"]:
+                        raise api_error
+                    return json.dumps(ai_clear)
+
+                with patch.object(agent, "KEY_FILE", root / "API.txt"), patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(
+                        agent, "openai_text", side_effect=check_one) as api:
+                    with self.assertRaisesRegex(RuntimeError, "1 email\\(s\\) failed.*HTTP 503"):
+                        agent.recheck_admin_mail_with_ai("code")
+
+                self.assertEqual(api.call_count, 2)
+                con = agent.db()
+                checks = {
+                    row["mail_id"]: (row["method"], row["classification"])
+                    for row in con.execute("select mail_id,method,classification from mail_checks")
+                }
+                con.close()
+                self.assertEqual(checks["success"], ("ai", "clear"))
+                self.assertEqual(checks["failure"], ("code", "clear"))
+
+    def test_explicit_ai_ignored_result_overrides_email_planner_task(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            settings_path = root / "config.json"
+            settings_path.write_text(json.dumps({
+                "timezone": "Asia/Singapore", "life_admin_horizon_days": 30,
+                "life_admin_use_ai": False, "exercise_sessions_per_week": 0,
+                "planner_use_ai": False,
+            }))
+            today = agent.now().date()
+            due_date = today + dt.timedelta(days=5)
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"), patch.object(agent, "CONFIG", settings_path):
+                con = agent.db()
+                con.execute(
+                    "insert into mail values(?,?,?,?,?,?)",
+                    ("promo", "marketing@example.org", "Voucher expiry", f"Payment discount expires {due_date.isoformat()}", agent.now().isoformat(), "EML"))
+                con.commit()
+                con.close()
+
+                brief = agent.build_brief(today)
+                self.assertEqual(brief["admin_entries"][0]["verification_status"], "clear checked by code")
+                source_ref = f"reminder:{agent.reminder_id('promo', due_date)}"
+                before = agent.build_time_plan(today, use_ai=False)
+                self.assertIn(source_ref, {item["source_ref"] for item in before["blocks"]})
+
+                ignored = {
+                    "category": "none", "title": "", "due_date": "", "amount": "",
+                    "confidence": 0.9, "evidence_quote": "", "reason": "Marketing offer, not an actual bill.",
+                }
+                with patch.object(agent, "KEY_FILE", root / "API.txt"), patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(
+                        agent, "openai_text", return_value=json.dumps(ignored)):
+                    agent.recheck_admin_mail_with_ai("all")
+
+                after = agent.build_brief(today)
+                self.assertEqual(after["admin_entries"][0]["verification_status"], "ignored checked by ai")
+                self.assertEqual(after["reminders"], [])
+                replanned = agent.build_time_plan(today, use_ai=False)
+                self.assertNotIn(source_ref, {item["source_ref"] for item in replanned["blocks"]})
+
+    def test_admin_ai_recheck_route_enforces_csrf_and_redirects_to_life_admin(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            settings_path = root / "config.json"
+            settings_path.write_text(json.dumps({
+                "timezone": "Asia/Singapore", "life_admin_horizon_days": 30,
+                "life_admin_use_ai": False, "exercise_sessions_per_week": 0,
+                "planner_use_ai": False,
+            }))
+            server_box = {}
+            ready = threading.Event()
+
+            class CaptureServer(agent.ThreadingHTTPServer):
+                def __init__(self, *args, **kwargs):
+                    super().__init__(*args, **kwargs)
+                    server_box["server"] = self
+                    ready.set()
+
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"), patch.object(
+                    agent, "CONFIG", settings_path), patch.object(agent, "KEY_FILE", root / "missing_API.txt"), patch.object(
+                    agent, "ThreadingHTTPServer", CaptureServer):
+                con = agent.db()
+                con.execute(
+                    "insert into mail values(?,?,?,?,?,?)",
+                    ("ignored", "sender@example.org", "Lunch order", "Order delivered.", agent.now().isoformat(), "EML"))
+                con.commit()
+                con.close()
+
+                server_thread = threading.Thread(target=agent.serve, args=(0,), daemon=True)
+                server_thread.start()
+                self.assertTrue(ready.wait(3))
+                server = server_box["server"]
+                try:
+                    def post_form(values):
+                        connection = http.client.HTTPConnection(
+                            "127.0.0.1", server.server_port, timeout=3)
+                        connection.request(
+                            "POST", "/recheck-mail-ai",
+                            body=urllib.parse.urlencode(values),
+                            headers={"Content-Type": "application/x-www-form-urlencoded"})
+                        response = connection.getresponse()
+                        result = (response.status, response.getheader("Location"), response.read())
+                        connection.close()
+                        return result
+
+                    base_form = {"page": "/life-admin", "scope": "all"}
+                    status, _, _ = post_form({**base_form, "csrf": "invalid"})
+                    self.assertEqual(status, 403)
+
+                    with patch.dict(os.environ, {"OPENAI_API_KEY": ""}):
+                        status, no_key_location, _ = post_form({**base_form, "csrf": agent.CSRF})
+                    self.assertEqual(status, 303)
+                    self.assertTrue(no_key_location.startswith("/life-admin?notice="))
+                    connection = http.client.HTTPConnection(
+                        "127.0.0.1", server.server_port, timeout=3)
+                    connection.request("GET", no_key_location)
+                    response = connection.getresponse()
+                    no_key_page = response.read().decode("utf-8")
+                    connection.close()
+                    self.assertEqual(response.status, 200)
+                    self.assertIn("Configure OPENAI_API_KEY", no_key_page)
+                    self.assertIn("class='notice error'", no_key_page)
+
+                    ignored = {
+                        "category": "none", "title": "", "due_date": "", "amount": "",
+                        "confidence": 0.9, "evidence_quote": "", "reason": "No actionable notice.",
+                    }
+                    with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(
+                            agent, "openai_text", return_value=json.dumps(ignored)) as api:
+                        status, location, _ = post_form({**base_form, "csrf": agent.CSRF})
+                    self.assertEqual(api.call_count, 1)
+                    self.assertEqual(status, 303)
+                    self.assertTrue(location.startswith("/life-admin?notice="))
+
+                    error = urllib.error.HTTPError(
+                        "https://api.openai.com/v1/responses", 503, "Unavailable", {},
+                        io.BytesIO(b'{"error":{"message":"unavailable"}}'))
+                    with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(
+                            agent, "openai_text", side_effect=error):
+                        status, error_location, _ = post_form({**base_form, "csrf": agent.CSRF})
+                    self.assertEqual(status, 303)
+                    self.assertTrue(error_location.startswith("/life-admin?notice="))
+
+                    connection = http.client.HTTPConnection(
+                        "127.0.0.1", server.server_port, timeout=3)
+                    connection.request("GET", error_location)
+                    response = connection.getresponse()
+                    page = response.read().decode("utf-8")
+                    connection.close()
+                    self.assertEqual(response.status, 200)
+                    self.assertIn("HTTP 503", page)
+                    self.assertIn("class='notice error'", page)
+                finally:
+                    server.shutdown()
+                    server.server_close()
+                    server_thread.join(3)
+
+    def test_existing_reminder_extraction_table_gets_reason_column(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            database = root / "test.sqlite3"
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", database):
+                legacy = sqlite3.connect(database)
+                legacy.execute(
+                    "create table reminder_extractions(mail_id text primary key,source_hash text not null,"
+                    "category text not null,title text not null,due_date text,amount text,confidence real,"
+                    "evidence_quote text,updated_at text not null)")
+                legacy.execute(
+                    "create table mail_checks(mail_id text primary key,source_hash text not null,"
+                    "method text not null,classification text not null,checked_at text not null,"
+                    "reason text not null default '')")
+                legacy.commit()
+                legacy.close()
+                con = agent.db()
+                columns = {row["name"] for row in con.execute("pragma table_info(reminder_extractions)")}
+                check_columns = {row["name"] for row in con.execute("pragma table_info(mail_checks)")}
+                con.close()
+            self.assertIn("reason", columns)
+            self.assertIn("user_requested", check_columns)
+
+    def test_existing_tasks_are_preserved_while_schedule_columns_are_migrated(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            database = root / "legacy.sqlite3"
+            legacy = sqlite3.connect(database)
+            legacy.execute(
+                "create table tasks(id text primary key,title text not null,category text not null,"
+                "duration_mins integer not null,deadline text,priority integer not null default 3,"
+                "status text not null default 'open')")
+            legacy.execute(
+                "insert into tasks(id,title,category,duration_mins,deadline,priority,status) "
+                "values('legacy','Old task','study',60,null,3,'open')")
+            legacy.commit()
+            legacy.close()
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", database):
+                con = agent.db()
+                columns = {row["name"] for row in con.execute("pragma table_info(tasks)")}
+                con.close()
+                task = agent.planner_tasks()[0]
+            self.assertTrue({
+                "scheduling_mode", "fixed_start", "buffer_before_minutes", "max_chunk_minutes",
+                "preferred_time_of_day", "allowed_days", "depends_on",
+            }.issubset(columns))
+            self.assertEqual(task["title"], "Old task")
+            self.assertEqual(task["scheduling_mode"], "beforehand")
+            self.assertEqual(task["depends_on"], [])
+
     def test_planner_ai_payload_omits_email_subjects_and_source_identifiers(self):
         task = {
             "id": "auto-opaque-id", "title": "Private insurer account 12345",
             "category": "work", "duration_mins": 45, "deadline": "2026-12-10",
             "priority": 5, "source_ref": "reminder:private-message-id",
         }
-        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(agent, "openai_text", return_value='{"blocks":[]}') as api:
-            agent.plan_with_ai([task], [{"day": "2026-12-04", "start": "2026-12-04T09:00:00+08:00", "end": "2026-12-04T10:00:00+08:00"}], {})
+        response = json.dumps({
+            "priority_order": ["auto-opaque-id"],
+            "preferred_slots": [{"task_id": "auto-opaque-id", "slot_ids": ["slot-1"]}],
+            "rationale": "Prioritize the upcoming reminder.",
+        })
+        constraints = {
+            "existing_dependency_end": {
+                "previous-task": dt.datetime(2026, 12, 3, 10, tzinfo=dt.timezone(dt.timedelta(hours=8))),
+            },
+            "calendar_events": [{
+                "title": "Project meeting", "start": "2026-12-04T10:00:00+08:00",
+                "end": "2026-12-04T11:00:00+08:00",
+            }],
+        }
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(agent, "openai_text", return_value=response) as api:
+            agent.plan_with_ai(
+                [task], [{"day": "2026-12-04", "start": "2026-12-04T09:00:00+08:00",
+                          "end": "2026-12-04T10:00:00+08:00"}], constraints)
         payload = json.loads(api.call_args.args[0]["input"])
         self.assertEqual(payload["tasks"][0]["title"], "Personal admin reminder")
         self.assertNotIn("Private insurer account", api.call_args.args[0]["input"])
         self.assertNotIn("private-message-id", api.call_args.args[0]["input"])
+        self.assertIn("remaining_free_slots", payload)
+        self.assertEqual(payload["existing_calendar_events"][0]["title"], "Project meeting")
+        self.assertEqual(
+            payload["constraints"]["existing_dependency_end"]["previous-task"],
+            "2026-12-03T10:00:00+08:00")
+        self.assertIn("priority_order", api.call_args.args[0]["text"]["format"]["schema"]["properties"])
+        self.assertNotIn("blocks", api.call_args.args[0]["text"]["format"]["schema"]["properties"])
 
     def test_ics_import_is_idempotent(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -300,9 +753,22 @@ class CoreTests(unittest.TestCase):
                         "extraction_warning": "", "body": "Appointment date.", "evidence_quote": "",
                     },
                 ]
+                brief["admin_entries"] = []
+                for reminder in brief["reminders"]:
+                    reminder["verification_status"] = "clear checked by code"
+                    reminder["verification_reason"] = ""
+                    brief["admin_entries"].append({
+                        "mail_id": reminder["id"], "title": reminder["title"],
+                        "sender": reminder["sender"], "source": reminder["source"],
+                        "body": reminder["body"], "category": reminder["category"],
+                        "classification": "clear", "method": "code",
+                        "verification_status": "clear checked by code", "reason": "",
+                        "date": reminder["date"], "reminders": [reminder],
+                    })
                 markup = agent.render(brief, page="/life-admin")
 
         self.assertIn("class='reminder-scroll' role='region'", markup)
+        self.assertIn("Admin reminders", markup)
         self.assertIn("max-height:560px;overflow-y:auto", agent.STYLE)
         self.assertIn("data-type='bill' data-time='overdue' data-status='open'", markup)
         self.assertIn("data-type='renewal' data-time='due_soon' data-status='done'", markup)
@@ -631,6 +1097,396 @@ class CoreTests(unittest.TestCase):
                 self.assertEqual(health["exercise_target"], 3)
                 self.assertEqual(health["deadline_buffer_violations"], 0)
                 self.assertEqual(health["calendar_conflicts"], 0)
+
+    def test_asap_and_beforehand_modes_use_distinct_deadline_windows(self):
+        base_constraints = {
+            "deadline_buffer_hours": 0, "max_deep_work_minutes": 480,
+            "existing_deep_work_minutes": {}, "existing_exercise_days": [],
+        }
+        slots = [
+            {"day": f"2026-12-{day:02d}", "start": f"2026-12-{day:02d}T09:00:00+08:00",
+             "end": f"2026-12-{day:02d}T11:00:00+08:00"}
+            for day in (7, 8, 9)
+        ]
+        tasks = [
+            {"id": "asap", "title": "Urgent work", "category": "work", "duration_mins": 60,
+             "deadline": "2026-12-10", "priority": 3, "scheduling_mode": "asap"},
+            {"id": "ahead", "title": "Prepare report", "category": "study", "duration_mins": 60,
+             "deadline": "2026-12-10", "priority": 3, "scheduling_mode": "beforehand",
+             "min_lead_days": 2},
+        ]
+        with patch.object(agent, "config", return_value={"timezone": "Asia/Singapore"}):
+            asap, asap_unplanned = agent._schedule_tasks([tasks[0]], slots, base_constraints)
+            beforehand, ahead_unplanned = agent._schedule_tasks([tasks[1]], slots, base_constraints)
+        self.assertFalse(asap_unplanned)
+        self.assertFalse(ahead_unplanned)
+        self.assertEqual(asap[0]["day"], "2026-12-07")
+        self.assertEqual(beforehand[0]["day"], "2026-12-08")
+
+    def test_fixed_mode_reserves_buffers_and_reports_conflict_without_shifting(self):
+        task = {
+            "id": "fixed", "title": "Appointment", "category": "work", "duration_mins": 60,
+            "scheduling_mode": "on_the_dot", "fixed_start": "2026-12-08T10:00:00+08:00",
+            "buffer_before_minutes": 30, "buffer_after_minutes": 30,
+            "allowed_days": [], "blocked_days": [], "depends_on": [],
+        }
+        constraints = {
+            "deadline_buffer_hours": 0, "max_deep_work_minutes": 240,
+            "existing_deep_work_minutes": {}, "existing_exercise_days": [],
+            "calendar_events": [],
+        }
+        fitting = [{
+            "day": "2026-12-08", "start": "2026-12-08T09:00:00+08:00",
+            "end": "2026-12-08T12:00:00+08:00",
+        }]
+        conflicting = [{
+            "day": "2026-12-08", "start": "2026-12-08T09:15:00+08:00",
+            "end": "2026-12-08T11:00:00+08:00",
+        }]
+        with patch.object(agent, "config", return_value={"timezone": "Asia/Singapore"}):
+            blocks, unplanned = agent._schedule_tasks([task], fitting, constraints)
+            rejected, rejected_tasks = agent._schedule_tasks([task], conflicting, constraints)
+            validated = agent.validate_plan(blocks, [task], fitting, constraints)
+            deadline_limited = {
+                **task, "id": "buffer-deadline", "duration_mins": 30,
+                "fixed_start": "2026-12-08T11:00:00+08:00", "deadline": "2026-12-08",
+                "buffer_before_minutes": 0, "buffer_after_minutes": 45,
+            }
+            deadline_blocks, deadline_unplanned = agent._schedule_tasks(
+                [deadline_limited],
+                [{"day": "2026-12-08", "start": "2026-12-08T10:30:00+08:00",
+                  "end": "2026-12-08T12:30:00+08:00"}],
+                {**constraints, "deadline_buffer_hours": 12})
+        self.assertFalse(unplanned)
+        self.assertEqual(blocks[0]["start"], task["fixed_start"])
+        self.assertEqual(blocks[0]["reserved_start"], "2026-12-08T09:30:00+08:00")
+        self.assertEqual(blocks[0]["reserved_end"], "2026-12-08T11:30:00+08:00")
+        self.assertEqual(len(validated), 1)
+        self.assertFalse(rejected)
+        self.assertIn("fixed time", rejected_tasks[0]["reason"])
+        self.assertFalse(deadline_blocks)
+        self.assertTrue(deadline_unplanned)
+
+    def test_prep_and_fixed_places_both_blocks_and_chunking_respects_dependencies(self):
+        prep_task = {
+            "id": "prep", "title": "Presentation", "category": "work", "duration_mins": 60,
+            "scheduling_mode": "prep_and_fixed", "fixed_start": "2026-12-08T10:00:00+08:00",
+            "prep_minutes": 30, "prep_days_before": 1, "buffer_before_minutes": 0,
+            "buffer_after_minutes": 0, "allowed_days": [], "blocked_days": [], "depends_on": [],
+        }
+        prep_slots = [
+            {"day": "2026-12-07", "start": "2026-12-07T09:00:00+08:00",
+             "end": "2026-12-07T10:00:00+08:00"},
+            {"day": "2026-12-08", "start": "2026-12-08T10:00:00+08:00",
+             "end": "2026-12-08T11:00:00+08:00"},
+        ]
+        constraints = {
+            "deadline_buffer_hours": 0, "max_deep_work_minutes": 240,
+            "existing_deep_work_minutes": {}, "existing_exercise_days": [],
+            "calendar_events": [],
+        }
+        parent = {
+            "id": "parent", "title": "Long assignment", "category": "study",
+            "duration_mins": 180, "max_chunk_minutes": 90, "min_chunk_minutes": 60,
+            "priority": 3, "scheduling_mode": "asap", "allowed_days": [],
+            "blocked_days": [], "depends_on": [],
+        }
+        dependent = {
+            "id": "child", "title": "Review assignment", "category": "exercise",
+            "duration_mins": 30, "priority": 2, "scheduling_mode": "asap",
+            "allowed_days": [], "blocked_days": [], "depends_on": ["parent"],
+        }
+        dependency_slots = [{
+            "day": "2026-12-08", "start": "2026-12-08T09:00:00+08:00",
+            "end": "2026-12-08T13:00:00+08:00",
+        }]
+        with patch.object(agent, "config", return_value={"timezone": "Asia/Singapore"}):
+            prep_blocks, prep_unplanned = agent._schedule_tasks([prep_task], prep_slots, constraints)
+            prep_validated = agent.validate_plan(prep_blocks, [prep_task], prep_slots, constraints)
+            dependency_blocks, dependency_unplanned = agent._schedule_tasks(
+                [dependent, parent], dependency_slots, constraints)
+            dependency_validated = agent.validate_plan(
+                dependency_blocks, [dependent, parent], dependency_slots, constraints)
+        self.assertFalse(prep_unplanned)
+        self.assertEqual({block["block_type"] for block in prep_validated}, {"prep", "main"})
+        self.assertEqual(next(block for block in prep_validated if block["block_type"] == "main")["start"],
+                         prep_task["fixed_start"])
+        self.assertFalse(dependency_unplanned)
+        parent_blocks = [block for block in dependency_validated if block["task_id"] == "parent"]
+        child_block = next(block for block in dependency_validated if block["task_id"] == "child")
+        self.assertEqual([int((agent.iso(block["end"]) - agent.iso(block["start"])).total_seconds() // 60)
+                          for block in parent_blocks], [90, 90])
+        self.assertGreaterEqual(agent.iso(child_block["start"]), max(agent.iso(block["end"]) for block in parent_blocks))
+
+    def test_task_schedule_constraints_persist_and_dependency_cycles_are_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"), \
+                    patch.object(agent, "config", return_value={"timezone": "Asia/Singapore"}):
+                first = agent.add_task(
+                    "Write report", "study", 180, scheduling_mode="buffered",
+                    buffer_before_minutes=15, buffer_after_minutes=20,
+                    max_chunk_minutes=90, min_chunk_minutes=60, allowed_days=["0", "2"])
+                second = agent.add_task(
+                    "Review report", "work", 60, scheduling_mode="asap", depends_on=[first])
+                persisted = next(task for task in agent.planner_tasks() if task["id"] == first)
+                self.assertEqual(persisted["scheduling_mode"], "buffered")
+                self.assertEqual(persisted["buffer_before_minutes"], 15)
+                self.assertEqual(persisted["allowed_days"], ["0", "2"])
+                self.assertEqual(next(task for task in agent.planner_tasks() if task["id"] == second)["depends_on"], [first])
+                with self.assertRaisesRegex(ValueError, "cycle"):
+                    agent.edit_task(
+                        first, "Write report", "study", 180, scheduling_mode="buffered",
+                        buffer_before_minutes=15, buffer_after_minutes=20,
+                        max_chunk_minutes=90, min_chunk_minutes=60, depends_on=[second])
+
+    def test_planner_ai_failure_falls_back_to_valid_deterministic_blocks(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            settings_path = root / "config.json"
+            settings_path.write_text(json.dumps({
+                "timezone": "Asia/Singapore", "sleep_start": "23:30", "sleep_end": "07:30",
+                "max_deep_work_hours_per_day": 4, "exercise_sessions_per_week": 0,
+                "exercise_duration_mins": 45, "deadline_buffer_hours": 0,
+                "life_admin_horizon_days": 30, "planner_use_ai": True,
+            }))
+            start_day = agent.now().date() + dt.timedelta(days=2)
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"), \
+                    patch.object(agent, "CONFIG", settings_path), \
+                    patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}):
+                agent.add_task("Finish analysis", "study", 60, scheduling_mode="asap")
+                with patch.object(agent, "openai_text", side_effect=OSError("network unavailable")):
+                    result = agent.build_time_plan(start_day, use_ai=True)
+                self.assertEqual(len(result["blocks"]), 1)
+                self.assertIn("used deterministic scheduling", result["warning"])
+                self.assertEqual(result["blocks"][0]["day"], start_day.isoformat())
+                self.assertFalse(result["unplanned"])
+
+    def test_ai_preferences_only_choose_supplied_slots_and_python_places_the_block(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            settings_path = root / "config.json"
+            settings_path.write_text(json.dumps({
+                "timezone": "Asia/Singapore", "sleep_start": "23:30", "sleep_end": "07:30",
+                "max_deep_work_hours_per_day": 4, "exercise_sessions_per_week": 0,
+                "exercise_duration_mins": 45, "deadline_buffer_hours": 0,
+                "life_admin_horizon_days": 30, "planner_use_ai": True,
+            }))
+            start_day = agent.now().date() + dt.timedelta(days=2)
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"), \
+                    patch.object(agent, "CONFIG", settings_path), \
+                    patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}):
+                task_id = agent.add_task(
+                    "Prepare report", "study", 60, (start_day + dt.timedelta(days=4)).isoformat(),
+                    scheduling_mode="beforehand", min_lead_days=1)
+                con = agent.db()
+                con.execute(
+                    "insert into events values(?,?,?,?,?)",
+                    ("meeting", "Project meeting", f"{start_day.isoformat()}T08:00:00+08:00",
+                     f"{start_day.isoformat()}T09:00:00+08:00", "ICS"))
+                con.commit()
+                con.close()
+                response = json.dumps({
+                    "priority_order": [task_id],
+                    "preferred_slots": [{"task_id": task_id, "slot_ids": ["slot-2"]}],
+                    "rationale": "Use the supplied slot after the meeting.",
+                })
+                with patch.object(agent, "openai_text", return_value=response) as api:
+                    result = agent.build_time_plan(start_day, use_ai=True)
+                payload = json.loads(api.call_args.args[0]["input"])
+                self.assertEqual(payload["tasks"][0]["scheduling_mode"], "beforehand")
+                self.assertEqual(payload["existing_calendar_events"][0]["title"], "Project meeting")
+                self.assertEqual(result["blocks"][0]["start"], f"{start_day.isoformat()}T09:00:00+08:00")
+                self.assertEqual(result["blocks"][0]["task_id"], task_id)
+                self.assertFalse(result["unplanned"])
+
+    def test_chunk_details_persist_and_done_actions_complete_only_after_all_main_chunks(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            settings_path = root / "config.json"
+            settings_path.write_text(json.dumps({
+                "timezone": "Asia/Singapore", "sleep_start": "23:30", "sleep_end": "07:30",
+                "max_deep_work_hours_per_day": 4, "exercise_sessions_per_week": 0,
+                "exercise_duration_mins": 45, "deadline_buffer_hours": 0,
+                "life_admin_horizon_days": 30, "planner_use_ai": False,
+            }))
+            start_day = agent.now().date() + dt.timedelta(days=2)
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"), \
+                    patch.object(agent, "CONFIG", settings_path):
+                task_id = agent.add_task(
+                    "Long research task", "study", 120, scheduling_mode="asap",
+                    max_chunk_minutes=60, min_chunk_minutes=60)
+                plan = agent.build_time_plan(start_day, use_ai=False)
+                task_blocks = [block for block in agent.plan_blocks_for(start_day)
+                               if block.get("task_id") == task_id]
+                self.assertEqual(len(task_blocks), 2)
+                self.assertTrue(all(block["block_type"] == "main" for block in task_blocks))
+                agent.update_plan_block(task_blocks[0]["id"], "done")
+                con = agent.db()
+                status_after_first = con.execute(
+                    "select status from tasks where id=?", (task_id,)).fetchone()["status"]
+                con.close()
+                self.assertEqual(status_after_first, "open")
+                agent.update_plan_block(task_blocks[1]["id"], "done")
+                con = agent.db()
+                status_after_all = con.execute(
+                    "select status from tasks where id=?", (task_id,)).fetchone()["status"]
+                con.close()
+            self.assertEqual(len(plan["blocks"]), 2)
+            self.assertEqual(status_after_all, "done")
+
+    def test_task_edit_route_enforces_csrf_persists_changes_and_redirects(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            settings_path = root / "config.json"
+            settings_path.write_text(json.dumps({
+                "timezone": "Asia/Singapore", "life_admin_use_ai": False,
+                "exercise_sessions_per_week": 0, "planner_use_ai": False,
+            }))
+            server_box = {}
+            ready = threading.Event()
+
+            class CaptureServer(agent.ThreadingHTTPServer):
+                def __init__(self, *args, **kwargs):
+                    super().__init__(*args, **kwargs)
+                    server_box["server"] = self
+                    ready.set()
+
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"), \
+                    patch.object(agent, "CONFIG", settings_path), patch.object(
+                        agent, "KEY_FILE", root / "missing_API.txt"), patch.object(
+                        agent, "ThreadingHTTPServer", CaptureServer), patch.dict(
+                        os.environ, {"OPENAI_API_KEY": ""}):
+                task_id = agent.add_task("Draft report", "study", 120)
+                thread = threading.Thread(target=agent.serve, args=(0,), daemon=True)
+                thread.start()
+                self.assertTrue(ready.wait(3))
+                server = server_box["server"]
+                try:
+                    def post(values):
+                        connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+                        connection.request(
+                            "POST", "/edit-task",
+                            body=urllib.parse.urlencode(values, doseq=True),
+                            headers={"Content-Type": "application/x-www-form-urlencoded"})
+                        response = connection.getresponse()
+                        result = (response.status, response.getheader("Location"))
+                        response.read()
+                        connection.close()
+                        return result
+
+                    values = {
+                        "csrf": agent.CSRF, "page": "/life-admin", "id": task_id,
+                        "title": "Draft report", "category": "study", "duration_mins": "120",
+                        "priority": "4", "scheduling_mode": "buffered",
+                        "buffer_before_minutes": "15", "buffer_after_minutes": "20",
+                        "min_lead_days": "2", "prep_minutes": "0", "prep_days_before": "1",
+                        "allowed_days": ["1", "3"],
+                    }
+                    rejected_status, _ = post({**values, "csrf": "bad-token"})
+                    self.assertEqual(rejected_status, 403)
+                    status, location = post(values)
+                    self.assertEqual(status, 303)
+                    self.assertTrue(location.startswith("/life-admin?notice="))
+                    connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+                    connection.request("GET", location)
+                    response = connection.getresponse()
+                    page = response.read().decode("utf-8")
+                    connection.close()
+                    self.assertEqual(response.status, 200)
+                    self.assertIn("Task and scheduling constraints updated", page)
+                    task = next(item for item in agent.planner_tasks() if item["id"] == task_id)
+                    self.assertEqual(task["scheduling_mode"], "buffered")
+                    self.assertEqual(task["buffer_before_minutes"], 15)
+                    self.assertEqual(task["allowed_days"], ["1", "3"])
+                finally:
+                    server.shutdown()
+                    server.server_close()
+                    thread.join(3)
+
+    def test_constraint_health_formats_fractional_cap_and_explains_unscheduled_task(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            today = agent.now().date()
+            settings = json.loads((Path(agent.ROOT) / "config.example.json").read_text())
+            settings.update({
+                "timezone": "Asia/Singapore", "max_deep_work_hours_per_day": 4.5,
+                "exercise_sessions_per_week": 0,
+            })
+            block = {
+                "id": "accepted-study", "day": today.isoformat(),
+                "start": f"{today.isoformat()}T09:00:00+08:00",
+                "end": f"{today.isoformat()}T13:15:00+08:00",
+                "category": "study", "title": "Project research",
+                "source_ref": "scheduled-task", "rationale": "Open study time", "status": "accepted",
+                "task_id": "scheduled-task", "block_type": "main", "detail_mode": "buffered",
+                "reserved_start": f"{today.isoformat()}T08:45:00+08:00",
+                "reserved_end": f"{today.isoformat()}T13:30:00+08:00",
+                "buffer_before_minutes": 15, "buffer_after_minutes": 15,
+            }
+            tasks = [
+                {"id": "scheduled-task", "title": "Project research", "category": "study",
+                 "duration_mins": 255, "deadline": None, "priority": 3, "status": "open"},
+                {"id": "unscheduled-task", "title": "Submit project report", "category": "work",
+                 "duration_mins": 90, "deadline": "2026-12-15", "priority": 5, "status": "open"},
+            ]
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"):
+                brief = agent.build_brief(today)
+                with patch.object(agent, "config", return_value=settings), \
+                        patch.object(agent, "plan_blocks_for", return_value=[block]), \
+                        patch.object(agent, "planner_tasks", return_value=tasks), \
+                        patch.object(agent, "events_for_period", return_value=[]):
+                    markup = agent.render(brief, page="/life-admin")
+
+        self.assertIn("4h 15m / 4h 30m", markup)
+        self.assertIn("1 open task(s) have no active plan block.", markup)
+        self.assertIn("aria-describedby='health-warning-tooltip-0'", markup)
+        self.assertIn("class='health-tooltip' id='health-warning-tooltip-0' role='tooltip'", markup)
+        self.assertIn(
+            "Needs scheduling: Submit project report (work, 90 min; 0/90 min planned; mode asap, deadline 2026-12-15).",
+            markup)
+        self.assertIn("daily deep-work cap", markup)
+        self.assertIn("transition-delay:1s,1s,1s", agent.STYLE)
+        self.assertIn("action='/task-action'", markup)
+        self.assertIn("value='cancel'", markup)
+        self.assertIn("name='scheduling_mode'", markup)
+        self.assertIn("name='fixed_start'", markup)
+        self.assertIn("action='/edit-task'", markup)
+        self.assertIn("Reserved buffer: 15m before · 15m after", markup)
+
+    def test_cancelling_task_removes_it_and_its_active_blocks_from_planning(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            today = agent.now().date()
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"):
+                cancelled_id = agent.add_task("Cancelled task", "work", 60)
+                kept_id = agent.add_task("Keep this task", "study", 45)
+                con = agent.db()
+                start = f"{today.isoformat()}T09:00:00+08:00"
+                end = f"{today.isoformat()}T10:00:00+08:00"
+                con.executemany("insert into plan_blocks values(?,?,?,?,?,?,?,?,?)", [
+                    ("cancel-proposed", today.isoformat(), start, end, "work", "Cancelled task", cancelled_id, "", "proposed"),
+                    ("cancel-accepted", today.isoformat(), start, end, "work", "Cancelled task", cancelled_id, "", "accepted"),
+                    ("cancel-done", today.isoformat(), start, end, "work", "Cancelled task", cancelled_id, "", "done"),
+                    ("keep-proposed", today.isoformat(), start, end, "study", "Keep this task", kept_id, "", "proposed"),
+                ])
+                con.commit()
+                con.close()
+
+                removed_blocks = agent.cancel_task(cancelled_id)
+                active_tasks = agent.planner_tasks()
+                visible_blocks = agent.plan_blocks_for(today)
+                con = agent.db()
+                task_status = con.execute("select status from tasks where id=?", (cancelled_id,)).fetchone()["status"]
+                con.close()
+
+            self.assertEqual(removed_blocks, 2)
+            self.assertEqual([task["id"] for task in active_tasks], [kept_id])
+            self.assertEqual(task_status, "cancelled")
+            self.assertEqual({block["id"] for block in visible_blocks}, {"cancel-done", "keep-proposed"})
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"):
+                with self.assertRaisesRegex(ValueError, "Only open tasks"):
+                    agent.cancel_task(cancelled_id)
 
     def test_slipped_block_is_preserved_and_replanned_into_a_different_slot(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -28,6 +28,7 @@ import xml.etree.ElementTree as ET
 from email import policy
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parent
@@ -109,13 +110,42 @@ def db():
     create table if not exists briefs(day text primary key,body text,created text);
     create table if not exists proposals(id text primary key,kind text,payload text,status text);
     create table if not exists reminder_states(reminder_id text primary key,status text not null check(status in ('open','done','snoozed')),snoozed_until text,updated_at text not null);
-    create table if not exists reminder_extractions(mail_id text primary key,source_hash text not null,category text not null,title text not null,due_date text,amount text,confidence real,evidence_quote text,updated_at text not null);
-    create table if not exists tasks(id text primary key,title text not null,category text not null,duration_mins integer not null,deadline text,priority integer not null default 3,status text not null default 'open');
+    create table if not exists reminder_extractions(mail_id text primary key,source_hash text not null,category text not null,title text not null,due_date text,amount text,confidence real,evidence_quote text,updated_at text not null,reason text not null default '');
+    create table if not exists mail_checks(mail_id text primary key,source_hash text not null,method text not null check(method in ('code','ai')),classification text not null check(classification in ('clear','ambiguous','ignored')),checked_at text not null,reason text not null default '',user_requested integer not null default 0);
+    create table if not exists tasks(id text primary key,title text not null,category text not null,duration_mins integer not null,deadline text,priority integer not null default 3,status text not null default 'open',scheduling_mode text not null default 'beforehand',earliest_start text,latest_start text,fixed_start text,min_lead_days integer not null default 2,prep_minutes integer not null default 0,prep_days_before integer not null default 1,buffer_before_minutes integer not null default 0,buffer_after_minutes integer not null default 0,max_chunk_minutes integer,min_chunk_minutes integer,preferred_time_of_day text,allowed_days text not null default '[]',blocked_days text not null default '[]',depends_on text not null default '[]');
     create table if not exists plan_blocks(id text primary key,day text not null,start text not null,end text not null,category text not null,title text not null,source_ref text,rationale text,status text not null default 'proposed');
+    create table if not exists plan_block_details(block_id text primary key,task_id text,block_type text not null default 'main',scheduling_mode text not null default 'asap',reserved_start text,reserved_end text,buffer_before_minutes integer not null default 0,buffer_after_minutes integer not null default 0);
     create table if not exists tarot_readings(day text primary key,card_id text not null,reading text not null,created text not null);
     create table if not exists pet(id integer primary key check(id=1),species text not null,name text not null,adopted_at text not null);
     create table if not exists pet_messages(id integer primary key autoincrement,role text not null,body text not null,created_at text not null);
     """)
+    extraction_columns = {row["name"] for row in con.execute("pragma table_info(reminder_extractions)")}
+    if "reason" not in extraction_columns:
+        con.execute("alter table reminder_extractions add column reason text not null default ''")
+    check_columns = {row["name"] for row in con.execute("pragma table_info(mail_checks)")}
+    if "user_requested" not in check_columns:
+        con.execute("alter table mail_checks add column user_requested integer not null default 0")
+    task_columns = {row["name"] for row in con.execute("pragma table_info(tasks)")}
+    task_migrations = {
+        "scheduling_mode": "text not null default 'beforehand'",
+        "earliest_start": "text",
+        "latest_start": "text",
+        "fixed_start": "text",
+        "min_lead_days": "integer not null default 2",
+        "prep_minutes": "integer not null default 0",
+        "prep_days_before": "integer not null default 1",
+        "buffer_before_minutes": "integer not null default 0",
+        "buffer_after_minutes": "integer not null default 0",
+        "max_chunk_minutes": "integer",
+        "min_chunk_minutes": "integer",
+        "preferred_time_of_day": "text",
+        "allowed_days": "text not null default '[]'",
+        "blocked_days": "text not null default '[]'",
+        "depends_on": "text not null default '[]'",
+    }
+    for column, definition in task_migrations.items():
+        if column not in task_columns:
+            con.execute(f"alter table tasks add column {column} {definition}")
     return con
 
 
@@ -530,14 +560,15 @@ def extract_admin_with_ai(row, analysis):
     schema = {
         "type": "object",
         "properties": {
-            "category": {"type": "string", "enum": ["bill", "renewal", "appointment", "none"]},
+            "category": {"type": "string", "enum": ["bill", "renewal", "appointment", "none", "ambiguous"]},
             "title": {"type": "string"},
             "due_date": {"type": "string"},
             "amount": {"type": "string"},
             "confidence": {"type": "number"},
             "evidence_quote": {"type": "string"},
+            "reason": {"type": "string"},
         },
-        "required": ["category", "title", "due_date", "amount", "confidence", "evidence_quote"],
+        "required": ["category", "title", "due_date", "amount", "confidence", "evidence_quote", "reason"],
         "additionalProperties": False,
     }
     payload = {
@@ -546,8 +577,10 @@ def extract_admin_with_ai(row, analysis):
             "Extract one actionable personal bill, renewal, or appointment from the supplied source. "
             "Use only explicit source text; do not infer relative dates or invent a date or amount. "
             "Choose due_date only from supplied candidate dates. Quote the exact evidence supporting "
-            "the selected category and date. If the source is not an upcoming actionable notice, use "
-            "category none and empty due_date, amount, and evidence_quote. Return schema-conforming JSON."
+            "the selected category and date. If the source is not actionable, use category none. If it "
+            "is actionable but its category or date cannot be resolved from the evidence, use category "
+            "ambiguous and explain why in reason. For none or ambiguous, leave title, due_date, amount, "
+            "and evidence_quote empty. Return schema-conforming JSON."
         ),
         "input": json.dumps({
             "source": source,
@@ -571,12 +604,21 @@ def extract_admin_with_ai(row, analysis):
     evidence = result.get("evidence_quote")
     amount = result.get("amount")
     confidence = result.get("confidence")
-    if category not in ("bill", "renewal", "appointment", "none"):
+    reason = result.get("reason")
+    if category not in ("bill", "renewal", "appointment", "none", "ambiguous"):
         raise ValueError("Invalid life-admin category")
-    if category == "none":
+    if (not isinstance(title, str) or not isinstance(due_date, str)
+            or not isinstance(amount, str) or not isinstance(evidence, str)
+            or isinstance(confidence, bool) or not isinstance(confidence, (int, float))
+            or not 0 <= confidence <= 1
+            or not isinstance(reason, str) or len(reason) > 300):
+        raise ValueError("Invalid life-admin extraction fields")
+    if category in ("none", "ambiguous"):
         if title or due_date or amount or evidence:
-            raise ValueError("Non-actionable extraction included reminder evidence")
-        return {"category": "none"}
+            raise ValueError("Unresolved extraction included reminder evidence")
+        if category == "ambiguous" and not reason.strip():
+            raise ValueError("Ambiguous extraction needs an explanation")
+        return {"category": category, "reason": reason.strip()}
     try:
         chosen = dt.date.fromisoformat(due_date)
     except (TypeError, ValueError) as exc:
@@ -591,11 +633,9 @@ def extract_admin_with_ai(row, analysis):
     }
     if chosen not in evidence_dates:
         raise ValueError("AI date is not present in its evidence quote")
-    if (not isinstance(amount, str) or (amount and amount not in source)
-            or isinstance(confidence, bool) or not isinstance(confidence, (int, float))
-            or not 0 <= confidence <= 1):
+    if amount and amount not in source:
         raise ValueError("Invalid life-admin extraction fields")
-    if not isinstance(title, str) or not title.strip() or len(title) > 160:
+    if not title.strip() or len(title) > 160:
         raise ValueError("Invalid extracted reminder title")
     return {
         "category": category,
@@ -605,7 +645,123 @@ def extract_admin_with_ai(row, analysis):
         "confidence": float(confidence),
         "evidence_quote": evidence[:500],
         "date_ambiguous": chosen in analysis["ambiguous_dates"],
+        "reason": "",
     }
+
+
+def code_mail_classification(analysis, category):
+    if category:
+        if (analysis["uncertain"] or not analysis["dates"]
+                or len(analysis["possible_dates"]) > 1 or analysis["ambiguous_dates"]):
+            return "ambiguous", "Code found a possible Life Admin action but could not confirm one date."
+        return "clear", ""
+    if analysis["uncertain"]:
+        return "ambiguous", "Code found action keywords but could not confirm a supported date or category."
+    return "ignored", "Code found no bill, renewal, or appointment action."
+
+
+def verification_label(method, classification):
+    if method not in ("code", "ai") or classification not in ("clear", "ambiguous", "ignored"):
+        return "not verified"
+    return f"{classification} checked by {method}"
+
+
+def save_mail_check(con, mail_id, source_hash, method, classification, reason="", user_requested=False):
+    con.execute(
+        "insert or replace into mail_checks "
+        "(mail_id,source_hash,method,classification,checked_at,reason,user_requested) values(?,?,?,?,?,?,?)",
+        (mail_id, source_hash, method, classification, now().isoformat(), reason, int(user_requested)))
+
+
+def save_admin_extraction(con, mail_id, source_hash, extraction):
+    due_date = extraction.get("due_date")
+    if isinstance(due_date, dt.date):
+        due_date = due_date.isoformat()
+    con.execute(
+        "insert or replace into reminder_extractions "
+        "(mail_id,source_hash,category,title,due_date,amount,confidence,evidence_quote,updated_at,reason) "
+        "values(?,?,?,?,?,?,?,?,?,?)",
+        (mail_id, source_hash, extraction["category"], extraction.get("title", ""),
+         due_date, extraction.get("amount", ""), extraction.get("confidence"),
+         extraction.get("evidence_quote", ""), now().isoformat(),
+         extraction.get("reason", "")))
+
+
+def recheck_admin_mail_with_ai(scope):
+    if scope not in ("ambiguous", "code", "all"):
+        raise ValueError("Invalid AI recheck scope.")
+    if not load_openai_key():
+        raise ValueError("Configure OPENAI_API_KEY or add a valid API.txt before rechecking email.")
+
+    build_brief()
+    con = db()
+    try:
+        entries = [dict(row) for row in con.execute(
+            "select m.*,c.source_hash as checked_hash,c.method,c.classification "
+            "from mail m left join mail_checks c on c.mail_id=m.id "
+            "where m.source != 'PDF' order by m.received desc")]
+    finally:
+        con.close()
+
+    if scope == "ambiguous":
+        entries = [item for item in entries
+                   if item["classification"] == "ambiguous"]
+    elif scope == "code":
+        entries = [item for item in entries if item["method"] == "code"]
+    if not entries:
+        return "No email entries match this AI recheck."
+
+    checked = []
+    failures = []
+    for item in entries:
+        try:
+            analysis = mail_analysis(item)
+            extraction = extract_admin_with_ai(item, analysis)
+            if extraction is None:
+                raise ValueError("AI extraction did not return a result.")
+            classification = (
+                "ambiguous" if extraction["category"] == "ambiguous"
+                else "ignored" if extraction["category"] == "none"
+                else "clear")
+            checked.append((item, extraction, classification))
+        except urllib.error.HTTPError as exc:
+            failures.append(openai_error_message(exc))
+        except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
+            failures.append("OpenAI returned an invalid result or could not be reached.")
+    if not checked:
+        detail = failures[0] if failures else "No result was returned."
+        raise RuntimeError(
+            f"AI recheck failed for {len(failures)} email(s): {detail}")
+
+    con = db()
+    try:
+        with con:
+            for item, extraction, classification in checked:
+                current = con.execute(
+                    "select subject,body from mail where id=?", (item["id"],)).fetchone()
+                if current is None:
+                    raise RuntimeError("An email changed during the AI recheck; no results were saved.")
+                current_hash = hashlib.sha256(
+                    (current["subject"] + "\0" + current["body"]).encode()).hexdigest()
+                if current_hash != hashlib.sha256(
+                        (item["subject"] + "\0" + item["body"]).encode()).hexdigest():
+                    raise RuntimeError("An email changed during the AI recheck; no results were saved.")
+                save_admin_extraction(con, item["id"], current_hash, extraction)
+                save_mail_check(
+                    con, item["id"], current_hash, "ai", classification,
+                    extraction.get("reason", ""), user_requested=True)
+    finally:
+        con.close()
+
+    counts = {name: 0 for name in ("clear", "ambiguous", "ignored")}
+    for _, _, classification in checked:
+        counts[classification] += 1
+    summary = (f"AI recheck complete: {counts['clear']} clear, "
+               f"{counts['ambiguous']} ambiguous, {counts['ignored']} ignored.")
+    if failures:
+        raise RuntimeError(
+            f"{summary} {len(failures)} email(s) failed; the first failure was: {failures[0]}")
+    return summary
 
 
 def set_reminder_state(reminder_identifier, action, day=None):
@@ -699,7 +855,153 @@ def save_planner_settings(values):
     temporary.replace(CONFIG)
 
 
-def add_task(title, category, duration_mins, deadline="", priority=3):
+SCHEDULING_MODES = ("asap", "beforehand", "on_the_dot", "prep_and_fixed", "buffered")
+DAY_NAMES = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+TIME_OF_DAY_WINDOWS = {
+    "morning": (dt.time(6), dt.time(12)),
+    "afternoon": (dt.time(12), dt.time(17)),
+    "evening": (dt.time(17), dt.time(22)),
+}
+
+
+def _task_datetime(value, label):
+    if not value:
+        return None
+    try:
+        parsed = dt.datetime.fromisoformat(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{label} must be a valid local date and time.") from exc
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=ZoneInfo(config()["timezone"]))
+    return parsed.isoformat()
+
+
+def _task_day_values(values, label):
+    if isinstance(values, str):
+        values = [values] if values else []
+    result = []
+    for value in values or []:
+        value = str(value).strip()
+        if not value:
+            continue
+        if value not in {str(index) for index in range(7)}:
+            try:
+                dt.date.fromisoformat(value)
+            except ValueError as exc:
+                raise ValueError(f"{label} must contain weekdays or YYYY-MM-DD dates.") from exc
+        if value not in result:
+            result.append(value)
+    return result
+
+
+def _task_ids(values):
+    if isinstance(values, str):
+        values = [values] if values else []
+    result = []
+    for value in values or []:
+        value = str(value).strip()
+        if value and value not in result:
+            result.append(value)
+    return result
+
+
+def _schedule_fields(
+        scheduling_mode="beforehand", earliest_start="", latest_start="", fixed_start="",
+        min_lead_days=2, prep_minutes=0, prep_days_before=1,
+        buffer_before_minutes=0, buffer_after_minutes=0, max_chunk_minutes=None,
+        min_chunk_minutes=None, preferred_time_of_day="", allowed_days=(),
+        blocked_days=(), depends_on=()):
+    if scheduling_mode not in SCHEDULING_MODES:
+        raise ValueError("Choose a supported scheduling mode.")
+    earliest = _task_datetime(earliest_start, "Earliest start")
+    latest = _task_datetime(latest_start, "Latest start")
+    fixed = _task_datetime(fixed_start, "Fixed start")
+    if earliest and latest and iso(earliest) > iso(latest):
+        raise ValueError("Earliest start must be before latest start.")
+    if scheduling_mode in ("on_the_dot", "prep_and_fixed") and not fixed:
+        raise ValueError("A fixed start time is required for this scheduling mode.")
+    if preferred_time_of_day and preferred_time_of_day not in TIME_OF_DAY_WINDOWS:
+        raise ValueError("Choose morning, afternoon, or evening for the preferred time.")
+    integer_fields = {}
+    for name, value, low, high in (
+        ("min_lead_days", min_lead_days, 0, 365),
+        ("prep_minutes", prep_minutes, 0, 480),
+        ("prep_days_before", prep_days_before, 0, 30),
+        ("buffer_before_minutes", buffer_before_minutes, 0, 720),
+        ("buffer_after_minutes", buffer_after_minutes, 0, 720),
+    ):
+        try:
+            parsed = int(value or 0)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{name.replace('_', ' ').capitalize()} must be a number.") from exc
+        if not low <= parsed <= high:
+            raise ValueError(f"{name.replace('_', ' ').capitalize()} must be between {low} and {high}.")
+        integer_fields[name] = parsed
+    if scheduling_mode == "prep_and_fixed" and integer_fields["prep_minutes"] < 15:
+        raise ValueError("Preparation duration must be at least 15 minutes.")
+
+    def optional_duration(value, label):
+        if value in (None, ""):
+            return None
+        try:
+            parsed = int(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{label} must be a number.") from exc
+        if not 15 <= parsed <= 480:
+            raise ValueError(f"{label} must be between 15 and 480 minutes.")
+        return parsed
+
+    maximum = optional_duration(max_chunk_minutes, "Maximum chunk")
+    minimum = optional_duration(min_chunk_minutes, "Minimum chunk")
+    if maximum is not None and minimum is not None and minimum > maximum:
+        raise ValueError("Minimum chunk cannot exceed maximum chunk.")
+    allowed = _task_day_values(allowed_days, "Allowed days")
+    blocked = _task_day_values(blocked_days, "Blocked days")
+    if set(allowed) & set(blocked):
+        raise ValueError("A day cannot be both allowed and blocked.")
+    return {
+        "scheduling_mode": scheduling_mode,
+        "earliest_start": earliest,
+        "latest_start": latest,
+        "fixed_start": fixed,
+        "min_lead_days": integer_fields["min_lead_days"],
+        "prep_minutes": integer_fields["prep_minutes"],
+        "prep_days_before": integer_fields["prep_days_before"],
+        "buffer_before_minutes": integer_fields["buffer_before_minutes"],
+        "buffer_after_minutes": integer_fields["buffer_after_minutes"],
+        "max_chunk_minutes": maximum,
+        "min_chunk_minutes": minimum,
+        "preferred_time_of_day": preferred_time_of_day or None,
+        "allowed_days": json.dumps(allowed),
+        "blocked_days": json.dumps(blocked),
+        "depends_on": json.dumps(_task_ids(depends_on)),
+    }
+
+
+def _validate_task_dependencies(con, task_id, encoded_dependencies):
+    dependencies = json.loads(encoded_dependencies)
+    existing = {row["id"]: json.loads(row["depends_on"] or "[]") for row in con.execute(
+        "select id,depends_on from tasks where status!='cancelled'")}
+    if any(item not in existing for item in dependencies):
+        raise ValueError("Choose existing, non-cancelled prerequisite tasks.")
+    existing[task_id] = dependencies
+    visiting, visited = set(), set()
+
+    def visit(identifier):
+        if identifier in visiting:
+            raise ValueError("Task prerequisites cannot contain a cycle.")
+        if identifier in visited:
+            return
+        visiting.add(identifier)
+        for dependency in existing.get(identifier, []):
+            visit(dependency)
+        visiting.remove(identifier)
+        visited.add(identifier)
+
+    visit(task_id)
+
+
+def _validated_task_values(title, category, duration_mins, deadline, priority, **schedule):
     title = title.strip()
     if not title or len(title) > 160:
         raise ValueError("Enter a task title up to 160 characters.")
@@ -719,16 +1021,100 @@ def add_task(title, category, duration_mins, deadline="", priority=3):
             raise ValueError("Deadline must be YYYY-MM-DD.") from exc
         if parsed_deadline.isoformat() != deadline:
             raise ValueError("Deadline must be YYYY-MM-DD.")
+    schedule_values = _schedule_fields(**schedule)
+    if schedule_values["max_chunk_minutes"] and schedule_values["max_chunk_minutes"] > duration_mins:
+        raise ValueError("Maximum chunk cannot exceed the task duration.")
+    if schedule_values["min_chunk_minutes"] and schedule_values["min_chunk_minutes"] > duration_mins:
+        raise ValueError("Minimum chunk cannot exceed the task duration.")
+    return {
+        "title": title, "category": category, "duration_mins": duration_mins,
+        "deadline": deadline or None, "priority": priority, **schedule_values,
+    }
+
+
+def add_task(
+        title: str, category: str, duration_mins: int | str, deadline: str = "",
+        priority: int | str = 3, **schedule: Any) -> str:
+    values = _validated_task_values(title, category, duration_mins, deadline, priority, **schedule)
     task_id = secrets.token_hex(12)
     con = db()
     try:
+        _validate_task_dependencies(con, task_id, values["depends_on"])
         with con:
             con.execute(
-                "insert into tasks(id,title,category,duration_mins,deadline,priority,status) values(?,?,?,?,?,?,'open')",
-                (task_id, title, category, duration_mins, deadline or None, priority))
+                "insert into tasks(id,title,category,duration_mins,deadline,priority,status,"
+                "scheduling_mode,earliest_start,latest_start,fixed_start,min_lead_days,prep_minutes,"
+                "prep_days_before,buffer_before_minutes,buffer_after_minutes,max_chunk_minutes,"
+                "min_chunk_minutes,preferred_time_of_day,allowed_days,blocked_days,depends_on) "
+                "values(?,?,?,?,?,?,'open',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (task_id, values["title"], values["category"], values["duration_mins"],
+                 values["deadline"], values["priority"], values["scheduling_mode"],
+                 values["earliest_start"], values["latest_start"], values["fixed_start"],
+                 values["min_lead_days"], values["prep_minutes"], values["prep_days_before"],
+                 values["buffer_before_minutes"], values["buffer_after_minutes"],
+                 values["max_chunk_minutes"], values["min_chunk_minutes"],
+                 values["preferred_time_of_day"], values["allowed_days"], values["blocked_days"],
+                 values["depends_on"]))
     finally:
         con.close()
     return task_id
+
+
+def edit_task(
+        task_id: str, title: str, category: str, duration_mins: int | str, deadline: str = "",
+        priority: int | str = 3, **schedule: Any) -> str:
+    if not isinstance(task_id, str) or not task_id:
+        raise ValueError("Choose a task to edit.")
+    values = _validated_task_values(title, category, duration_mins, deadline, priority, **schedule)
+    con = db()
+    try:
+        task = con.execute("select status from tasks where id=?", (task_id,)).fetchone()
+        if not task:
+            raise ValueError("Task was not found.")
+        if task["status"] != "open":
+            raise ValueError("Only open tasks can be edited.")
+        _validate_task_dependencies(con, task_id, values["depends_on"])
+        with con:
+            con.execute(
+                "update tasks set title=?,category=?,duration_mins=?,deadline=?,priority=?,"
+                "scheduling_mode=?,earliest_start=?,latest_start=?,fixed_start=?,min_lead_days=?,"
+                "prep_minutes=?,prep_days_before=?,buffer_before_minutes=?,buffer_after_minutes=?,"
+                "max_chunk_minutes=?,min_chunk_minutes=?,preferred_time_of_day=?,allowed_days=?,"
+                "blocked_days=?,depends_on=? where id=?",
+                (values["title"], values["category"], values["duration_mins"], values["deadline"],
+                 values["priority"], values["scheduling_mode"], values["earliest_start"],
+                 values["latest_start"], values["fixed_start"], values["min_lead_days"],
+                 values["prep_minutes"], values["prep_days_before"], values["buffer_before_minutes"],
+                 values["buffer_after_minutes"], values["max_chunk_minutes"],
+                 values["min_chunk_minutes"], values["preferred_time_of_day"],
+                 values["allowed_days"], values["blocked_days"], values["depends_on"], task_id))
+            con.execute(
+                "update plan_blocks set status='cancelled' where source_ref=? and status in ('proposed','accepted')",
+                (task_id,))
+        return task_id
+    finally:
+        con.close()
+
+
+def cancel_task(task_id):
+    if not isinstance(task_id, str) or not task_id:
+        raise ValueError("Choose a task to cancel.")
+    con = db()
+    try:
+        with con:
+            task = con.execute("select status from tasks where id=?", (task_id,)).fetchone()
+            if not task:
+                raise ValueError("Task was not found.")
+            if task["status"] != "open":
+                raise ValueError("Only open tasks can be cancelled.")
+            con.execute("update tasks set status='cancelled' where id=?", (task_id,))
+            cursor = con.execute(
+                "update plan_blocks set status='cancelled' "
+                "where source_ref=? and status in ('proposed','accepted')",
+                (task_id,))
+            return cursor.rowcount
+    finally:
+        con.close()
 
 
 def compute_free_slots(start_day, events, days=7, sleep_start="23:30", sleep_end="07:30", current_time=None):
@@ -780,61 +1166,48 @@ def compute_free_slots(start_day, events, days=7, sleep_start="23:30", sleep_end
     return slots
 
 
-def validate_and_repair_plan(proposed, tasks, free_slots, constraints):
-    tasks_by_id = {task["id"]: task for task in tasks}
-    accepted = []
-    seen = set()
-    work_minutes = {}
-    exercise_days = set(constraints.get("existing_exercise_days", []))
-    free_by_day = {}
-    for slot in free_slots:
-        free_by_day.setdefault(slot["day"], []).append((iso(slot["start"]), iso(slot["end"])))
-    for block in proposed:
-        if not isinstance(block, dict):
-            continue
-        task = tasks_by_id.get(block.get("task_id"))
-        if task is None or task["id"] in seen:
-            continue
-        try:
-            day = dt.date.fromisoformat(block["day"])
-            start, end = iso(block["start"]), iso(block["end"])
-        except (KeyError, TypeError, ValueError):
-            continue
-        if day.isoformat() != block["day"] or start.date() != day or end.date() != day or end <= start:
-            continue
-        if (end - start).total_seconds() != task["duration_mins"] * 60:
-            continue
-        if not any(start >= slot_start and end <= slot_end for slot_start, slot_end in free_by_day.get(block["day"], [])):
-            continue
-        if task.get("deadline"):
-            cutoff = dt.datetime.combine(
-                dt.date.fromisoformat(task["deadline"]), dt.time.min, start.tzinfo
-            ) - dt.timedelta(hours=constraints["deadline_buffer_hours"])
-            if end > cutoff:
-                continue
-        if task["category"] == "exercise":
-            preferred_day = task.get("preferred_day")
-            if preferred_day and block["day"] != preferred_day:
-                continue
-            if day in exercise_days:
-                continue
-        deep_work = task["category"] in ("study", "work")
-        used = work_minutes.get(block["day"], constraints.get("existing_deep_work_minutes", {}).get(block["day"], 0))
-        if deep_work and used + task["duration_mins"] > constraints["max_deep_work_minutes"]:
-            continue
-        if any(start < iso(item["end"]) and end > iso(item["start"]) for item in accepted if item["day"] == block["day"]):
-            continue
-        accepted.append({
-            "day": block["day"], "start": start.isoformat(), "end": end.isoformat(),
-            "category": task["category"], "title": task["title"], "source_ref": task.get("source_ref", task["id"]),
-            "rationale": str(block.get("rationale", ""))[:240], "task_id": task["id"],
-        })
-        seen.add(task["id"])
-        if task["category"] == "exercise":
-            exercise_days.add(day)
-        if deep_work:
-            work_minutes[block["day"]] = used + task["duration_mins"]
-    return accepted
+def deadline_cutoff(deadline, buffer_hours=0, timezone=None):
+    timezone = timezone or ZoneInfo(config()["timezone"])
+    due_day = dt.date.fromisoformat(str(deadline)[:10])
+    return dt.datetime.combine(due_day + dt.timedelta(days=1), dt.time.min, timezone) - dt.timedelta(
+        minutes=1, hours=buffer_hours)
+
+
+def _decoded_task(row):
+    task = dict(row)
+    for key in ("allowed_days", "blocked_days", "depends_on"):
+        value = task.get(key)
+        task[key] = json.loads(value or "[]") if isinstance(value, str) else (value or [])
+    return task
+
+
+def _task_allows_day(task, day):
+    allowed = task.get("allowed_days") or []
+    blocked = task.get("blocked_days") or []
+    weekday = str(day.weekday())
+    date_value = day.isoformat()
+    if allowed and weekday not in allowed and date_value not in allowed:
+        return False
+    return weekday not in blocked and date_value not in blocked
+
+
+def _chunk_durations(task):
+    total = int(task["duration_mins"])
+    maximum = task.get("max_chunk_minutes")
+    minimum = task.get("min_chunk_minutes")
+    if minimum and total < minimum:
+        return []
+    if not maximum or total <= maximum:
+        return [total]
+    count = (total + maximum - 1) // maximum
+    if minimum and total < count * minimum:
+        return []
+    base, remainder = divmod(total, count)
+    return [base + (1 if index < remainder else 0) for index in range(count)]
+
+
+def _reservation(block):
+    return iso(block.get("reserved_start") or block["start"]), iso(block.get("reserved_end") or block["end"])
 
 
 def subtract_planned_slots(free_slots, blocks):
@@ -842,124 +1215,533 @@ def subtract_planned_slots(free_slots, blocks):
     for slot in free_slots:
         intervals = [(iso(slot["start"]), iso(slot["end"]))]
         for block in blocks:
-            if block["day"] != slot["day"]:
+            reserved_start, reserved_end = _reservation(block)
+            if reserved_start.date().isoformat() != slot["day"]:
                 continue
-            block_start, block_end = iso(block["start"]), iso(block["end"])
             updated = []
             for start, end in intervals:
-                if block_end <= start or block_start >= end:
+                if reserved_end <= start or reserved_start >= end:
                     updated.append((start, end))
                 else:
-                    if start < block_start:
-                        updated.append((start, block_start))
-                    if block_end < end:
-                        updated.append((block_end, end))
+                    if start < reserved_start:
+                        updated.append((start, reserved_start))
+                    if reserved_end < end:
+                        updated.append((reserved_end, end))
             intervals = updated
-        result.extend({"day": slot["day"], "start": start.isoformat(), "end": end.isoformat()} for start, end in intervals if end > start)
+        result.extend(
+            {"day": slot["day"], "start": start.isoformat(), "end": end.isoformat(),
+             **({"slot_id": slot["slot_id"]} if slot.get("slot_id") else {})}
+            for start, end in intervals if end > start)
     return result
 
 
-def plan_with_ai(tasks, free_slots, constraints):
+def _candidate_blocks(task, duration, slots, constraints, block_type="main", latest_end=None):
+    timezone = ZoneInfo(config()["timezone"])
+    earliest = iso(task["earliest_start"]) if task.get("earliest_start") else None
+    latest = iso(task["latest_start"]) if task.get("latest_start") else None
+    deadline = task.get("deadline")
+    cutoff = deadline_cutoff(
+        deadline, constraints.get("deadline_buffer_hours", 0), timezone) if deadline else None
+    if task.get("scheduling_mode") == "beforehand" and deadline:
+        cutoff = min(
+            cutoff,
+            deadline_cutoff(deadline, constraints.get("deadline_buffer_hours", 0), timezone)
+            - dt.timedelta(days=int(task.get("min_lead_days", 2))),
+        )
+    if latest_end:
+        cutoff = min(cutoff, latest_end) if cutoff else latest_end
+    preferred = task.get("preferred_time_of_day")
+    window = TIME_OF_DAY_WINDOWS.get(preferred)
+    before = int(task.get("buffer_before_minutes", 0)) if block_type == "main" else 0
+    after = int(task.get("buffer_after_minutes", 0)) if block_type == "main" else 0
+    duration_delta = dt.timedelta(minutes=duration)
+    buffer_before = dt.timedelta(minutes=before)
+    buffer_after = dt.timedelta(minutes=after)
+    candidates = []
+    for slot_index, slot in enumerate(slots):
+        day = dt.date.fromisoformat(slot["day"])
+        if not _task_allows_day(task, day):
+            continue
+        preferred_day = task.get("preferred_day")
+        if preferred_day and preferred_day != slot["day"]:
+            continue
+        slot_start, slot_end = iso(slot["start"]), iso(slot["end"])
+        start = slot_start + dt.timedelta(
+            minutes=(15 - slot_start.minute % 15) % 15,
+            seconds=-slot_start.second, microseconds=-slot_start.microsecond)
+        while start + duration_delta + buffer_after <= slot_end:
+            reserved_start = start - buffer_before
+            block_end = start + duration_delta
+            reserved_end = block_end + buffer_after
+            if (reserved_start >= slot_start and (earliest is None or start >= earliest)
+                    and (latest is None or start <= latest) and (cutoff is None or reserved_end <= cutoff)
+                    and (window is None or window[0] <= start.timetz().replace(tzinfo=None)
+                         and block_end.timetz().replace(tzinfo=None) <= window[1])):
+                candidates.append({
+                    "day": day.isoformat(), "start": start.isoformat(), "end": block_end.isoformat(),
+                    "reserved_start": reserved_start.isoformat(), "reserved_end": reserved_end.isoformat(),
+                    "buffer_before_minutes": before, "buffer_after_minutes": after,
+                    "category": task["category"],
+                    "title": task["title"] + (" · preparation" if block_type == "prep" else ""),
+                    "source_ref": task.get("source_ref", task["id"]),
+                    "rationale": "", "task_id": task["id"], "block_type": block_type,
+                    "scheduling_mode": task.get("scheduling_mode", "asap"),
+                    "slot_id": slot.get("slot_id", f"slot-{slot_index + 1}"),
+                })
+            start += dt.timedelta(minutes=15)
+    return candidates
+
+
+def _fixed_main_block(task, slots, constraints):
+    fixed = iso(task["fixed_start"]) if task.get("fixed_start") else None
+    if not fixed:
+        return None
+    duration = int(task["duration_mins"])
+    end = fixed + dt.timedelta(minutes=duration)
+    before = int(task.get("buffer_before_minutes", 0))
+    after = int(task.get("buffer_after_minutes", 0))
+    reserved_start = fixed - dt.timedelta(minutes=before)
+    reserved_end = end + dt.timedelta(minutes=after)
+    if task.get("deadline") and reserved_end > deadline_cutoff(
+            task["deadline"], constraints.get("deadline_buffer_hours", 0), fixed.tzinfo):
+        return None
+    if task.get("earliest_start") and fixed < iso(task["earliest_start"]):
+        return None
+    if task.get("latest_start") and fixed > iso(task["latest_start"]):
+        return None
+    if not _task_allows_day(task, fixed.date()):
+        return None
+    if task.get("preferred_time_of_day"):
+        window = TIME_OF_DAY_WINDOWS[task["preferred_time_of_day"]]
+        if fixed.timetz().replace(tzinfo=None) < window[0] or end.timetz().replace(tzinfo=None) > window[1]:
+            return None
+    if not any(reserved_start >= iso(slot["start"]) and reserved_end <= iso(slot["end"])
+               for slot in slots if slot["day"] == fixed.date().isoformat()):
+        return None
+    return {
+        "day": fixed.date().isoformat(), "start": fixed.isoformat(), "end": end.isoformat(),
+        "reserved_start": reserved_start.isoformat(), "reserved_end": reserved_end.isoformat(),
+        "buffer_before_minutes": before, "buffer_after_minutes": after,
+        "category": task["category"], "title": task["title"],
+        "source_ref": task.get("source_ref", task["id"]), "rationale": "Fixed at the requested time.",
+        "task_id": task["id"], "block_type": "main",
+        "scheduling_mode": task.get("scheduling_mode", "on_the_dot"),
+    }
+
+
+def _task_order(tasks, priority_order=None):
+    by_id = {task["id"]: task for task in tasks}
+    preferred_ids = [identifier for identifier in (priority_order or []) if identifier in by_id]
+    rank = {identifier: index for index, identifier in enumerate(preferred_ids)}
+    roots = sorted(
+        tasks,
+        key=lambda task: (
+            rank.get(task["id"], len(rank)),
+            task.get("deadline") or "9999-12-31",
+            -int(task.get("priority", 3)),
+            task["id"],
+        ))
+    result, visiting, visited = [], set(), set()
+
+    def visit(task):
+        identifier = task["id"]
+        if identifier in visiting or identifier in visited:
+            return
+        visiting.add(identifier)
+        dependencies = task.get("depends_on") or []
+        for dependency in dependencies:
+            if dependency in by_id:
+                visit(by_id[dependency])
+        visiting.remove(identifier)
+        visited.add(identifier)
+        result.append(task)
+
+    for task in roots:
+        visit(task)
+    return result
+
+
+def _schedule_tasks(tasks, free_slots, constraints, preferences=None):
+    preferences = preferences or {}
+    result, unplanned = [], []
+    remaining = [
+        {**slot, "slot_id": slot.get("slot_id", f"slot-{index + 1}")}
+        for index, slot in enumerate(free_slots)
+    ]
+    work_minutes = dict(constraints.get("existing_deep_work_minutes", {}))
+    exercise_days = set(constraints.get("existing_exercise_days", []))
+    dependency_end = dict(constraints.get("existing_dependency_end", {}))
+    completed_ids = set(constraints.get("completed_dependency_ids", []))
+    ai_slots = preferences.get("preferred_slots", {})
+    ai_order = preferences.get("priority_order", [])
+
+    def can_add(blocks):
+        cap = int(constraints["max_deep_work_minutes"])
+        additions = {}
+        for block in blocks:
+            if block["category"] in ("study", "work"):
+                minutes = int((iso(block["end"]) - iso(block["start"])).total_seconds() // 60)
+                additions[block["day"]] = additions.get(block["day"], 0) + minutes
+        return all(work_minutes.get(day, 0) + minutes <= cap for day, minutes in additions.items())
+
+    for task in _task_order(tasks, ai_order):
+        unsatisfied = [item for item in task.get("depends_on", [])
+                       if item not in completed_ids and item not in dependency_end]
+        if unsatisfied:
+            unplanned.append({**task, "reason": "A prerequisite task is not scheduled or completed."})
+            continue
+        earliest_dependency = max(
+            (dependency_end[item] for item in task.get("depends_on", []) if item in dependency_end),
+            default=None,
+        )
+        task_slots = remaining
+        if task.get("scheduling_mode") in ("on_the_dot", "prep_and_fixed"):
+            main = _fixed_main_block(task, task_slots, constraints)
+            if main is None:
+                unplanned.append({**task, "reason": "The fixed time, its buffers, or another hard constraint conflicts with free time."})
+                continue
+            if earliest_dependency and iso(main["start"]) < earliest_dependency:
+                unplanned.append({**task, "reason": "The fixed time is before a prerequisite can finish."})
+                continue
+            candidate_blocks = [main]
+            if task["scheduling_mode"] == "prep_and_fixed" and int(task.get("prep_minutes", 0)) > 0:
+                prep_task = dict(task)
+                prep_task["scheduling_mode"] = "beforehand"
+                prep_task["min_lead_days"] = int(task.get("prep_days_before", 1))
+                prep_task["deadline"] = iso(task["fixed_start"]).date().isoformat()
+                prep_task["buffer_before_minutes"] = 0
+                prep_task["buffer_after_minutes"] = 0
+                prep_cutoff = iso(task["fixed_start"]) - dt.timedelta(days=int(task.get("prep_days_before", 1)))
+                prep_candidates = _candidate_blocks(
+                    prep_task, int(task["prep_minutes"]),
+                    subtract_planned_slots(task_slots, [main]), constraints,
+                    block_type="prep", latest_end=prep_cutoff)
+                if earliest_dependency:
+                    prep_candidates = [
+                        block for block in prep_candidates
+                        if iso(block["start"]) >= earliest_dependency
+                    ]
+                if prep_candidates:
+                    target_day = prep_cutoff.date()
+                    prep_candidates.sort(key=lambda block: (
+                        abs((dt.date.fromisoformat(block["day"]) - target_day).days),
+                        iso(block["start"])))
+                    prep_candidates[0]["scheduling_mode"] = "prep_and_fixed"
+                    candidate_blocks.insert(0, prep_candidates[0])
+                else:
+                    unplanned.append({**task, "reason": "No preparation block fits before the designated fixed block."})
+                    continue
+            if not can_add(candidate_blocks):
+                unplanned.append({**task, "reason": "The block would exceed the daily deep-work cap."})
+                continue
+            result.extend(candidate_blocks)
+            remaining = subtract_planned_slots(remaining, candidate_blocks)
+        else:
+            durations = _chunk_durations(task)
+            if not durations:
+                unplanned.append({**task, "reason": "The task duration cannot be split within the configured chunk limits."})
+                continue
+            task_blocks = []
+            reason = ""
+            for duration in durations:
+                candidates = _candidate_blocks(task, duration, remaining, constraints)
+                candidates = [candidate for candidate in candidates
+                              if (earliest_dependency is None or iso(candidate["start"]) >= earliest_dependency)
+                              and (task["category"] != "exercise" or (
+                                  candidate["day"] not in exercise_days
+                                  and candidate["day"] not in {block["day"] for block in task_blocks}))]
+                if task.get("scheduling_mode") == "beforehand" and task.get("deadline"):
+                    target_day = deadline_cutoff(
+                        task["deadline"], constraints.get("deadline_buffer_hours", 0),
+                        ZoneInfo(config()["timezone"])).date() - dt.timedelta(
+                            days=int(task.get("min_lead_days", 2)))
+                    candidates.sort(key=lambda block: (
+                        abs((dt.date.fromisoformat(block["day"]) - target_day).days),
+                        iso(block["start"])))
+                else:
+                    candidates.sort(key=lambda block: iso(block["start"]))
+                slot_preference = {slot_id: index for index, slot_id in enumerate(
+                    ai_slots.get(task["id"], []))}
+                if task.get("scheduling_mode") != "asap" and slot_preference:
+                    candidates.sort(key=lambda block: (
+                        slot_preference.get(block["slot_id"], len(slot_preference)),
+                        (abs((dt.date.fromisoformat(block["day"]) - target_day).days)
+                         if task.get("scheduling_mode") == "beforehand" and task.get("deadline") else 0),
+                        iso(block["start"])))
+                chosen = next((candidate for candidate in candidates if can_add(task_blocks + [candidate])), None)
+                if chosen is None:
+                    reason = "No available slot satisfies the deadline, time window, buffers, day rules, or daily cap."
+                    break
+                chosen["rationale"] = (
+                    "Scheduled at the earliest feasible time." if task.get("scheduling_mode") == "asap"
+                    else "Scheduled in advance of its deadline." if task.get("scheduling_mode") == "beforehand"
+                    else "Scheduled in a constraint-compliant free slot.")
+                task_blocks.append(chosen)
+                remaining = subtract_planned_slots(remaining, [chosen])
+            if reason:
+                # Keep any feasible chunks: their unscheduled remainder is reported below.
+                unplanned.append({**task, "scheduled_minutes": sum(
+                    int((iso(block["end"]) - iso(block["start"])).total_seconds() // 60)
+                    for block in task_blocks), "reason": reason})
+            result.extend(task_blocks)
+            for block in task_blocks:
+                minutes = int((iso(block["end"]) - iso(block["start"])).total_seconds() // 60)
+                if task["category"] in ("study", "work"):
+                    work_minutes[block["day"]] = work_minutes.get(block["day"], 0) + minutes
+                if task["category"] == "exercise" and block.get("block_type") != "prep":
+                    exercise_days.add(block["day"])
+        if task.get("scheduling_mode") in ("on_the_dot", "prep_and_fixed"):
+            for block in candidate_blocks:
+                if block["category"] in ("study", "work"):
+                    work_minutes[block["day"]] = work_minutes.get(block["day"], 0) + int(
+                        (iso(block["end"]) - iso(block["start"])).total_seconds() // 60)
+                if block["category"] == "exercise" and block.get("block_type") != "prep":
+                    exercise_days.add(block["day"])
+        if not any(item.get("id") == task["id"] for item in unplanned):
+            dependency_end[task["id"]] = max(iso(block["end"]) for block in result if block["task_id"] == task["id"])
+            completed_ids.add(task["id"])
+    return result, unplanned
+
+
+def validate_plan(proposed, tasks, free_slots, constraints):
+    tasks_by_id = {task["id"]: task for task in tasks}
+    grouped = {}
+    for block in proposed:
+        if not isinstance(block, dict) or block.get("task_id") not in tasks_by_id:
+            continue
+        task = tasks_by_id[block["task_id"]]
+        block_type = block.get("block_type", "main")
+        if block_type not in ("main", "prep"):
+            continue
+        try:
+            start, end = iso(block["start"]), iso(block["end"])
+            reserved_start, reserved_end = _reservation(block)
+        except (KeyError, TypeError, ValueError):
+            continue
+        duration = int((end - start).total_seconds() // 60)
+        expected = (
+            int(task.get("prep_minutes", 0)) if block_type == "prep"
+            else int(task["duration_mins"]) if task.get("scheduling_mode") in ("on_the_dot", "prep_and_fixed")
+            else int(task.get("max_chunk_minutes") or task["duration_mins"])
+        )
+        if (start >= end or duration <= 0 or duration > expected
+                or reserved_start > start or reserved_end < end):
+            continue
+        if block_type == "prep" and (
+                duration != int(task.get("prep_minutes", 0))
+                or reserved_start != start or reserved_end != end):
+            continue
+        if block_type == "main" and (
+                reserved_start != start - dt.timedelta(minutes=int(task.get("buffer_before_minutes", 0)))
+                or reserved_end != end + dt.timedelta(minutes=int(task.get("buffer_after_minutes", 0)))):
+            continue
+        if not any(reserved_start >= iso(slot["start"]) and reserved_end <= iso(slot["end"])
+                   for slot in free_slots if slot["day"] == start.date().isoformat()):
+            continue
+        if any(start < iso(event["end"]) and end > iso(event["start"])
+               or reserved_start < iso(event["end"]) and reserved_end > iso(event["start"])
+               for event in constraints.get("calendar_events", [])):
+            continue
+        if task.get("deadline") and reserved_end > deadline_cutoff(
+                task["deadline"], constraints.get("deadline_buffer_hours", 0), start.tzinfo):
+            continue
+        if (task.get("scheduling_mode") == "beforehand" and task.get("deadline")
+                and reserved_end > deadline_cutoff(
+                    task["deadline"], constraints.get("deadline_buffer_hours", 0), start.tzinfo)
+                - dt.timedelta(days=int(task.get("min_lead_days", 2)))):
+            continue
+        if task.get("earliest_start") and start < iso(task["earliest_start"]):
+            continue
+        if task.get("latest_start") and start > iso(task["latest_start"]):
+            continue
+        if not _task_allows_day(task, start.date()):
+            continue
+        if task.get("preferred_day") and start.date().isoformat() != task["preferred_day"]:
+            continue
+        mode = task.get("scheduling_mode", "asap")
+        if mode == "on_the_dot" and (block.get("block_type") != "main" or start != iso(task["fixed_start"])):
+            continue
+        if mode == "prep_and_fixed" and block.get("block_type") == "main" and start != iso(task["fixed_start"]):
+            continue
+        if task.get("preferred_time_of_day"):
+            window = TIME_OF_DAY_WINDOWS[task["preferred_time_of_day"]]
+            if start.timetz().replace(tzinfo=None) < window[0] or end.timetz().replace(tzinfo=None) > window[1]:
+                continue
+        if block.get("block_type") == "main" and task.get("max_chunk_minutes") and duration > task["max_chunk_minutes"]:
+            continue
+        grouped.setdefault(task["id"], []).append({
+            **block, "day": start.date().isoformat(), "start": start.isoformat(), "end": end.isoformat(),
+            "reserved_start": reserved_start.isoformat(), "reserved_end": reserved_end.isoformat(),
+            "category": task["category"], "title": block.get("title", task["title"]),
+            "source_ref": task.get("source_ref", task["id"]),
+            "rationale": str(block.get("rationale", ""))[:240],
+            "scheduling_mode": mode,
+        })
+
+    work_minutes = dict(constraints.get("existing_deep_work_minutes", {}))
+    exercise_days = set(constraints.get("existing_exercise_days", []))
+    accepted = []
+    by_task = {}
+    for task_id, blocks in grouped.items():
+        task = tasks_by_id[task_id]
+        main_blocks = [block for block in blocks if block.get("block_type", "main") == "main"]
+        prep_blocks = [block for block in blocks if block.get("block_type") == "prep"]
+        if task.get("scheduling_mode") == "on_the_dot" and len(main_blocks) != 1:
+            continue
+        if task.get("scheduling_mode") == "prep_and_fixed" and (
+                len(main_blocks) != 1 or sum(
+                    int((iso(block["end"]) - iso(block["start"])).total_seconds() // 60)
+                    for block in prep_blocks) < int(task.get("prep_minutes", 0))):
+            continue
+        if task.get("scheduling_mode") == "prep_and_fixed" and prep_blocks and any(
+                iso(block["end"]) > iso(task["fixed_start"]) - dt.timedelta(
+                    days=int(task.get("prep_days_before", 1))) for block in prep_blocks):
+            continue
+        main_minutes = sum(
+            int((iso(block["end"]) - iso(block["start"])).total_seconds() // 60)
+            for block in main_blocks)
+        if main_minutes > int(task["duration_mins"]):
+            continue
+        if task.get("min_chunk_minutes") and any(
+                int((iso(block["end"]) - iso(block["start"])).total_seconds() // 60)
+                < task["min_chunk_minutes"] for block in main_blocks):
+            continue
+        by_task[task_id] = blocks
+
+    dependencies = dict(constraints.get("existing_dependency_end", {}))
+    accepted_task_ids = set(constraints.get("completed_dependency_ids", []))
+    for task in _task_order([tasks_by_id[task_id] for task_id in by_task]):
+        task_id = task["id"]
+        blocks = by_task[task_id]
+        if any(dep not in accepted_task_ids and dep not in dependencies for dep in task.get("depends_on", [])):
+            continue
+        dependency_end = max((dependencies[dep] for dep in task.get("depends_on", []) if dep in dependencies), default=None)
+        if dependency_end and min(iso(block["start"]) for block in blocks) < dependency_end:
+            continue
+        main_blocks = [block for block in blocks if block.get("block_type", "main") == "main"]
+        if task["category"] == "exercise":
+            main_days = [block["day"] for block in main_blocks]
+            if len(set(main_days)) != len(main_days) or any(day in exercise_days for day in main_days):
+                continue
+        block_work = {}
+        for block in blocks:
+            if block["category"] in ("study", "work"):
+                minutes = int((iso(block["end"]) - iso(block["start"])).total_seconds() // 60)
+                block_work[block["day"]] = block_work.get(block["day"], 0) + minutes
+        if any(work_minutes.get(day, 0) + minutes > constraints["max_deep_work_minutes"]
+               for day, minutes in block_work.items()):
+            continue
+        if any(_reservation(left)[0] < _reservation(right)[1]
+               and _reservation(left)[1] > _reservation(right)[0]
+               for index, left in enumerate(accepted + blocks)
+               for right in (accepted + blocks)[index + 1:]):
+            continue
+        accepted.extend(blocks)
+        dependencies[task_id] = max(iso(block["end"]) for block in blocks)
+        accepted_task_ids.add(task_id)
+        if task["category"] == "exercise":
+            exercise_days.update(block["day"] for block in main_blocks)
+        for work_day, minutes in block_work.items():
+            work_minutes[work_day] = work_minutes.get(work_day, 0) + minutes
+    return sorted(accepted, key=lambda item: (item["day"], item["start"]))
+
+
+def validate_and_repair_plan(proposed, tasks, free_slots, constraints):
+    return validate_plan(proposed, tasks, free_slots, constraints)
+
+
+def plan_with_ai(tasks, free_slots, constraints, events=None):
     schema = {
         "type": "object",
         "properties": {
-            "blocks": {
+            "priority_order": {"type": "array", "items": {"type": "string"}},
+            "preferred_slots": {
                 "type": "array",
                 "items": {
                     "type": "object",
                     "properties": {
-                        "task_id": {"type": "string"}, "day": {"type": "string"},
-                        "start": {"type": "string"}, "end": {"type": "string"},
-                        "category": {"type": "string"}, "title": {"type": "string"},
-                        "rationale": {"type": "string"},
+                        "task_id": {"type": "string"},
+                        "slot_ids": {"type": "array", "items": {"type": "string"}},
                     },
-                    "required": ["task_id", "day", "start", "end", "category", "title", "rationale"],
+                    "required": ["task_id", "slot_ids"],
                     "additionalProperties": False,
                 },
-            }
+            },
+            "rationale": {"type": "string"},
         },
-        "required": ["blocks"],
+        "required": ["priority_order", "preferred_slots", "rationale"],
         "additionalProperties": False,
     }
+    task_ids = {task["id"] for task in tasks}
     model_tasks = []
     for task in tasks:
         entry = {
-            key: task[key] for key in ("id", "category", "duration_mins", "deadline", "priority")
-            if key in task
+            key: task[key] for key in (
+                "id", "category", "duration_mins", "deadline", "priority", "scheduling_mode",
+                "earliest_start", "latest_start", "fixed_start", "min_lead_days", "prep_minutes",
+                "prep_days_before", "buffer_before_minutes", "buffer_after_minutes", "max_chunk_minutes",
+                "min_chunk_minutes", "preferred_time_of_day", "allowed_days", "blocked_days", "depends_on",
+                "preferred_day",
+            ) if key in task
         }
         source_ref = task.get("source_ref", "")
-        entry["title"] = "Personal admin reminder" if source_ref.startswith(("reminder:", "deadline:")) else task["title"]
-        if task.get("preferred_day"):
-            entry["preferred_day"] = task["preferred_day"]
+        entry["title"] = (
+            "Personal admin reminder" if source_ref.startswith(("reminder:", "deadline:"))
+            else task["title"])
         model_tasks.append(entry)
+    slots_with_ids = [{**slot, "slot_id": f"slot-{index + 1}"} for index, slot in enumerate(free_slots)]
+    model_constraints = dict(constraints)
+    if "existing_dependency_end" in model_constraints:
+        model_constraints["existing_dependency_end"] = {
+            identifier: value.isoformat() if isinstance(value, dt.datetime) else value
+            for identifier, value in model_constraints["existing_dependency_end"].items()
+        }
     payload = {
         "model": os.environ.get("OPENAI_MODEL", "gpt-6.2-sol"),
         "instructions": (
-            "Assign tasks to the exact supplied free slots. Do not invent, split, or change task IDs, "
-            "dates, durations, categories, or slot boundaries. Keep each block wholly inside one free slot. "
-            "Respect deadlines and deep-work limits. Prioritize urgent/high-priority tasks and distribute "
-            "exercise across the week. Give a brief rationale. Return only schema-conforming JSON."
-        ),
-        "input": json.dumps({"tasks": model_tasks, "free_slots": free_slots, "constraints": constraints}, ensure_ascii=False),
-        "text": {"format": {"type": "json_schema", "name": "time_plan", "strict": True, "schema": schema}},
+            "Return a priority order and preferred IDs of the supplied free slots only. "
+            "Do not produce dates, times, or schedule blocks. Python enforces all deadlines, "
+            "fixed appointments, buffers, dependencies, sleep, calendar conflicts, and daily caps. "
+            "Do not invent task or slot IDs. Explain the prioritization briefly."),
+        "input": json.dumps({
+            "tasks": model_tasks,
+            "existing_calendar_events": events or constraints.get("calendar_events", []),
+            "reminders_and_deadlines": [
+                {"task_id": task["id"], "deadline": task.get("deadline")}
+                for task in tasks if task.get("deadline")
+            ],
+            "remaining_free_slots": slots_with_ids,
+            "constraints": model_constraints,
+        }, ensure_ascii=False),
+        "text": {"format": {"type": "json_schema", "name": "time_plan_preferences", "strict": True, "schema": schema}},
     }
     result = json.loads(openai_text(payload))
-    if not isinstance(result, dict) or not isinstance(result.get("blocks"), list):
-        raise ValueError("AI returned an invalid time plan.")
-    return result["blocks"]
-
-
-def deterministic_plan(tasks, free_slots, constraints):
-    result = []
-    work_minutes = dict(constraints.get("existing_deep_work_minutes", {}))
-    ordered = sorted(
-        tasks,
-        key=lambda task: (task.get("deadline") or "9999-12-31", -task.get("priority", 3), task["id"]),
-    )
-    remaining = list(free_slots)
-    for task in ordered:
-        allocated = False
-        task_slots = remaining
-        preferred_day = task.get("preferred_day")
-        if preferred_day:
-            task_slots = sorted(remaining, key=lambda slot: slot["day"] != preferred_day)
-        for slot in task_slots:
-            if task.get("category") == "exercise" and slot["day"] in constraints.get("existing_exercise_days", []):
-                continue
-            start, end = iso(slot["start"]), iso(slot["end"])
-            if task.get("deadline"):
-                cutoff = dt.datetime.combine(
-                    dt.date.fromisoformat(task["deadline"]), dt.time.min, start.tzinfo
-                ) - dt.timedelta(hours=constraints["deadline_buffer_hours"])
-                end = min(end, cutoff)
-            duration = dt.timedelta(minutes=task["duration_mins"])
-            deep_work = task["category"] in ("study", "work")
-            used = work_minutes.get(slot["day"], 0)
-            if deep_work:
-                cap = constraints["max_deep_work_minutes"]
-                if used + task["duration_mins"] > cap:
-                    continue
-            if end - start < duration:
-                continue
-            block_end = start + duration
-            block = {
-                "day": slot["day"], "start": start.isoformat(), "end": block_end.isoformat(),
-                "category": task["category"], "title": task["title"],
-                "source_ref": task.get("source_ref", task["id"]),
-                "rationale": "Scheduled in the earliest available slot before its deadline.",
-                "task_id": task["id"],
-            }
-            result.append(block)
-            if task["category"] == "exercise":
-                constraints.setdefault("existing_exercise_days", []).append(slot["day"])
-            if deep_work:
-                work_minutes[slot["day"]] = used + task["duration_mins"]
-            remaining = subtract_planned_slots(remaining, [block])
-            allocated = True
-            break
-        if not allocated:
+    if not isinstance(result, dict) or not isinstance(result.get("priority_order"), list) \
+            or not isinstance(result.get("preferred_slots"), list) or not isinstance(result.get("rationale"), str):
+        raise ValueError("AI returned invalid planner preferences.")
+    valid_slots = {slot["slot_id"] for slot in slots_with_ids}
+    priority_order = []
+    for identifier in result["priority_order"]:
+        if identifier in task_ids and identifier not in priority_order:
+            priority_order.append(identifier)
+    preferred = {}
+    for item in result["preferred_slots"]:
+        if not isinstance(item, dict) or item.get("task_id") not in task_ids:
             continue
-    return result
+        preferred[item["task_id"]] = [
+            slot_id for slot_id in item.get("slot_ids", [])
+            if slot_id in valid_slots
+        ]
+    return {
+        "priority_order": priority_order,
+        "preferred_slots": preferred,
+        "rationale": result["rationale"][:500],
+    }
+
+
+def deterministic_plan(tasks, free_slots, constraints, preferences=None):
+    blocks, _ = _schedule_tasks(tasks, free_slots, constraints, preferences)
+    return blocks
 
 
 def build_time_plan(day=None, use_ai=None):
@@ -987,28 +1769,58 @@ def build_time_plan(day=None, use_ai=None):
     }
     con = db()
     try:
-        stored = [dict(row) for row in con.execute("select * from plan_blocks where day between ? and ?", (day.isoformat(), week_end.isoformat()))]
+        stored = [dict(row) for row in con.execute(
+            "select p.*,d.task_id,d.block_type,d.reserved_start,d.reserved_end,"
+            "d.buffer_before_minutes,d.buffer_after_minutes,d.scheduling_mode as detail_mode "
+            "from plan_blocks p left join plan_block_details d on d.block_id=p.id "
+            "where p.day between ? and ?",
+            (day.isoformat(), week_end.isoformat()))]
         accepted = [item for item in stored if item["status"] == "accepted"]
-        slipped = [
-            item for item in stored
-            if item["status"] == "slipped" and iso(item["end"]) > now()
-        ]
+        slipped = [item for item in stored if item["status"] == "slipped" and iso(item["end"]) > now()]
         counted = [item for item in stored if item["status"] in ("accepted", "done")]
+        committed = [dict(row) for row in con.execute(
+            "select p.*,d.task_id,d.block_type,d.reserved_start,d.reserved_end "
+            "from plan_blocks p left join plan_block_details d on d.block_id=p.id "
+            "where p.status in ('accepted','done')")]
         accepted_work = {}
-        accepted_exercise = 0
         accepted_exercise_days = []
+        planned_minutes = {}
+        accepted_prep_ids = set()
         for block in counted:
             if block["category"] in ("study", "work"):
                 accepted_work[block["day"]] = accepted_work.get(block["day"], 0) + int(
                     (iso(block["end"]) - iso(block["start"])).total_seconds() // 60)
-            if block["category"] == "exercise":
-                accepted_exercise += 1
+            if block["category"] == "exercise" and block.get("block_type") != "prep":
                 accepted_exercise_days.append(block["day"])
+        candidate_dependency_end = {}
+        for block in committed:
+            task_id = block.get("task_id") or block["source_ref"]
+            if block.get("block_type") == "prep":
+                accepted_prep_ids.add(task_id)
+            elif task_id:
+                planned_minutes[task_id] = planned_minutes.get(task_id, 0) + int(
+                    (iso(block["end"]) - iso(block["start"])).total_seconds() // 60)
+                candidate_dependency_end[task_id] = max(
+                    candidate_dependency_end.get(task_id, iso(block["end"])), iso(block["end"]))
         constraints["existing_deep_work_minutes"] = accepted_work
         constraints["existing_exercise_days"] = accepted_exercise_days
+        task_states = {
+            row["id"]: dict(row) for row in con.execute("select id,duration_mins,status from tasks")
+        }
+        constraints["existing_dependency_end"] = {
+            identifier: end for identifier, end in candidate_dependency_end.items()
+            if (identifier in task_states and (
+                task_states[identifier]["status"] == "done"
+                or planned_minutes.get(identifier, 0) >= task_states[identifier]["duration_mins"]))
+        }
+        completed_ids = [identifier for identifier, task in task_states.items() if task["status"] == "done"]
+        constraints["completed_dependency_ids"] = list(completed_ids)
         events = [dict(row) for row in con.execute("select start,end,title from events")]
-        events.extend({"start": item["start"], "end": item["end"], "title": item["title"]} for item in accepted)
-        events.extend({"start": item["start"], "end": item["end"], "title": item["title"]} for item in slipped)
+        events.extend({
+            "start": item.get("reserved_start") or item["start"],
+            "end": item.get("reserved_end") or item["end"], "title": item["title"],
+        } for item in accepted + slipped)
+        constraints["calendar_events"] = events
         free_slots = compute_free_slots(
             day, events, sleep_start=settings.get("sleep_start", "23:30"),
             sleep_end=settings.get("sleep_end", "07:30"))
@@ -1016,20 +1828,32 @@ def build_time_plan(day=None, use_ai=None):
             row["source_ref"] for row in con.execute(
                 "select source_ref from plan_blocks where status in ('accepted','done') and source_ref is not null")
         }
-        tasks = [
-            dict(row) for row in con.execute("select * from tasks where status='open'")
-            if row["id"] not in done_refs
-        ]
+        tasks = []
+        for row in con.execute("select * from tasks where status='open'"):
+            task = _decoded_task(row)
+            if task["id"] in accepted_prep_ids:
+                task["prep_minutes"] = 0
+            remaining_duration = int(task["duration_mins"]) - planned_minutes.get(task["id"], 0)
+            if remaining_duration <= 0:
+                continue
+            task["duration_mins"] = remaining_duration
+            tasks.append(task)
         mails = [dict(row) for row in con.execute("select * from mail where source != 'PDF'")]
         for mail in mails:
             category = life_admin_category(mail)
             analysis = mail_analysis(mail)
             extraction = con.execute(
                 "select * from reminder_extractions where mail_id=?", (mail["id"],)).fetchone()
+            check = con.execute(
+                "select method,user_requested,source_hash from mail_checks where mail_id=?",
+                (mail["id"],)).fetchone()
             source_hash = hashlib.sha256((mail["subject"] + "\0" + mail["body"]).encode()).hexdigest()
-            if (settings.get("life_admin_use_ai") is True and extraction
+            ai_override = (
+                check and check["method"] == "ai" and check["user_requested"]
+                and check["source_hash"] == source_hash)
+            if ((settings.get("life_admin_use_ai") is True or ai_override) and extraction
                     and extraction["source_hash"] == source_hash):
-                if extraction["category"] == "none":
+                if extraction["category"] in ("none", "ambiguous"):
                     continue
                 category = extraction["category"]
                 dates = [dt.date.fromisoformat(extraction["due_date"])] if extraction["due_date"] else []
@@ -1057,8 +1881,11 @@ def build_time_plan(day=None, use_ai=None):
                     "id": task_id, "title": task_title,
                     "category": "work", "duration_mins": 30 if category == "bill" else 45,
                     "deadline": due_date.isoformat(), "priority": 5 if due_date <= day + dt.timedelta(days=2) else 3,
-                    "source_ref": source_ref,
+                    "source_ref": source_ref, "scheduling_mode": "beforehand",
+                    "min_lead_days": 1, "prep_minutes": 0, "buffer_before_minutes": 0,
+                    "buffer_after_minutes": 0, "depends_on": [], "allowed_days": [], "blocked_days": [],
                 })
+        accepted_exercise = len(set(accepted_exercise_days))
         exercise_days = [
             (day + dt.timedelta(days=round(index * 6 / max(1, exercise_target - accepted_exercise - 1))))
             for index in range(max(0, exercise_target - accepted_exercise))
@@ -1069,7 +1896,8 @@ def build_time_plan(day=None, use_ai=None):
                 "id": task_id, "title": "Exercise", "category": "exercise",
                 "duration_mins": exercise_duration, "deadline": week_end.isoformat(),
                 "preferred_day": exercise_day.isoformat(),
-                "priority": 2, "source_ref": task_id,
+                "priority": 2, "source_ref": task_id, "scheduling_mode": "asap",
+                "depends_on": [], "allowed_days": [], "blocked_days": [],
             })
         seen_refs = set()
         unique_tasks = []
@@ -1090,46 +1918,64 @@ def build_time_plan(day=None, use_ai=None):
     if not isinstance(use_ai, bool):
         raise ValueError("planner_use_ai must be true or false.")
     warning = ""
-    proposed = []
+    preferences = {}
     if use_ai and os.environ.get("OPENAI_API_KEY") and tasks:
         try:
-            proposed = plan_with_ai(tasks, free_slots, constraints)
-        except (OSError, ValueError, KeyError, TypeError, urllib.error.HTTPError):
-            warning = "AI planner unavailable; used deterministic scheduling."
-    accepted_ai = validate_and_repair_plan(proposed, tasks, free_slots, constraints)
-    remaining_tasks = [task for task in tasks if task["id"] not in {block["task_id"] for block in accepted_ai}]
-    remaining_slots = subtract_planned_slots(free_slots, accepted_ai)
-    repaired_constraints = dict(constraints)
-    repaired_work = dict(constraints["existing_deep_work_minutes"])
-    repaired_exercise_days = list(constraints["existing_exercise_days"])
-    for block in accepted_ai:
-        if block["category"] in ("study", "work"):
-            repaired_work[block["day"]] = repaired_work.get(block["day"], 0) + int(
+            preferences = plan_with_ai(tasks, free_slots, constraints, events)
+        except (OSError, ValueError, KeyError, TypeError, urllib.error.HTTPError) as exc:
+            warning = f"AI planner unavailable ({exc}); used deterministic scheduling."
+    generated, unplanned = _schedule_tasks(tasks, free_slots, constraints, preferences)
+    blocks = validate_plan(generated, tasks, free_slots, constraints)
+    valid_main_minutes = {}
+    for block in blocks:
+        if block.get("block_type", "main") == "main":
+            valid_main_minutes[block["task_id"]] = valid_main_minutes.get(block["task_id"], 0) + int(
                 (iso(block["end"]) - iso(block["start"])).total_seconds() // 60)
-        if block["category"] == "exercise":
-            repaired_exercise_days.append(block["day"])
-    repaired_constraints["existing_deep_work_minutes"] = repaired_work
-    repaired_constraints["existing_exercise_days"] = repaired_exercise_days
-    repaired = deterministic_plan(remaining_tasks, remaining_slots, repaired_constraints)
-    blocks = accepted_ai + repaired
+    known_unplanned = {item["id"]: item for item in unplanned}
+    for task in tasks:
+        if valid_main_minutes.get(task["id"], 0) < int(task["duration_mins"]):
+            existing = known_unplanned.get(task["id"], {**task})
+            existing["scheduled_minutes"] = valid_main_minutes.get(task["id"], 0)
+            existing.setdefault(
+                "reason", "Only part of this task fits the remaining slots; schedule the remainder later.")
+            known_unplanned[task["id"]] = existing
+    unplanned = list(known_unplanned.values())
     if use_ai and not os.environ.get("OPENAI_API_KEY"):
-        warning = "API key unavailable; used deterministic scheduling."
-    planned_task_ids = {block["task_id"] for block in blocks}
-    unplanned = [task for task in tasks if task["id"] not in planned_task_ids]
+        warning = "AI planner enabled but OPENAI_API_KEY is unavailable; used deterministic scheduling."
+    if not use_ai:
+        warning = "AI planner disabled; used deterministic scheduling."
     con = db()
     try:
         with con:
+            old_ids = [row["id"] for row in con.execute(
+                "select id from plan_blocks where day between ? and ? and status='proposed'",
+                (day.isoformat(), week_end.isoformat()))]
+            if old_ids:
+                con.executemany("delete from plan_block_details where block_id=?", [(item,) for item in old_ids])
             for block in blocks:
                 block_id = hashlib.sha256(
-                    f"{block['source_ref']}\0{block['day']}\0{block['start']}".encode()
+                    f"{block['source_ref']}\0{block['day']}\0{block['start']}\0{block.get('block_type', 'main')}".encode()
                 ).hexdigest()
                 con.execute(
                     "insert or replace into plan_blocks values(?,?,?,?,?,?,?,?,?)",
                     (block_id, block["day"], block["start"], block["end"], block["category"],
                      block["title"], block["source_ref"], block["rationale"], "proposed"))
+                con.execute(
+                    "insert or replace into plan_block_details("
+                    "block_id,task_id,block_type,scheduling_mode,reserved_start,reserved_end,"
+                    "buffer_before_minutes,buffer_after_minutes) values(?,?,?,?,?,?,?,?)",
+                    (block_id, block.get("task_id"), block.get("block_type", "main"),
+                     block.get("scheduling_mode", "asap"), block.get("reserved_start", block["start"]),
+                     block.get("reserved_end", block["end"]), block.get("buffer_before_minutes", 0),
+                     block.get("buffer_after_minutes", 0)))
     finally:
         con.close()
-    return {"blocks": blocks, "unplanned": unplanned, "warning": warning}
+    return {
+        "blocks": blocks,
+        "unplanned": unplanned,
+        "warning": warning,
+        "ai_rationale": preferences.get("rationale", ""),
+    }
 
 
 def plan_blocks_for(start_day, days=7):
@@ -1137,7 +1983,10 @@ def plan_blocks_for(start_day, days=7):
     con = db()
     try:
         return [dict(row) for row in con.execute(
-            "select * from plan_blocks where day between ? and ? order by day,start",
+            "select p.*,d.task_id,d.block_type,d.scheduling_mode as detail_mode,"
+            "d.reserved_start,d.reserved_end,d.buffer_before_minutes,d.buffer_after_minutes "
+            "from plan_blocks p left join plan_block_details d on d.block_id=p.id "
+            "where p.day between ? and ? and p.status!='cancelled' order by p.day,p.start",
             (start_day.isoformat(), end_day.isoformat()))]
     finally:
         con.close()
@@ -1160,7 +2009,9 @@ def update_plan_block(block_id, action):
         raise ValueError("Invalid plan action.")
     con = db()
     try:
-        block = con.execute("select * from plan_blocks where id=?", (block_id,)).fetchone()
+        block = con.execute(
+            "select p.*,d.task_id,d.block_type from plan_blocks p "
+            "left join plan_block_details d on d.block_id=p.id where p.id=?", (block_id,)).fetchone()
         if not block:
             raise ValueError("Plan block was not found.")
         if action == "accept":
@@ -1178,7 +2029,21 @@ def update_plan_block(block_id, action):
         with con:
             con.execute("update plan_blocks set status=? where id=?", (status, block_id))
             if action == "done":
-                con.execute("update tasks set status='done' where id=?", (block["source_ref"],))
+                task_id = block["task_id"] or block["source_ref"]
+                if block["block_type"] != "prep":
+                    task = con.execute(
+                        "select duration_mins from tasks where id=? and status='open'", (task_id,)).fetchone()
+                    if task:
+                        completed_blocks = con.execute(
+                            "select p.start,p.end from plan_blocks p "
+                            "left join plan_block_details d on d.block_id=p.id "
+                            "where p.status='done' and coalesce(d.task_id,p.source_ref)=? "
+                            "and coalesce(d.block_type,'main')='main'", (task_id,)).fetchall()
+                        completed = sum(
+                            int((iso(item["end"]) - iso(item["start"])).total_seconds() // 60)
+                            for item in completed_blocks)
+                        if completed >= task["duration_mins"]:
+                            con.execute("update tasks set status='done' where id=?", (task_id,))
                 if block["source_ref"] and block["source_ref"].startswith("reminder:"):
                     con.execute(
                         "insert or replace into reminder_states values(?,?,?,?)",
@@ -1206,13 +2071,16 @@ def replan_calendar_conflicts(start_day=None):
     con = db()
     try:
         blocks = [dict(row) for row in con.execute(
-            "select * from plan_blocks where status in ('proposed','accepted') and day between ? and ?",
+            "select p.*,d.reserved_start,d.reserved_end from plan_blocks p "
+            "left join plan_block_details d on d.block_id=p.id "
+            "where p.status in ('proposed','accepted') and p.day between ? and ?",
             (start_day.isoformat(), end_day.isoformat()))]
         events = [dict(row) for row in con.execute("select start,end from events")]
         conflicted_accepted = []
         has_conflicts = False
         for block in blocks:
-            start, end = iso(block["start"]), iso(block["end"])
+            start = iso(block.get("reserved_start") or block["start"])
+            end = iso(block.get("reserved_end") or block["end"])
             if any(start < iso(event["end"]) and end > iso(event["start"]) for event in events):
                 has_conflicts = True
                 if block["status"] == "accepted":
@@ -1233,7 +2101,7 @@ def replan_calendar_conflicts(start_day=None):
 def planner_tasks():
     con = db()
     try:
-        return [dict(row) for row in con.execute(
+        return [_decoded_task(row) for row in con.execute(
             "select * from tasks where status='open' order by deadline,priority desc,title")]
     finally:
         con.close()
@@ -1241,34 +2109,55 @@ def planner_tasks():
 
 def planner_health(blocks, tasks, events, settings):
     warnings = []
-    active = [block for block in blocks if block["status"] in ("proposed", "accepted")]
+    warning_details = {}
     counted = [block for block in blocks if block["status"] in ("proposed", "accepted", "done")]
     deep_work = {}
     exercise_days = set()
-    scheduled_sources = {block["source_ref"] for block in active}
     task_by_id = {task["id"]: task for task in tasks}
+    planned_main, active_main, planned_prep = {}, {}, {}
     calendar_conflicts = 0
     deadline_violations = 0
     for block in counted:
         start, end = iso(block["start"]), iso(block["end"])
+        block_type = block.get("block_type") or "main"
+        task_id = block.get("task_id") or block["source_ref"]
+        if block_type == "prep":
+            planned_prep[task_id] = planned_prep.get(task_id, 0) + int(
+                (end - start).total_seconds() // 60)
+        else:
+            planned_main[task_id] = planned_main.get(task_id, 0) + int(
+                (end - start).total_seconds() // 60)
+            if block["status"] in ("proposed", "accepted"):
+                active_main[task_id] = active_main.get(task_id, 0) + int(
+                    (end - start).total_seconds() // 60)
         if block["category"] in ("study", "work"):
             deep_work[block["day"]] = deep_work.get(block["day"], 0) + int(
                 (end - start).total_seconds() // 60)
-        if block["category"] == "exercise":
+        if block["category"] == "exercise" and block_type != "prep":
             exercise_days.add(block["day"])
         if block["status"] not in ("proposed", "accepted"):
             continue
-        if any(start < iso(event["end"]) and end > iso(event["start"]) for event in events):
+        reserved_start = iso(block.get("reserved_start") or block["start"])
+        reserved_end = iso(block.get("reserved_end") or block["end"])
+        if any(reserved_start < iso(event["end"]) and reserved_end > iso(event["start"])
+               for event in events):
             calendar_conflicts += 1
             warnings.append(f"Calendar conflict: {block['title']} on {block['day']}.")
-        task = task_by_id.get(block["source_ref"])
+        task = task_by_id.get(task_id)
         if task and task.get("deadline"):
-            cutoff = dt.datetime.combine(
-                dt.date.fromisoformat(task["deadline"]), dt.time.min, end.tzinfo
-            ) - dt.timedelta(hours=int(settings.get("deadline_buffer_hours", 12)))
-            if end > cutoff:
+            cutoff = deadline_cutoff(
+                task["deadline"], int(settings.get("deadline_buffer_hours", 12)), end.tzinfo)
+            if reserved_end > cutoff:
                 deadline_violations += 1
                 warnings.append(f"Deadline buffer violated by {block['title']} on {block['day']}.")
+            if (task.get("scheduling_mode") == "beforehand"
+                    and reserved_end > cutoff - dt.timedelta(days=int(task.get("min_lead_days", 2)))):
+                warnings.append(f"Advance scheduling lead violated by {block['title']} on {block['day']}.")
+        if task and task.get("scheduling_mode") == "on_the_dot" and start != iso(task["fixed_start"]):
+            warnings.append(f"Fixed-time violation: {block['title']} was shifted from its requested start.")
+        if (task and task.get("scheduling_mode") == "prep_and_fixed"
+                and block_type == "main" and start != iso(task["fixed_start"])):
+            warnings.append(f"Fixed-time violation: {block['title']} was shifted from its requested start.")
     cap = int(float(settings.get("max_deep_work_hours_per_day", 4)) * 60)
     for work_day, minutes in deep_work.items():
         if minutes > cap:
@@ -1276,11 +2165,45 @@ def planner_health(blocks, tasks, events, settings):
     target = int(settings.get("exercise_sessions_per_week", 3))
     if len(exercise_days) < target:
         warnings.append(f"Exercise target shortfall: {len(exercise_days)} of {target} sessions planned.")
-    unscheduled = [task for task in tasks if task["id"] not in scheduled_sources]
+    unscheduled = []
+    for task in tasks:
+        fully_planned = planned_main.get(task["id"], 0) >= int(task["duration_mins"])
+        prep_planned = (
+            task.get("scheduling_mode") != "prep_and_fixed"
+            or planned_prep.get(task["id"], 0) >= int(task.get("prep_minutes", 0)))
+        if not fully_planned or not prep_planned or active_main.get(task["id"], 0) == 0:
+            unscheduled.append(task)
     if unscheduled:
-        warnings.append(f"{len(unscheduled)} open task(s) have no active plan block.")
+        no_active = sum(active_main.get(task["id"], 0) == 0 for task in unscheduled)
+        message = (
+            f"{no_active} open task(s) have no active plan block." if no_active == len(unscheduled)
+            else f"{len(unscheduled)} open task(s) are missing active plan time.")
+        warnings.append(message)
+        task_details = []
+        for task in unscheduled:
+            deadline = f", deadline {task['deadline']}" if task.get("deadline") else ", no deadline set"
+            mode = task.get("scheduling_mode", "asap")
+            planned = planned_main.get(task["id"], 0)
+            reason = (
+                "A fixed appointment or its buffer may conflict with sleep, events, or another block."
+                if mode == "on_the_dot" else
+                "Both advance preparation and the fixed main block need valid free time."
+                if mode == "prep_and_fixed" else
+                "Prerequisite tasks must be planned and completed before this task can start."
+                if task.get("depends_on") else
+                f"Advance target is {task.get('min_lead_days', 2)} day(s) before the deadline."
+                if mode == "beforehand" else
+                "Review its time window, buffers, day restrictions, dependencies, and daily cap.")
+            task_details.append(
+                f"{task['title']} ({task['category']}, {task['duration_mins']} min; "
+                f"{planned}/{task['duration_mins']} min planned; mode {mode}{deadline}). {reason}")
+        warning_details[message] = (
+            "Needs scheduling: " + "; ".join(task_details) + " "
+            "They may not fit the free time left after sleep, calendar events, the daily deep-work cap, "
+            "and any deadline buffer. Review the task details or planner limits, then generate the plan again.")
     return {
         "warnings": warnings,
+        "warning_details": warning_details,
         "deep_work_minutes": deep_work,
         "deep_work_cap_minutes": cap,
         "exercise_sessions": len(exercise_days),
@@ -1288,6 +2211,8 @@ def planner_health(blocks, tasks, events, settings):
         "calendar_conflicts": calendar_conflicts,
         "deadline_buffer_violations": deadline_violations,
         "unscheduled_tasks": len(unscheduled),
+        "planned_main_minutes": planned_main,
+        "planned_prep_minutes": planned_prep,
     }
 
 
@@ -1364,27 +2289,77 @@ def build_brief(day=None, use_ai=False, use_ai_extract=False):
         for row in con.execute("select * from reminder_states")
     }
     reminders = []
+    verification_by_mail = {}
     ai_extraction_enabled = config().get("life_admin_use_ai") is True
     for row in mails:
         a = mail_analysis(row)
         reminder_category = life_admin_category(row)
         source_hash = hashlib.sha256((row["subject"] + "\0" + row["body"]).encode()).hexdigest()
+        stored_check = con.execute(
+            "select * from mail_checks where mail_id=?", (row["id"],)).fetchone()
+        if not stored_check or stored_check["source_hash"] != source_hash:
+            classification, check_reason = code_mail_classification(a, reminder_category)
+            save_mail_check(con, row["id"], source_hash, "code", classification, check_reason)
+            verification = {
+                "source_hash": source_hash, "method": "code",
+                "classification": classification, "reason": check_reason,
+            }
+        else:
+            verification = dict(stored_check)
+            if (verification["method"] == "ai" and not ai_extraction_enabled
+                    and not verification.get("user_requested", 0)):
+                classification, check_reason = code_mail_classification(a, reminder_category)
+                save_mail_check(
+                    con, row["id"], source_hash, "code", classification, check_reason)
+                verification = {
+                    "source_hash": source_hash, "method": "code",
+                    "classification": classification, "reason": check_reason,
+                }
+        verification["status"] = verification_label(
+            verification["method"], verification["classification"])
+        verification_by_mail[row["id"]] = verification
         stored_extraction = con.execute(
             "select * from reminder_extractions where mail_id=?", (row["id"],)).fetchone()
         extracted = None
-        if stored_extraction and stored_extraction["source_hash"] == source_hash and ai_extraction_enabled:
+        review_entry = None
+        if (stored_extraction and stored_extraction["source_hash"] == source_hash
+                and (ai_extraction_enabled or verification["method"] == "ai")):
             extracted = dict(stored_extraction)
-            if extracted["category"] != "none":
+            if extracted["category"] not in ("none", "ambiguous"):
                 extracted["due_date"] = dt.date.fromisoformat(extracted["due_date"])
+            if verification["method"] != "ai":
+                classification = (
+                    "ambiguous" if extracted["category"] == "ambiguous"
+                    else "ignored" if extracted["category"] == "none"
+                    else "clear")
+                save_mail_check(
+                    con, row["id"], source_hash, "ai", classification,
+                    extracted.get("reason", ""))
+                verification = {
+                    "source_hash": source_hash, "method": "ai",
+                    "classification": classification, "reason": extracted.get("reason", ""),
+                    "status": verification_label("ai", classification),
+                }
+                verification_by_mail[row["id"]] = verification
         elif stored_extraction:
             with con:
                 con.execute("delete from reminder_extractions where mail_id=?", (row["id"],))
-        if a["uncertain"]:
-            review_needed.append({
+        if a["uncertain"] or (reminder_category and len(a["possible_dates"]) > 1):
+            reason = (
+                "Action keywords were found, but rule-based date parsing could not confirm a supported date."
+                if a["uncertain"] else "The message contains multiple possible dates; the correct date needs confirmation."
+            )
+            if not ai_extraction_enabled:
+                reason += " AI extraction is disabled; review the source manually."
+            elif not os.environ.get("OPENAI_API_KEY"):
+                reason += " AI could not run because no API key is configured; review the source manually."
+            elif not use_ai_extract and not extracted:
+                reason += " No AI check has been run yet."
+            review_entry = {
                 "mail_id": row["id"], "title": row["subject"], "source": row["source"],
                 "sender": row["sender"], "body": row["body"],
-                "reason": "Action keywords found, but no supported date was recognized.",
-            })
+                "reason": reason,
+            }
         extraction_warning = ""
         if ((use_ai or use_ai_extract) and ai_extraction_enabled
                 and os.environ.get("OPENAI_API_KEY")
@@ -1394,23 +2369,56 @@ def build_brief(day=None, use_ai=False, use_ai_extract=False):
                 fresh_extraction = extract_admin_with_ai(row, a)
                 if fresh_extraction is not None:
                     extracted = fresh_extraction
+                    classification = (
+                        "ambiguous" if extracted["category"] == "ambiguous"
+                        else "ignored" if extracted["category"] == "none"
+                        else "clear")
                     with con:
-                        con.execute(
-                            "insert or replace into reminder_extractions values(?,?,?,?,?,?,?,?,?)",
-                            (row["id"], source_hash, extracted["category"],
-                             extracted.get("title", ""), extracted.get("due_date").isoformat()
-                             if extracted.get("due_date") else None, extracted.get("amount", ""),
-                             extracted.get("confidence"), extracted.get("evidence_quote", ""),
-                             now().isoformat()))
+                        save_admin_extraction(con, row["id"], source_hash, extracted)
+                        save_mail_check(
+                            con, row["id"], source_hash, "ai", classification,
+                            extracted.get("reason", ""))
+                    verification = {
+                        "source_hash": source_hash, "method": "ai",
+                        "classification": classification, "reason": extracted.get("reason", ""),
+                        "status": verification_label("ai", classification),
+                    }
+                    verification_by_mail[row["id"]] = verification
             except (OSError, ValueError, KeyError, TypeError, urllib.error.HTTPError):
                 extraction_warning = "AI date check unavailable; verify the source."
         if extracted and extracted["category"] == "none":
             continue
+        if extracted and extracted["category"] == "ambiguous":
+            if review_entry is None:
+                review_entry = {
+                    "mail_id": row["id"], "title": row["subject"], "source": row["source"],
+                    "sender": row["sender"], "body": row["body"],
+                }
+            review_entry["reason"] = "AI also found this notice ambiguous: " + extracted.get(
+                "reason", "it could not confirm a supported category or date.")
+            review_needed.append(review_entry)
+            continue
+        if extracted:
+            review_entry = None
+        elif review_entry and extraction_warning:
+            review_entry["reason"] = (
+                "The AI check failed or returned invalid data, so it could not resolve the notice. "
+                "Review the source and try again.")
+        elif extraction_warning:
+            review_entry = {
+                "mail_id": row["id"], "title": row["subject"], "source": row["source"],
+                "sender": row["sender"], "body": row["body"],
+                "reason": (
+                    "The AI check failed or returned invalid data, so it could not resolve the notice. "
+                    "Review the source and try again."),
+            }
+        if review_entry:
+            review_needed.append(review_entry)
 
         for date in a["dates"]:
             if day <= date <= day + dt.timedelta(days=7):
                 due.append({"date":date.isoformat(), "title":row["subject"], "source":row["source"], "mail_id":row["id"], "category":a["category"]})
-        if not reminder_category:
+        if not reminder_category and not extracted:
             continue
         selected_dates = [extracted["due_date"]] if extracted else a["dates"]
         selected_category = extracted["category"] if extracted else reminder_category
@@ -1454,12 +2462,49 @@ def build_brief(day=None, use_ai=False, use_ai_extract=False):
                 "status": status,
                 "snoozed_until": snoozed_until,
                 "extraction_warning": extraction_warning,
+                "verification_status": verification["status"],
+                "verification_reason": verification.get("reason", ""),
                 "body": row["body"],
             })
     due.sort(key=lambda x:x["date"])
     reminders.sort(key=lambda item: (
         item["status"] != "open",
         item["date"],
+        item["title"].lower(),
+    ))
+    reminders_by_mail = {}
+    for reminder in reminders:
+        reminders_by_mail.setdefault(reminder["mail_id"], []).append(reminder)
+    review_by_mail = {item["mail_id"]: item for item in review_needed}
+    admin_entries = []
+    for row in mails:
+        verification = verification_by_mail[row["id"]]
+        extraction = con.execute(
+            "select category,due_date,reason from reminder_extractions "
+            "where mail_id=? and source_hash=?",
+            (row["id"], verification["source_hash"])).fetchone()
+        category = (
+            extraction["category"] if extraction and extraction["category"] not in ("none", "ambiguous")
+            else life_admin_category(row))
+        review_entry = review_by_mail.get(row["id"])
+        admin_entries.append({
+            "mail_id": row["id"],
+            "title": row["subject"] or "Untitled email",
+            "sender": row["sender"],
+            "source": row["source"],
+            "body": row["body"],
+            "category": category or "other",
+            "classification": verification["classification"],
+            "method": verification["method"],
+            "verification_status": verification["status"],
+            "reason": (
+                review_entry.get("reason", "") if review_entry
+                else verification.get("reason", "")),
+            "date": extraction["due_date"] if extraction and extraction["due_date"] else "",
+            "reminders": reminders_by_mail.get(row["id"], []),
+        })
+    admin_entries.sort(key=lambda item: (
+        item["classification"] != "ambiguous",
         item["title"].lower(),
     ))
     today_events = [e for e in events if iso(e["start"]).date() == day]
@@ -1474,7 +2519,7 @@ def build_brief(day=None, use_ai=False, use_ai_extract=False):
             "select * from plan_blocks where day=? and status in ('proposed','accepted') order by start",
             (day.isoformat(),))
     ]
-    brief = {"day":day.isoformat(),"events":today_events,"due":due,"news":news,"learning":papers[:3],"clashes":clashes,"reminders":reminders,"review_needed":review_needed,"plan_today":plan_today,"counts":{"mail":len(mails),"calendar":len(events)}}
+    brief = {"day":day.isoformat(),"events":today_events,"due":due,"news":news,"learning":papers[:3],"clashes":clashes,"reminders":reminders,"review_needed":review_needed,"admin_entries":admin_entries,"plan_today":plan_today,"counts":{"mail":len(mails),"calendar":len(events)}}
     evidence = {"events": today_events, "due": due, "reminders": reminders, "plan_today": plan_today, "learning": papers[:3]}
     brief["evidence_hash"] = hashlib.sha256(json.dumps(evidence, sort_keys=True).encode()).hexdigest()
     local_priority = local_admin_recommendation(brief)
@@ -1702,7 +2747,8 @@ STYLE = """
 .page-banner{display:flex;justify-content:space-between;gap:20px;align-items:center;padding:24px 27px;margin-bottom:18px;border:1px solid #dfe6f5;border-radius:17px;background:linear-gradient(115deg,#eef2ff,#f9fbff 68%)}.page-banner strong{display:block;font-size:24px;line-height:1.15;letter-spacing:-.04em}.page-banner p{margin:7px 0 0;color:#68778b;font-size:12px;max-width:540px}.page-banner .banner-mark{font-size:38px;line-height:1;color:#b6c3f7}.page-layout{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(280px,.85fr);gap:17px;align-items:start}.page-layout>.card{min-height:240px}.page-stack{display:grid;gap:17px}.overview-links{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}.workspace-link{display:block;background:#fff;border:1px solid var(--line);border-radius:15px;padding:19px 20px;box-shadow:var(--shadow);transition:transform .18s,box-shadow .18s}.workspace-link:hover{text-decoration:none;transform:translateY(-2px);box-shadow:0 12px 26px #1a2c4a12}.workspace-link .link-icon{display:grid;place-items:center;width:34px;height:34px;background:#eef1ff;color:#5267d9;border-radius:10px;margin-bottom:17px;font-size:17px}.workspace-link strong{display:block;font-size:13px;color:#243854}.workspace-link small{display:block;color:#8d9aac;font-size:11px;margin-top:5px}.workspace-link .arrow{float:right;color:#8c9bd6}.page-note{padding:15px 17px;background:#f7f9fd;border:1px solid #e9eef6;border-radius:11px;font-size:11px;color:#67778d;line-height:1.65}.page-note strong{color:#354661}.section-label{font-size:11px;letter-spacing:.13em;text-transform:uppercase;color:#8592a6;font-weight:800;margin:29px 0 12px}.mini-stat{display:flex;justify-content:space-between;gap:15px;padding:11px 0;border-bottom:1px solid #eef1f6;font-size:12px}.mini-stat:last-child{border:0}.mini-stat span{color:#8794a5}.mini-stat strong{text-align:right;color:#263b5a;font-weight:700}.side-action{display:inline-flex;margin-top:14px;color:#4258e8;font-size:11px;font-weight:750}.side-action:hover{text-decoration:underline}.page-layout .simple-row{padding:15px 0}.page-layout .event-row{min-height:72px}@media(max-width:900px){.page-layout{grid-template-columns:1fr}.overview-links{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:600px){.overview-links{grid-template-columns:1fr 1fr;gap:9px}.workspace-link{padding:14px}.workspace-link .link-icon{margin-bottom:10px}.page-banner{padding:20px}.page-banner strong{font-size:21px}.page-banner .banner-mark{font-size:28px}}@media(max-width:440px){.overview-links{grid-template-columns:1fr}.page-banner .banner-mark{display:none}}
 .tarot-section{margin-top:24px}.tarot-heading{display:flex;justify-content:space-between;align-items:end;gap:16px;margin:0 1px 13px}.tarot-heading h2{margin:4px 0 0;font-size:18px;letter-spacing:-.03em}.tarot-heading .eyebrow{color:#8c67ae}.tarot-heading small{font-size:11px;color:#8f95a6}.tarot-stage{position:relative;overflow:hidden;display:grid;grid-template-columns:minmax(0,1fr) 240px;align-items:center;gap:28px;min-height:315px;padding:32px 38px;background:radial-gradient(circle at 73% 45%,#765a9b55 0,transparent 28%),radial-gradient(circle at 8% 100%,#b186ba22 0,transparent 34%),linear-gradient(130deg,#201b38,#302442 66%,#1e1b33);border:1px solid #574b6b;border-radius:21px;box-shadow:0 18px 45px #231b3b22;color:#f6eddb}.tarot-stage:before{content:'✦  ·  ✧     ✦       ·    ✧';position:absolute;top:22px;right:32px;color:#d9bf8b66;letter-spacing:15px;font-size:13px;pointer-events:none}.tarot-copy,.tarot-form,.tarot-reading{position:relative;z-index:1}.tarot-kicker{display:block;color:#d3b889;font-size:10px;font-weight:800;letter-spacing:.22em;text-transform:uppercase}.tarot-copy h3{font:500 clamp(26px,3vw,38px)/1.15 Georgia,serif;letter-spacing:-.03em;margin:17px 0 13px;color:#fff8e9}.tarot-copy p{max-width:450px;font-size:13px;line-height:1.75;color:#d5c9dc;margin:0 0 20px}.tarot-meta{display:flex;align-items:center;gap:9px;color:#c5b2ce;font-size:11px}.tarot-meta:before{content:'✦';color:#d8bd80}.tarot-form{text-align:center;justify-self:center}.tarot-card{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;width:178px;height:252px;padding:15px;border:1px solid #dbc594;border-radius:12px;background:linear-gradient(145deg,#28233d,#433453 60%,#252039);color:#edd8a3;box-shadow:0 15px 34px #0f102250,0 0 0 5px #d4b77d18;isolation:isolate}.tarot-card:before{content:'';position:absolute;inset:8px;border:1px solid #d6b8798a;border-radius:7px;pointer-events:none}.tarot-card:after{content:'✦';position:absolute;top:17px;left:19px;color:#e4ce9b;font-size:11px}.tarot-back{cursor:pointer;transform:rotate(-6deg);transition:transform .3s,box-shadow .3s}.tarot-back:hover{transform:rotate(0) translateY(-9px);box-shadow:0 23px 42px #0f102270,0 0 0 5px #d4b77d28}.tarot-back:focus-visible{outline:3px solid #f1d591;outline-offset:5px}.tarot-back .tarot-seal{width:95px;height:95px;display:grid;place-items:center;border:1px solid #cbb080;border-radius:50%;font-size:50px;box-shadow:0 0 0 8px #bca06d16,0 0 0 18px #bca06d0b}.tarot-back small{position:absolute;bottom:21px;color:#d6c096;font-size:10px;letter-spacing:.18em}.tarot-form-caption{display:block;margin-top:17px;color:#e5d4ba;font-size:12px;font-weight:700}.tarot-reading-card{grid-template-columns:205px minmax(0,1fr);gap:32px}.tarot-front{justify-self:center;animation:tarot-reveal .65s ease-out both}.tarot-front .tarot-number{position:absolute;top:23px;font:13px Georgia,serif;letter-spacing:.18em}.tarot-front .tarot-symbol{font-size:64px;line-height:1;text-shadow:0 0 30px #eacb8a88}.tarot-front .tarot-card-name{position:absolute;bottom:31px;font:16px Georgia,serif;text-align:center;color:#fff3dc}.tarot-front .tarot-card-zh{position:absolute;bottom:16px;font-size:10px;color:#d6bd91;letter-spacing:.1em}.tarot-reading{min-width:0}.tarot-reading h3{margin:9px 0 8px;color:#fff7e9;font:500 25px Georgia,serif}.tarot-reading .tarot-overview{font-size:13px;line-height:1.7;color:#eadfeb;margin:0 0 14px}.tarot-reading-grid{display:grid;grid-template-columns:1fr 1fr;gap:9px}.tarot-reading-grid div{padding:12px 13px;background:#ffffff0d;border:1px solid #ffffff16;border-radius:10px}.tarot-reading-grid strong{display:block;color:#e5c989;font-size:10px;letter-spacing:.09em;margin-bottom:5px}.tarot-reading-grid p{margin:0;color:#e0d5e5;font-size:11px;line-height:1.6}.tarot-disclaimer{margin:10px 2px 0;color:#8d879a;font-size:10px}.tarot-setup{color:#d7c4d9;font-size:11px;margin-top:11px}.tarot-form.is-loading .tarot-back{pointer-events:none;opacity:.65;animation:tarot-pulse 1s ease-in-out infinite alternate}@keyframes tarot-reveal{from{opacity:0;transform:rotateY(-82deg) translateY(10px)}to{opacity:1;transform:rotateY(0) translateY(0)}}@keyframes tarot-pulse{to{box-shadow:0 0 0 9px #d4b77d30,0 15px 34px #0f102250}}@media(max-width:900px){.tarot-stage{grid-template-columns:1fr 200px}.tarot-reading-card{grid-template-columns:185px 1fr}}@media(max-width:650px){.tarot-stage,.tarot-reading-card{grid-template-columns:1fr;padding:27px;gap:26px}.tarot-form,.tarot-front{justify-self:center}.tarot-copy{text-align:center}.tarot-copy p{margin-left:auto;margin-right:auto}.tarot-meta{justify-content:center}.tarot-reading-grid{grid-template-columns:1fr 1fr}}@media(max-width:420px){.tarot-reading-grid{grid-template-columns:1fr}.tarot-heading{align-items:start;flex-direction:column;gap:3px}}
 .notice.error{color:#9b3d53;background:#fff0f2;border-color:#f5ced8}
-.admin-form{display:grid;gap:10px}.admin-form label{font-size:11px;color:#596a81;font-weight:700}.admin-form input,.admin-form select{width:100%;min-height:38px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink)}.admin-form .field-row{display:grid;grid-template-columns:1fr 1fr;gap:9px}.admin-form .check-row{display:flex;align-items:center;gap:8px}.admin-form .check-row input{width:auto;min-height:auto}.admin-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.admin-actions button{background:#f4f6fb;border:1px solid #e7ebf2;border-radius:7px;color:#53627a;padding:5px 8px;font-size:10px;font-weight:700}.admin-actions button:hover{background:#e8edff;color:#4258e8}.admin-badge{display:inline-block;border-radius:20px;padding:3px 7px;background:#eef1ff;color:#5063ca;font-size:9px;font-weight:800;text-transform:uppercase;letter-spacing:.04em}.admin-badge.overdue,.admin-badge.due_soon{background:#fff0e8;color:#ad5630}.admin-badge.done{background:#e7f8ef;color:#27845e}.admin-badge.snoozed{background:#f2effa;color:#7157a3}.admin-details{margin-top:8px;border-top:1px solid #eef1f6;padding-top:7px}.admin-details summary{font-size:10px}.admin-details pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;color:#66758a;font-family:inherit;font-size:11px;line-height:1.55;margin:8px 0 0}.planner-block{padding:12px 0;border-bottom:1px solid #eef1f6}.planner-block:last-child{border-bottom:0}.planner-block-head{display:flex;justify-content:space-between;gap:12px}.planner-block time{font-size:11px;font-weight:750;color:#51627a;white-space:nowrap}.planner-block small{display:block;color:#8794a5;font-size:10px;margin-top:4px}.health-list{margin:0;padding-left:17px;color:#8e5c27;font-size:11px}.admin-subheading{font-size:12px;font-weight:750;margin:18px 0 9px}.upload-hint{margin:0;color:#8b98a9;font-size:10px}
+.verification-tag{display:inline-block;margin-left:4px;padding:3px 7px;border:1px solid #d5dced;border-radius:20px;background:#f4f6fb;color:#45556e;font-size:9px;font-weight:750;letter-spacing:.01em;text-transform:none}.verification-reason{color:#8f5a2a}.ambiguous-warning{margin:0 0 12px;padding:11px 13px;border:1px solid #efc98f;border-radius:10px;background:#fff7e8;color:#82551d;font-size:11px}.ambiguous-warning strong{margin-right:4px}.recheck-actions{margin:0 0 12px}
+.admin-form{display:grid;gap:10px}.admin-form label{font-size:11px;color:#596a81;font-weight:700}.admin-form input,.admin-form select{width:100%;min-height:38px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink)}.admin-form .field-row{display:grid;grid-template-columns:1fr 1fr;gap:9px}.admin-form .check-row{display:flex;align-items:center;gap:8px}.admin-form .check-row input{width:auto;min-height:auto}.admin-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.admin-actions button{background:#f4f6fb;border:1px solid #e7ebf2;border-radius:7px;color:#53627a;padding:5px 8px;font-size:10px;font-weight:700}.admin-actions button:hover{background:#e8edff;color:#4258e8}.admin-badge{display:inline-block;border-radius:20px;padding:3px 7px;background:#eef1ff;color:#5063ca;font-size:9px;font-weight:800;text-transform:uppercase;letter-spacing:.04em}.admin-badge.overdue,.admin-badge.due_soon{background:#fff0e8;color:#ad5630}.admin-badge.done{background:#e7f8ef;color:#27845e}.admin-badge.snoozed{background:#f2effa;color:#7157a3}.admin-details{margin-top:8px;border-top:1px solid #eef1f6;padding-top:7px}.admin-details summary,.task-edit summary{font-size:10px;color:#53627a;font-weight:750;cursor:pointer}.task-edit{margin-top:7px;padding-top:7px;border-top:1px solid #eef1f6}.task-edit summary{padding:3px 0}.planner-block{padding:12px 0;border-bottom:1px solid #eef1f6}.planner-block:last-child{border-bottom:0}.planner-block-head{display:flex;justify-content:space-between;gap:12px}.planner-block time{font-size:11px;font-weight:750;color:#51627a;white-space:nowrap}.planner-block small{display:block;color:#8794a5;font-size:10px;margin-top:4px}.planner-block .block-buffer{padding:5px 7px;border-radius:6px;background:#fff7e8;color:#82551d;font-weight:700}.health-list{margin:0;padding-left:17px;color:#8e5c27;font-size:11px}.admin-subheading{font-size:12px;font-weight:750;margin:18px 0 9px}.upload-hint{margin:0;color:#8b98a9;font-size:10px}
 .reminder-filters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) auto;gap:9px;align-items:end;margin-bottom:12px}.reminder-filters label{display:grid;gap:4px;color:#68778b;font-size:10px;font-weight:700}.reminder-filters select{width:100%;min-height:36px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink);font:inherit}.reminder-filters button{min-height:36px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:#f4f6fb;color:#53627a;font-size:10px;font-weight:700}.reminder-filters button:hover{background:#e8edff;color:#4258e8}.reminder-filter-count{grid-column:1/-1;color:#8794a5;font-size:10px}.reminder-scroll{max-height:560px;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}.reminder-scroll:focus-visible{outline:3px solid #91a6ff;outline-offset:3px;border-radius:6px}.reminder-no-match{margin:8px 0 0;color:#8b98a9;font-size:11px}@media(max-width:600px){.reminder-filters{grid-template-columns:1fr 1fr}.reminder-filters label:first-child{grid-column:1/-1}.reminder-filters button{grid-column:1/-1}.reminder-filter-count{grid-column:1/-1}}
 .hero-clock-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,330px);align-items:center;gap:28px}.hero-clock-layout .hero-content{max-width:none}.hero-clock-layout .hero-head{justify-content:flex-start}.live-clock{--clock-progress:0%;position:relative;z-index:1;overflow:hidden;min-height:218px;padding:23px 25px;border:1px solid #c4d0ff42;border-radius:18px;background:linear-gradient(145deg,#ffffff1c,#ffffff08 58%),radial-gradient(circle at 90% 8%,#88a3ff33,transparent 45%);box-shadow:inset 0 1px #ffffff27,0 18px 36px #101b3540;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}.live-clock:before{content:'';position:absolute;inset:-80px auto auto -75px;width:185px;height:185px;border-radius:50%;background:#93b6ff19;filter:blur(22px);pointer-events:none}.clock-top{display:flex;align-items:center;justify-content:space-between;gap:12px;color:#c8d3ef;font-size:10px;font-weight:800;letter-spacing:.18em}.clock-live{display:inline-flex;align-items:center;gap:7px;color:#c8f6d9;letter-spacing:.12em}.clock-live:before{content:'';width:6px;height:6px;border-radius:50%;background:#8cf3bc;box-shadow:0 0 0 4px #8cf3bc1d,0 0 12px #8cf3bc99;animation:clock-glow 2s ease-in-out infinite}.clock-face{display:flex;align-items:center;justify-content:space-between;gap:9px;margin:19px 0 10px}.clock-digits{display:flex;align-items:baseline;white-space:nowrap;color:#fff;font-size:clamp(47px,5vw,66px);font-weight:670;line-height:1;letter-spacing:-.075em;font-variant-numeric:tabular-nums}.clock-digits span[data-hour],.clock-digits span[data-minute]{display:inline-block;min-width:1.35em}.clock-colon{display:inline-block;color:#bdc9fa;animation:clock-colon 1s ease-in-out infinite}.clock-seconds{align-self:flex-end;margin:0 0 5px 9px;color:#c6d5ff;font-size:23px;font-weight:550;letter-spacing:-.04em}.clock-orbit{position:relative;flex:none;width:57px;height:57px;border-radius:50%;background:conic-gradient(#b9f6d6 var(--clock-progress),#ffffff26 0);display:grid;place-items:center;box-shadow:0 0 20px #91eabc20}.clock-orbit:before{content:'';position:absolute;inset:4px;border-radius:50%;background:#26375c}.clock-orbit:after{content:'✦';position:relative;color:#d4e5ff;font-size:19px;text-shadow:0 0 16px #c4d5ff}.clock-date{color:#d7e0f3;font-size:13px;font-weight:650;letter-spacing:.01em}.clock-zone{display:flex;align-items:center;gap:7px;margin-top:7px;color:#91a8d2;font-size:10px;letter-spacing:.07em}.clock-zone:before{content:'◷';font-size:13px}.clock-bump{animation:clock-bump .34s ease-out}.clock-script-off{display:none}@keyframes clock-bump{from{opacity:.35;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}@keyframes clock-glow{50%{opacity:.45;box-shadow:0 0 0 5px #8cf3bc12,0 0 5px #8cf3bc55}}@keyframes clock-colon{50%{opacity:.4}}@media(max-width:1100px){.hero-clock-layout{grid-template-columns:minmax(0,1fr) 285px;gap:17px}.live-clock{padding:21px}.clock-digits{font-size:49px}.clock-orbit{width:48px;height:48px}}@media(max-width:900px){.hero-clock-layout{grid-template-columns:1fr}.live-clock{order:-1;min-height:auto}.clock-face{margin:15px 0 8px}.clock-digits{font-size:clamp(51px,7vw,64px)}}@media(max-width:440px){.live-clock{padding:19px}.clock-digits{font-size:clamp(42px,12vw,52px)}.clock-seconds{font-size:18px;margin-left:6px}.clock-orbit{width:43px;height:43px}.clock-date{font-size:12px}}@media(prefers-reduced-motion:reduce){.clock-live:before,.clock-colon,.clock-bump{animation:none!important}}
 /* Tarot draw transition */
@@ -1804,6 +2850,21 @@ body{background:radial-gradient(circle at 50% -12%,#f7f0e2 0,#e7dac3 52%,#d8c8ad
 .pet-card.is-thinking .pet-illustration{animation:pet-thinking .8s ease-in-out infinite alternate}.pet-card.is-thinking .pet-scene:before,.pet-card.is-thinking .pet-scene:after{animation:pet-sparkle .8s ease-in-out infinite alternate}@keyframes pet-thinking{to{transform:translateY(-11px) rotate(-4deg)}}@keyframes pet-sparkle{to{opacity:.2;transform:scale(1.5)}}@media(prefers-reduced-motion:reduce){.pet-card.is-thinking .pet-illustration,.pet-card.is-thinking .pet-scene:before,.pet-card.is-thinking .pet-scene:after{animation:none}}
 .pet-scene{min-height:360px;background:radial-gradient(circle at 50% 44%,#fff8d9 0 12%,transparent 55%),linear-gradient(155deg,#d8e8df,#edf1dd 70%,#e2e8d6)}.pet-scene:before,.pet-scene:after{display:none}.pet-play-button{position:relative;z-index:2;display:flex;flex-direction:column;align-items:center;border:0;background:transparent;padding:0;cursor:pointer;-webkit-tap-highlight-color:transparent}.pet-play-button:focus-visible{outline:3px solid #b58b53;outline-offset:4px;border-radius:20px}.pet-illustration{width:190px;height:237px;transform-origin:50% 88%;animation:pet-idle 3.2s ease-in-out infinite;filter:drop-shadow(0 15px 9px #4b6c5532)}.pet-ear{top:12px;width:62px;height:86px;left:auto}.pet-ear.left{left:16px}.pet-ear.right{right:16px}.pet-face{inset:45px 13px 57px;border-width:7px;z-index:3}.pet-body{position:absolute;z-index:1;left:43px;top:139px;width:104px;height:94px;border:6px solid #a97954;border-radius:48% 48% 38% 38%;background:#dfb087;animation:pet-body-bob 3.2s ease-in-out infinite}.pet-belly{position:absolute;left:26px;top:26px;width:43px;height:50px;border-radius:50%;background:#f6debf99}.pet-paw{position:absolute;z-index:4;top:183px;width:37px;height:44px;border:5px solid #a97954;border-radius:48%;background:#e9be94;transform-origin:50% 90%}.pet-paw.left{left:38px;transform:rotate(16deg)}.pet-paw.right{right:38px;transform:rotate(-16deg)}.pet-tail{position:absolute;z-index:0;top:148px;right:1px;width:64px;height:65px;border:12px solid #a97954;border-left:0;border-bottom:0;border-radius:0 80% 0 0;transform-origin:10% 80%;animation:pet-tail-wag 2.1s ease-in-out infinite alternate}.pet-shadow{width:160px;height:19px;margin:0;border-radius:50%;background:#506f5b38;filter:blur(6px);animation:pet-shadow-pulse 3.2s ease-in-out infinite}.pet-eye{animation:pet-blink 5.4s infinite;transform-origin:center}.pet-cheek{animation:pet-cheek-glow 3.2s ease-in-out infinite}.pet-illustration.fox .pet-body{border-color:#9c6044;background:#cf8056}.pet-illustration.fox .pet-paw{border-color:#9c6044;background:#df9b6b}.pet-illustration.fox .pet-tail{width:80px;height:78px;right:-10px;top:150px;border:18px solid #c87c50;border-left:0;border-bottom:0}.pet-illustration.bunny .pet-body{border-color:#ad9588;background:#eee2d8}.pet-illustration.bunny .pet-paw{border-color:#ad9588;background:#f1e4d8}.pet-illustration.bunny .pet-tail{width:33px;height:33px;top:172px;right:14px;border:5px solid #ad9588;border-radius:50%;background:#f5e5da}.pet-illustration.bunny .pet-ear{top:-31px;height:126px;width:47px}.pet-illustration.bunny .pet-ear.left{left:32px}.pet-illustration.bunny .pet-ear.right{right:32px}.pet-sparkle{position:absolute;color:#b99862;pointer-events:none;animation:pet-float 3.6s ease-in-out infinite}.pet-sparkle.one{left:18%;top:17%;font-size:20px}.pet-sparkle.two{right:16%;top:27%;font-size:28px;animation-delay:-1.4s}.pet-sparkle.three{right:22%;bottom:22%;font-size:13px;animation-delay:-2.3s}.pet-scene-label{margin-top:9px}.pet-tap-hint{z-index:1;margin-top:8px;color:#64806e;font-size:10px}.pet-thought{display:none;position:absolute;z-index:5;top:17px;left:53%;padding:8px 13px;border:1px solid #d4c8ae;border-radius:16px 16px 16px 3px;background:#fffdf2;color:#657560;font:italic 13px Georgia,serif;box-shadow:0 7px 16px #465b3b20}.pet-thought span{font-size:22px;line-height:0;animation:pet-dots .8s ease-in-out infinite alternate}.pet-thought span:nth-child(2){animation-delay:.2s}.pet-thought span:nth-child(3){animation-delay:.4s}.pet-card.is-thinking .pet-thought{display:block}.pet-card.is-petted .pet-illustration,.pet-card.is-waving .pet-illustration{animation:pet-happy .48s ease-in-out 3}.pet-card.is-petted .pet-paw.left,.pet-card.is-waving .pet-paw.left{animation:pet-wave .28s ease-in-out 5 alternate}.pet-card.is-petted .pet-sparkle,.pet-card.is-waving .pet-sparkle{color:#d1848d;animation:pet-heart-burst .8s ease-out 2}.pet-card.is-thinking .pet-illustration{animation:pet-think-rock 1.1s ease-in-out infinite alternate}.pet-card.is-thinking .pet-paw.right{animation:pet-wave .7s ease-in-out infinite alternate}.pet-card.is-thinking .pet-scene-label{color:#846b55}.pet-bubble.pet:last-child{animation:pet-reply-pop .48s ease-out both}@keyframes pet-idle{50%{transform:translateY(-9px) rotate(1.5deg)}}@keyframes pet-body-bob{50%{transform:scaleY(.95)}}@keyframes pet-tail-wag{to{transform:rotate(22deg)}}@keyframes pet-shadow-pulse{50%{transform:scale(.84);opacity:.55}}@keyframes pet-blink{0%,43%,46%,75%,78%,100%{transform:scaleY(1)}44%,76%{transform:scaleY(.12)}}@keyframes pet-cheek-glow{50%{opacity:.55}}@keyframes pet-float{50%{transform:translateY(-13px) rotate(12deg);opacity:.35}}@keyframes pet-dots{to{opacity:.2;transform:translateY(-3px)}}@keyframes pet-happy{50%{transform:translateY(-20px) rotate(-5deg)}}@keyframes pet-wave{to{transform:rotate(-40deg) translateY(-17px)}}@keyframes pet-heart-burst{50%{transform:translateY(-19px) scale(1.6)}}@keyframes pet-think-rock{to{transform:rotate(6deg) translateY(-4px)}}@keyframes pet-reply-pop{from{opacity:0;transform:translateY(12px) scale(.95)}to{opacity:1;transform:translateY(0) scale(1)}}@media(max-width:760px){.pet-scene{min-height:300px}.pet-illustration{margin:0;transform:scale(.9)}.pet-shadow{margin:0}}@media(prefers-reduced-motion:reduce){.pet-illustration,.pet-body,.pet-tail,.pet-shadow,.pet-eye,.pet-cheek,.pet-sparkle,.pet-thought span,.pet-card.is-thinking .pet-illustration,.pet-card.is-thinking .pet-paw.right,.pet-card.is-petted .pet-illustration,.pet-card.is-petted .pet-paw.left,.pet-card.is-petted .pet-sparkle,.pet-card.is-waving .pet-illustration,.pet-card.is-waving .pet-paw.left,.pet-card.is-waving .pet-sparkle,.pet-bubble.pet:last-child{animation:none!important}}
 
+"""
+
+STYLE += """
+.reminder-filters label{position:relative}
+.reminder-filters select{appearance:none;min-height:40px;padding:8px 34px 8px 11px;border-color:#d8dfeb;border-radius:10px;background:linear-gradient(180deg,#fff,#f8faff);box-shadow:0 2px 5px #1a2c4a0a;color:#33445d;font-size:11px;font-weight:650;cursor:pointer;transition:border-color .18s,box-shadow .18s,background .18s}
+.reminder-filters label:after{content:"⌄";position:absolute;right:12px;bottom:8px;color:#6678c7;font-size:14px;line-height:1;pointer-events:none}
+.reminder-filters select:hover{border-color:#aebbf1;background:#f8f9ff}
+.reminder-filters select:focus-visible{outline:3px solid #c3ccff;outline-offset:2px;border-color:#6578e8;box-shadow:0 0 0 3px #4258e815}
+.reminder-filters button{border-radius:10px;background:#eef1fb;color:#5062a3;transition:background .18s,transform .18s}
+.reminder-filters button:hover{transform:translateY(-1px)}
+.health-warning{position:relative;cursor:help;text-decoration:underline dotted #9b7651;text-underline-offset:3px}
+.health-warning:focus-visible{outline:2px solid #b89057;outline-offset:2px;border-radius:4px}
+.health-tooltip{position:absolute;z-index:40;left:0;bottom:calc(100% + 10px);width:max-content;max-width:min(360px,calc(100vw - 48px));padding:11px 13px;border:1px solid #d5c7ae;border-radius:10px;background:#1f2c42;color:#f8f6ef;box-shadow:0 10px 24px #17233c35;font-size:11px;font-weight:500;line-height:1.55;text-decoration:none;white-space:normal;pointer-events:none;opacity:0;visibility:hidden;transform:translateY(4px);transition:opacity .16s ease,transform .16s ease,visibility 0s linear .16s}
+.health-tooltip:after{content:'';position:absolute;left:14px;top:100%;border:6px solid transparent;border-top-color:#1f2c42}
+.health-warning:hover .health-tooltip,.health-warning:focus .health-tooltip{opacity:1;visibility:visible;transform:none;transition-delay:1s,1s,1s}
 """
 
 
@@ -2208,23 +3269,55 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
             "Due today" if x["days_until_due"] == 0 else f"Due in {x['days_until_due']} days")
         ambiguity = f" · Date may be ambiguous ({', '.join(esc(value) for value in x['alternate_dates'])})" if x["date_ambiguous"] else ""
         status = f"<span class='admin-badge {esc(state)}'>{esc(state)}</span>"
+        verification = f"<span class='verification-tag'>{esc(x['verification_status'])}</span>"
         priority = f"<span class='admin-badge {esc(x['priority'])}'>{esc(x['priority'].replace('_', ' '))}</span>"
+        verification_reason = (
+            f"<div class='row-meta verification-reason'>{esc(x['verification_reason'])}</div>"
+            if x.get("verification_reason") else "")
         return (f"<div class='simple-row' data-reminder-row data-type='{esc(x['category'], quote=True)}' "
                 f"data-time='{time_group}' data-status='{esc(state, quote=True)}'>"
                 f"<span class='row-badge amber'>!</span><div class='row-body'>"
                 f"<div class='row-title'>{esc(x['title'])}</div><div class='row-meta'>"
                 f"<span class='admin-badge'>{esc(ADMIN_LABELS.get(x['category'], 'Reminder'))}</span> "
-                f"{priority} {status} · {esc(x['date'])} · {countdown}{amount}{ambiguity}</div>"
+                f"{priority} {status} {verification} · {esc(x['date'])} · {countdown}{amount}{ambiguity}</div>"
                 f"<div class='row-meta'>{esc(x['sender'])} · {esc(x['source'])}"
                 f"{' · ' + esc(x['extraction_warning']) if x['extraction_warning'] else ''}</div>"
+                f"{verification_reason}"
                 f"{'<blockquote>' + esc(x['evidence_quote']) + '</blockquote>' if x['evidence_quote'] else ''}"
                 f"<div class='admin-actions'>{forms}</div>{details}</div></div>")
-    reminders = rows(brief["reminders"], reminder_row)
+    def admin_entry_row(entry):
+        date_label = ""
+        time_group = "prepare"
+        if entry["date"]:
+            parsed_date = dt.date.fromisoformat(entry["date"])
+            days_until = (parsed_date - dt.date.fromisoformat(brief["day"])).days
+            time_group = "overdue" if days_until < 0 else "due_soon" if days_until <= 7 else "prepare"
+            date_label = f" · {esc(entry['date'])}"
+        category = entry["category"]
+        category_label = ADMIN_LABELS.get(category, "Other / ignored")
+        reason = f"<div class='row-meta verification-reason'>{esc(entry['reason'])}</div>" if entry["reason"] else ""
+        details = (
+            f"<details class='admin-details'><summary>Review source · {esc(entry['sender'])} · {esc(entry['source'])}</summary>"
+            f"<pre>{esc(entry['body'][:6000])}</pre></details>")
+        return (f"<div class='simple-row' data-reminder-row data-type='{esc(category, quote=True)}' "
+                f"data-time='{time_group}' data-status='open'>"
+                f"<span class='row-badge amber'>{'?' if entry['classification'] == 'ambiguous' else '✉'}</span>"
+                f"<div class='row-body'><div class='row-title'>{esc(entry['title'])}</div>"
+                f"<div class='row-meta'><span class='admin-badge'>{esc(category_label)}</span> "
+                f"<span class='verification-tag'>{esc(entry['verification_status'])}</span>{date_label}</div>"
+                f"<div class='row-meta'>{esc(entry['sender'])} · {esc(entry['source'])}</div>"
+                f"{reason}{details}</div></div>")
+    admin_rows = "".join(
+        f"<li>{reminder_row(reminder)}</li>" if entry["reminders"] else f"<li>{admin_entry_row(entry)}</li>"
+        for entry in brief.get("admin_entries", [])
+        for reminder in (entry["reminders"] or [None])
+    )
+    admin_rows = admin_rows or "<li class='empty'>No email entries to show yet.</li>"
     reminder_filters = (
         "<div class='reminder-filters' data-reminder-filters>"
         "<label>Type<select data-filter='type'><option value='all'>All types</option>"
         "<option value='bill'>Bill</option><option value='renewal'>Renewal</option>"
-        "<option value='appointment'>Appointment</option></select></label>"
+        "<option value='appointment'>Appointment</option><option value='other'>Other / ignored</option></select></label>"
         "<label>Time<select data-filter='time'><option value='all'>All times</option>"
         "<option value='overdue'>Overdue</option><option value='due_soon'>Due soon (0–7 days)</option>"
         "<option value='prepare'>Prepare (8+ days)</option></select></label>"
@@ -2235,7 +3328,7 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
         "<span class='reminder-filter-count' data-reminder-count role='status' aria-live='polite'></span></div>")
     reminder_list = (
         f"<div class='reminder-scroll' role='region' aria-label='Scrollable life admin reminders' tabindex='0'>"
-        f"<ul class='list' data-reminder-list>{reminders}</ul></div>"
+        f"<ul class='list' data-reminder-list>{admin_rows}</ul></div>"
         "<p class='reminder-no-match' data-reminder-no-match hidden>No reminders match these filters.</p>")
     clashes = rows(brief["clashes"], lambda x: f"<div class='simple-row'><span class='row-badge amber'>!</span><div class='row-body'><div class='row-title'>{esc(x)}</div><div class='row-meta'>Deadline falls on a busy day</div></div></div>")
     display_date = dt.date.fromisoformat(day).strftime("%a, %d %b %Y")
@@ -2379,26 +3472,49 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
                 f"<input type='hidden' name='page' value='/life-admin'><input type='hidden' name='id' value='{esc(block['id'], quote=True)}'>"
                 f"<button name='action' value='{action}'>{label}</button></form>"
                 for action, label in forms)
+            mode = block.get("detail_mode") or "asap"
+            block_type = block.get("block_type") or "main"
+            badges = (
+                f"<span class='admin-badge'>{esc(mode.replace('_', ' '))}</span>"
+                + (" <span class='admin-badge'>Preparation</span>" if block_type == "prep" else ""))
+            before = int(block.get("buffer_before_minutes") or 0)
+            after = int(block.get("buffer_after_minutes") or 0)
+            buffer_label = (
+                f"<small class='block-buffer'>Reserved buffer: {before}m before · {after}m after</small>"
+                if before or after else "")
             return (f"<li><div class='planner-block'><div class='planner-block-head'><div class='row-title'>"
                     f"{esc(block['title'])} <span class='admin-badge'>{esc(block['category'])}</span> "
+                    f"{badges} "
                     f"<span class='admin-badge {esc(block['status'])}'>{esc(block['status'])}</span></div>"
                     f"<time>{esc(block['day'])} · {esc(iso(block['start']).strftime('%H:%M'))}–{esc(iso(block['end']).strftime('%H:%M'))}</time></div>"
                     f"<small>{esc(block['rationale'] or 'Deterministic schedule')}</small>"
+                    f"{buffer_label}"
                     f"<div class='admin-actions'>{controls}</div></div></li>")
         plan_list = "".join(block_row(item) for item in plan) or "<li class='empty'>No plan yet. Add tasks or generate a weekly plan.</li>"
+        def duration_label(minutes):
+            hours, remaining = divmod(minutes, 60)
+            return f"{hours}h {remaining:02d}m"
         daily_health = "".join(
             f"<div class='mini-stat'><span>{(today + dt.timedelta(days=offset)).strftime('%a %d %b')}</span>"
-            f"<strong>{health['deep_work_minutes'].get((today + dt.timedelta(days=offset)).isoformat(), 0) // 60}h "
-            f"{health['deep_work_minutes'].get((today + dt.timedelta(days=offset)).isoformat(), 0) % 60:02d}m / "
-            f"{health['deep_work_cap_minutes'] // 60}h</strong></div>"
+            f"<strong>{duration_label(health['deep_work_minutes'].get((today + dt.timedelta(days=offset)).isoformat(), 0))} / "
+            f"{duration_label(health['deep_work_cap_minutes'])}</strong></div>"
             for offset in range(7))
+        def health_warning(item, index):
+            details = health.get("warning_details", {}).get(item, "")
+            if not details:
+                return f"<li>{esc(item)}</li>"
+            tooltip_id = f"health-warning-tooltip-{index}"
+            return (f"<li class='health-warning' tabindex='0' aria-describedby='{tooltip_id}'>"
+                    f"{esc(item)}<span class='health-tooltip' id='{tooltip_id}' role='tooltip'>"
+                    f"{esc(details)}</span></li>")
         health_html = (
             f"<div class='mini-stat'><span>Exercise sessions</span><strong>{health['exercise_sessions']} / {health['exercise_target']}</strong></div>"
             f"<div class='mini-stat'><span>Deadline-buffer violations</span><strong>{health['deadline_buffer_violations']}</strong></div>"
             f"<div class='mini-stat'><span>Calendar conflicts</span><strong>{health['calendar_conflicts']}</strong></div>"
             f"<div class='mini-stat'><span>Open unscheduled tasks</span><strong>{health['unscheduled_tasks']}</strong></div>"
             f"{daily_health}"
-            + (f"<ul class='health-list'>" + "".join(f"<li>{esc(item)}</li>" for item in health["warnings"]) + "</ul>"
+            + (f"<ul class='health-list'>" + "".join(
+                health_warning(item, index) for index, item in enumerate(health["warnings"])) + "</ul>"
                if health["warnings"] else "<p class='row-meta'>No detected conflicts. Proposed blocks still need your approval.</p>"))
         settings_form = (
             f"<form class='admin-form' method='post' action='/planner-settings'><input type='hidden' name='csrf' value='{CSRF}'>"
@@ -2413,32 +3529,118 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
             f"<label class='check-row'><input type='hidden' name='life_admin_use_ai' value='false'><input type='checkbox' name='life_admin_use_ai' value='true'{' checked' if settings.get('life_admin_use_ai', False) else ''}> Allow AI extraction of ambiguous notices</label>"
             "<p class='upload-hint'>When enabled, planner task details and free-time slots go to OpenAI. AI extraction is separate and sends source text only when opted in. Both can be disabled.</p>"
             "<button class='button' type='submit'>Save planner settings</button></form>")
-        task_form = (
-            "<form class='admin-form' method='post' action='/add-task'><input type='hidden' name='csrf' value='" + CSRF + "'>"
-            "<input type='hidden' name='page' value='/life-admin'><label>Task title<input name='title' maxlength='160' required></label>"
-            "<div class='field-row'><label>Category<select name='category'><option value='study'>Study</option><option value='work'>Work</option><option value='exercise'>Exercise</option></select></label>"
-            "<label>Duration (minutes)<input type='number' name='duration_mins' min='15' max='480' value='60' required></label></div>"
-            "<div class='field-row'><label>Deadline (optional)<input type='date' name='deadline'></label>"
-            "<label>Priority<input type='number' name='priority' min='1' max='5' value='3'></label></div>"
-            "<button class='button' type='submit'>Add task</button></form>")
-        open_task_rows = "".join(
-            f"<li><div class='simple-row'><span class='row-badge'>◷</span><div class='row-body'><div class='row-title'>{esc(item['title'])}</div>"
-            f"<small>{esc(item['category'])} · {item['duration_mins']} min"
-            f"{' · due ' + esc(item['deadline']) if item['deadline'] else ''} · priority {item['priority']}</small></div></div></li>"
-            for item in tasks) or "<li class='empty'>No open manual tasks.</li>"
-        extract_form = (
-            "<form method='post' action='/extract-life-admin'><input type='hidden' name='csrf' value='" + CSRF + "'>"
-            "<input type='hidden' name='page' value='/life-admin'>"
-            "<button class='button' type='submit'>Recheck ambiguous notices with AI</button></form>")
-        def review_row(x):
-            return (f"<div class='simple-row'><span class='row-badge amber'>?</span><div class='row-body'><div class='row-title'>"
-                    f"{esc(x['title'])}</div><small>{esc(x['sender'])} · {esc(x['source'])} · {esc(x['reason'])}</small>"
-                    f"<details class='admin-details'><summary>Review source</summary><pre>{esc(x['body'][:6000])}</pre></details></div></div>")
-        review_rows = rows(brief.get("review_needed", []), review_row)
+        def task_schedule_form(action, item=None):
+            item = item or {}
+            task_id = item.get("id")
+            def value(key, default=""):
+                return esc(str(item.get(key, default) if item.get(key) is not None else default), quote=True)
+            def datetime_value(key):
+                raw = item.get(key)
+                return iso(raw).strftime("%Y-%m-%dT%H:%M") if raw else ""
+            mode = item.get("scheduling_mode", "beforehand")
+            modes = "".join(
+                f"<option value='{candidate}'{' selected' if mode == candidate else ''}>"
+                f"{candidate.replace('_', ' ').title()}</option>"
+                for candidate in SCHEDULING_MODES)
+            category = item.get("category", "study")
+            categories = "".join(
+                f"<option value='{candidate}'{' selected' if category == candidate else ''}>"
+                f"{candidate.title()}</option>"
+                for candidate in ("study", "work", "exercise"))
+            day_options = "".join(
+                f"<option value='{index}'{' selected' if str(index) in item.get('allowed_days', []) else ''}>{name}</option>"
+                for index, name in enumerate(DAY_NAMES))
+            blocked_options = "".join(
+                f"<option value='{index}'{' selected' if str(index) in item.get('blocked_days', []) else ''}>{name}</option>"
+                for index, name in enumerate(DAY_NAMES))
+            dependencies = "".join(
+                f"<option value='{esc(other['id'], quote=True)}'"
+                f"{' selected' if other['id'] in item.get('depends_on', []) else ''}>"
+                f"{esc(other['title'])}</option>"
+                for other in tasks if other["id"] != task_id)
+            hidden_id = (
+                f"<input type='hidden' name='id' value='{esc(task_id, quote=True)}'>"
+                if task_id else "")
+            return (
+                f"<form class='admin-form' method='post' action='{action}'>"
+                f"<input type='hidden' name='csrf' value='{CSRF}'><input type='hidden' name='page' value='/life-admin'>{hidden_id}"
+                f"<label>Task title<input name='title' maxlength='160' required value='{value('title')}'></label>"
+                f"<div class='field-row'><label>Category<select name='category'>{categories}</select></label>"
+                f"<label>Duration (minutes)<input type='number' name='duration_mins' min='15' max='480' value='{value('duration_mins', 60)}' required></label></div>"
+                f"<div class='field-row'><label>Deadline<input type='date' name='deadline' value='{value('deadline')}'></label>"
+                f"<label>Priority<input type='number' name='priority' min='1' max='5' value='{value('priority', 3)}'></label></div>"
+                f"<label>Scheduling mode<select name='scheduling_mode'>{modes}</select></label>"
+                f"<div class='field-row'><label>Earliest start<input type='datetime-local' name='earliest_start' value='{esc(datetime_value('earliest_start'), quote=True)}'></label>"
+                f"<label>Latest start<input type='datetime-local' name='latest_start' value='{esc(datetime_value('latest_start'), quote=True)}'></label></div>"
+                f"<label>Fixed start (on-the-dot / prep-and-fixed)<input type='datetime-local' name='fixed_start' value='{esc(datetime_value('fixed_start'), quote=True)}'></label>"
+                f"<div class='field-row'><label>Minimum lead before deadline (days)<input type='number' name='min_lead_days' min='0' max='365' value='{value('min_lead_days', 2)}'></label>"
+                f"<label>Preferred time<select name='preferred_time_of_day'><option value=''>Any time</option>"
+                + "".join(
+                    f"<option value='{candidate}'{' selected' if item.get('preferred_time_of_day') == candidate else ''}>"
+                    f"{candidate.title()}</option>" for candidate in TIME_OF_DAY_WINDOWS)
+                + "</select></label></div>"
+                f"<div class='field-row'><label>Preparation (minutes)<input type='number' name='prep_minutes' min='0' max='480' value='{value('prep_minutes', 30)}'></label>"
+                f"<label>Prepare this many days before fixed start<input type='number' name='prep_days_before' min='0' max='30' value='{value('prep_days_before', 1)}'></label></div>"
+                f"<div class='field-row'><label>Buffer before (minutes)<input type='number' name='buffer_before_minutes' min='0' max='720' value='{value('buffer_before_minutes', 0)}'></label>"
+                f"<label>Buffer after (minutes)<input type='number' name='buffer_after_minutes' min='0' max='720' value='{value('buffer_after_minutes', 0)}'></label></div>"
+                f"<div class='field-row'><label>Maximum chunk (minutes)<input type='number' name='max_chunk_minutes' min='15' max='480' value='{value('max_chunk_minutes')}'></label>"
+                f"<label>Minimum chunk (minutes)<input type='number' name='min_chunk_minutes' min='15' max='480' value='{value('min_chunk_minutes')}'></label></div>"
+                "<details><summary>Day restrictions and prerequisites</summary>"
+                f"<div class='field-row'><label>Allowed weekdays (empty means any)<select name='allowed_days' multiple size='4'>{day_options}</select></label>"
+                f"<label>Blocked weekdays<select name='blocked_days' multiple size='4'>{blocked_options}</select></label></div>"
+                f"<label>Depends on<select name='depends_on' multiple size='4'>{dependencies}</select></label></details>"
+                f"<button class='button' type='submit'>{'Save task changes' if task_id else 'Add task'}</button></form>")
+        task_form = task_schedule_form("/add-task")
+        def open_task_row(item):
+            cancel_form = (
+                "<form method='post' action='/task-action'><input type='hidden' name='csrf' value='" + CSRF + "'>"
+                "<input type='hidden' name='page' value='/life-admin'>"
+                f"<input type='hidden' name='id' value='{esc(item['id'], quote=True)}'>"
+                f"<button name='action' value='cancel' aria-label='Cancel task {esc(item['title'], quote=True)}'>Cancel</button></form>")
+            mode = item.get("scheduling_mode", "asap").replace("_", " ")
+            extra = []
+            if item.get("min_lead_days"):
+                extra.append(f"{item['min_lead_days']}d advance")
+            if item.get("prep_minutes"):
+                extra.append(f"{item['prep_minutes']}m prep")
+            if item.get("buffer_before_minutes") or item.get("buffer_after_minutes"):
+                extra.append(
+                    f"buffer {item.get('buffer_before_minutes', 0)}m before / "
+                    f"{item.get('buffer_after_minutes', 0)}m after")
+            if item.get("max_chunk_minutes"):
+                extra.append(f"chunks ≤{item['max_chunk_minutes']}m")
+            schedule_meta = " · ".join([mode] + extra)
+            edit_form = (
+                f"<details class='task-edit'><summary>Edit scheduling details</summary>"
+                f"{task_schedule_form('/edit-task', item)}</details>")
+            return (f"<li><div class='simple-row'><span class='row-badge'>◷</span><div class='row-body'>"
+                    f"<div class='row-title'>{esc(item['title'])}</div>"
+                    f"<small>{esc(item['category'])} · {item['duration_mins']} min"
+                    f"{' · due ' + esc(item['deadline']) if item['deadline'] else ''} · priority {item['priority']}</small>"
+                    f"<small class='row-meta'>{esc(schedule_meta)}</small>{edit_form}"
+                    f"<div class='admin-actions'>{cancel_form}</div></div></div></li>")
+        open_task_rows = "".join(open_task_row(item) for item in tasks) or "<li class='empty'>No open manual tasks.</li>"
+        admin_entries = brief.get("admin_entries", [])
+        ambiguous_count = sum(item.get("classification") == "ambiguous" for item in admin_entries)
+        code_checked = any(item.get("method") == "code" for item in admin_entries)
+        def recheck_form(scope, label):
+            return (
+                "<form method='post' action='/recheck-mail-ai'><input type='hidden' name='csrf' value='" + CSRF + "'>"
+                f"<input type='hidden' name='page' value='/life-admin'><input type='hidden' name='scope' value='{scope}'>"
+                f"<button class='button' type='submit'>{label}</button></form>")
+        recheck_actions = ""
+        if ambiguous_count:
+            recheck_actions += recheck_form("ambiguous", "Recheck ambiguous by AI")
+        if code_checked:
+            recheck_actions += recheck_form("code", "Recheck code-checked by AI")
+        recheck_actions += recheck_form("all", "Recheck all by AI")
+        ambiguity_warning = (
+            f"<div class='ambiguous-warning' role='alert'><strong>Ambiguous emails need attention.</strong> "
+            f"{ambiguous_count} item(s) are classified as ambiguous.</div>"
+            if ambiguous_count else "")
         content = banner("Life admin, made actionable", "Review the original notice, then plan the week around sleep, events, and deadlines.", "☼")
         content += "<div class='page-layout'><div class='page-stack'>"
-        content += section("Life admin reminders", "Email subject and body only · 30-day horizon", f"{len(brief['reminders'])} items", reminder_filters + reminder_list)
-        content += section("Review needed", "Potential actions without a supported date", f"{len(brief.get('review_needed', []))} items", extract_form + f"<ul class='list'>{review_rows}</ul>")
+        content += section("Admin reminders", "Email subject and body only · verification status and actionable reminders", f"{len(admin_entries)} emails", ambiguity_warning + f"<div class='admin-actions recheck-actions'>{recheck_actions}</div>" + reminder_filters + reminder_list)
         content += section("Weekly time plan", "Proposals use the next seven days; accept before treating them as commitments.", f"{len(plan)} blocks",
                            "<div class='admin-actions'><form method='post' action='/replan'><input type='hidden' name='csrf' value='" + CSRF + "'><input type='hidden' name='page' value='/life-admin'><button class='button button-primary' type='submit'>Generate / re-plan</button></form>"
                            "<form method='post' action='/plan-accept-all'><input type='hidden' name='csrf' value='" + CSRF + "'><input type='hidden' name='page' value='/life-admin'><button class='button' type='submit'>Accept all proposals</button></form></div>"
@@ -2534,13 +3736,10 @@ def serve(port):
                     action = "snooze_3d" if action == "snooze" else action
                     set_reminder_state(form.get("id", [""])[-1], action)
                     note = "Reminder updated."
-                elif path == "/extract-life-admin":
-                    if page != "/life-admin": return self.respond(400, "Extraction belongs to Life admin")
-                    if not config().get("life_admin_use_ai"):
-                        raise ValueError("Enable AI extraction in Planner limits & AI first.")
-                    if not os.environ.get("OPENAI_API_KEY"):
-                        raise ValueError("Configure an OpenAI API key before using AI extraction.")
-                    note = "Ambiguous notices checked against their source text."
+                elif path in ("/recheck-mail-ai", "/extract-life-admin"):
+                    if page != "/life-admin": return self.respond(400, "AI email checks belong to Life admin")
+                    scope = "ambiguous" if path == "/extract-life-admin" else form.get("scope", [""])[-1]
+                    note = recheck_admin_mail_with_ai(scope)
                 elif path == "/planner-settings":
                     if page != "/life-admin": return self.respond(400, "Planner settings belong to Life admin")
                     settings = {key: values[-1] for key, values in form.items()}
@@ -2551,16 +3750,65 @@ def serve(port):
                     add_task(
                         form.get("title", [""])[-1], form.get("category", [""])[-1],
                         form.get("duration_mins", [""])[-1], form.get("deadline", [""])[-1],
-                        form.get("priority", ["3"])[-1])
+                        form.get("priority", ["3"])[-1],
+                        scheduling_mode=form.get("scheduling_mode", ["beforehand"])[-1],
+                        earliest_start=form.get("earliest_start", [""])[-1],
+                        latest_start=form.get("latest_start", [""])[-1],
+                        fixed_start=form.get("fixed_start", [""])[-1],
+                        min_lead_days=form.get("min_lead_days", ["2"])[-1],
+                        prep_minutes=form.get("prep_minutes", ["0"])[-1],
+                        prep_days_before=form.get("prep_days_before", ["1"])[-1],
+                        buffer_before_minutes=form.get("buffer_before_minutes", ["0"])[-1],
+                        buffer_after_minutes=form.get("buffer_after_minutes", ["0"])[-1],
+                        max_chunk_minutes=form.get("max_chunk_minutes", [""])[-1],
+                        min_chunk_minutes=form.get("min_chunk_minutes", [""])[-1],
+                        preferred_time_of_day=form.get("preferred_time_of_day", [""])[-1],
+                        allowed_days=form.get("allowed_days", []),
+                        blocked_days=form.get("blocked_days", []),
+                        depends_on=form.get("depends_on", []))
                     note = "Task added."
+                elif path == "/edit-task":
+                    if page != "/life-admin": return self.respond(400, "Task editing belongs to Life admin")
+                    edit_task(
+                        form.get("id", [""])[-1], form.get("title", [""])[-1],
+                        form.get("category", [""])[-1], form.get("duration_mins", [""])[-1],
+                        form.get("deadline", [""])[-1], form.get("priority", ["3"])[-1],
+                        scheduling_mode=form.get("scheduling_mode", ["beforehand"])[-1],
+                        earliest_start=form.get("earliest_start", [""])[-1],
+                        latest_start=form.get("latest_start", [""])[-1],
+                        fixed_start=form.get("fixed_start", [""])[-1],
+                        min_lead_days=form.get("min_lead_days", ["2"])[-1],
+                        prep_minutes=form.get("prep_minutes", ["0"])[-1],
+                        prep_days_before=form.get("prep_days_before", ["1"])[-1],
+                        buffer_before_minutes=form.get("buffer_before_minutes", ["0"])[-1],
+                        buffer_after_minutes=form.get("buffer_after_minutes", ["0"])[-1],
+                        max_chunk_minutes=form.get("max_chunk_minutes", [""])[-1],
+                        min_chunk_minutes=form.get("min_chunk_minutes", [""])[-1],
+                        preferred_time_of_day=form.get("preferred_time_of_day", [""])[-1],
+                        allowed_days=form.get("allowed_days", []),
+                        blocked_days=form.get("blocked_days", []),
+                        depends_on=form.get("depends_on", []))
+                    note = "Task and scheduling constraints updated; generate the plan again."
+                elif path == "/task-action":
+                    if page != "/life-admin": return self.respond(400, "Task actions belong to Life admin")
+                    if form.get("action", [""])[-1] != "cancel":
+                        raise ValueError("Invalid task action.")
+                    removed_blocks = cancel_task(form.get("id", [""])[-1])
+                    note = "Task cancelled."
+                    if removed_blocks:
+                        note += f" Removed {removed_blocks} active plan block(s)."
                 elif path == "/replan":
                     if page != "/life-admin": return self.respond(400, "Planning belongs to Life admin")
                     result = build_time_plan()
                     note = f"Generated {len(result['blocks'])} proposed blocks."
                     if result["warning"]:
                         note += " " + result["warning"]
+                    if result.get("ai_rationale"):
+                        note += " AI prioritization: " + result["ai_rationale"][:240]
                     if result["unplanned"]:
-                        note += " Could not schedule: " + ", ".join(item["title"] for item in result["unplanned"][:5]) + "."
+                        note += " Could not fully schedule: " + "; ".join(
+                            f"{item['title']} — {item.get('reason', 'review its constraints')}"
+                            for item in result["unplanned"][:3]) + "."
                 elif path == "/plan-action":
                     if page != "/life-admin": return self.respond(400, "Plan actions belong to Life admin")
                     action = form.get("action", [""])[-1]
@@ -2569,8 +3817,14 @@ def serve(port):
                     if action == "slipped":
                         result = build_time_plan()
                         note += f" Generated {len(result['blocks'])} replacement proposal(s)."
+                        if result["warning"]:
+                            note += " " + result["warning"]
+                        if result.get("ai_rationale"):
+                            note += " AI prioritization: " + result["ai_rationale"][:240]
                         if result["unplanned"]:
-                            note += " Could not schedule: " + ", ".join(item["title"] for item in result["unplanned"][:5]) + "."
+                            note += " Could not fully schedule: " + "; ".join(
+                                f"{item['title']} — {item.get('reason', 'review its constraints')}"
+                                for item in result["unplanned"][:3]) + "."
                 elif path == "/plan-accept-all":
                     if page != "/life-admin": return self.respond(400, "Plan actions belong to Life admin")
                     count = accept_proposed_blocks(now().date())
@@ -2596,7 +3850,7 @@ def serve(port):
             path = urllib.parse.urlsplit(self.path).path
             build_brief(
                 use_ai=path in ("/update", "/sync-calendar"),
-                use_ai_extract=path in ("/sync-qq-mail", "/sync-gmail", "/extract-life-admin")
+                use_ai_extract=path in ("/sync-qq-mail", "/sync-gmail")
             )
             self.redirect_with_notice(page, note,
                                       form.get("month", [None])[-1] if page == "/calendar" else None,
