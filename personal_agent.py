@@ -10,7 +10,6 @@ import email.utils
 import hashlib
 import html
 import imaplib
-import io
 import json
 import os
 import re
@@ -27,7 +26,6 @@ import urllib.request
 import webbrowser
 import xml.etree.ElementTree as ET
 from email import policy
-from email.parser import BytesParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -106,7 +104,6 @@ def db():
     create table if not exists events(id text primary key,title text,start text,end text,source text);
     create table if not exists calendar_syncs(month text primary key,synced_at text not null);
     create table if not exists mail(id text primary key,sender text,subject text,body text,received text,source text);
-    create table if not exists pdf_imports(mail_id text primary key,filename text not null,page_count integer not null,scan_required integer not null check(scan_required in (0,1)));
     create table if not exists stories(id text primary key,title text,url text,published text,source text,summary text,kind text);
     create table if not exists feedback(id text primary key,choice text,at text);
     create table if not exists briefs(day text primary key,body text,created text);
@@ -211,72 +208,27 @@ def google_get(path, query=None):
 
 
 def mail_body(payload):
-    if payload.get("mimeType") == "text/plain" and payload.get("body", {}).get("data"):
-        raw = payload["body"]["data"]
+    body = payload.get("body") or {}
+    if payload.get("filename") or body.get("attachmentId"):
+        return ""
+    if payload.get("mimeType") == "text/plain" and body.get("data"):
+        raw = body["data"]
         return base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)).decode(errors="replace")
     return "\n".join(filter(None, (mail_body(p) for p in payload.get("parts", []))))
 
 
 def sync_gmail():
     con = db(); nmail = 0
-    pdf_attachments = []
     ids = google_get("gmail/v1/users/me/messages", {"maxResults": 100, "q": "newer_than:30d"}).get("messages", [])
     for item in ids:
         msg = google_get(f"gmail/v1/users/me/messages/{item['id']}", {"format": "full"})
         heads = {h["name"].lower(): h["value"] for h in msg.get("payload", {}).get("headers", [])}
-        body = mail_body(msg.get("payload", {})) or msg.get("snippet", "")
+        body = mail_body(msg.get("payload", {}))
         received = dt.datetime.fromtimestamp(int(msg["internalDate"])/1000, dt.timezone.utc).isoformat()
         con.execute("insert or replace into mail values(?,?,?,?,?,?)", (item["id"], heads.get("from", ""), heads.get("subject", ""), body[:20000], received, "Gmail")); nmail += 1
-        for attachment in gmail_pdf_attachments(msg.get("payload", {})):
-            check_gmail_pdf_size(attachment["size"], attachment["filename"])
-            if attachment.get("data"):
-                raw = base64.urlsafe_b64decode(attachment["data"] + "=" * (-len(attachment["data"]) % 4))
-            else:
-                if not attachment["attachment_id"]:
-                    raise ValueError(f"Gmail returned no download data for PDF attachment {attachment['filename']!r}.")
-                details = google_get(
-                    f"gmail/v1/users/me/messages/{item['id']}/attachments/{attachment['attachment_id']}")
-                check_gmail_pdf_size(details.get("size", 0), attachment["filename"])
-                encoded = details.get("data", "")
-                raw = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
-            pdf_attachments.append((
-                raw, attachment["filename"], heads.get("from", ""), received,
-                f"gmail:{item['id']}:{attachment['attachment_id'] or attachment['filename']}",
-            ))
     con.execute("delete from mail where source='demo'")
     con.commit(); con.close()
-    for raw, filename, sender, received, source_ref in pdf_attachments:
-        import_pdf_bytes(raw, filename, "Gmail", sender, received, source_ref)
     return f"Synced {nmail} recent emails (read-only)."
-
-
-def gmail_pdf_attachments(payload):
-    if not isinstance(payload, dict):
-        return []
-    attachments = []
-    filename = payload.get("filename", "")
-    if isinstance(filename, str) and filename.lower().endswith(".pdf"):
-        body = payload.get("body", {})
-        attachments.append({
-            "filename": filename,
-            "attachment_id": body.get("attachmentId", ""),
-            "data": body.get("data", ""),
-            "size": body.get("size", 0),
-        })
-    for part in payload.get("parts", []):
-        attachments.extend(gmail_pdf_attachments(part))
-    return attachments
-
-
-def check_gmail_pdf_size(size, filename):
-    try:
-        size = int(size or 0)
-    except (TypeError, ValueError) as exc:
-        raise ValueError(f"Gmail returned an invalid size for PDF attachment {filename!r}.") from exc
-    if size < 0:
-        raise ValueError(f"Gmail returned an invalid size for PDF attachment {filename!r}.")
-    if size > 10_000_000:
-        raise ValueError(f"Gmail PDF attachment {filename!r} exceeds the 10 MB import limit.")
 
 
 def qq_connection():
@@ -300,7 +252,6 @@ def sync_qq_mail(address, authorization_code=""):
         raise ValueError("The QQ Mail authorization code should contain 16 letters or numbers.")
     since = now() - dt.timedelta(days=30)
     rows = []
-    pdf_attachments = []
     client = None
     try:
         client = imaplib.IMAP4_SSL("imap.qq.com", 993, ssl_context=ssl.create_default_context(), timeout=20)
@@ -344,14 +295,6 @@ def sync_qq_mail(address, authorization_code=""):
             mid = hashlib.sha256((address + "|" + uid.decode()).encode()).hexdigest()
             rows.append(("qq:" + mid, str(msg.get("From", ""))[:500], str(msg.get("Subject", "(No subject)"))[:1000],
                          content[:20000], received.isoformat(), "QQ Mail"))
-            for part in msg.iter_attachments():
-                filename = part.get_filename() or ""
-                if filename.lower().endswith(".pdf"):
-                    pdf_attachments.append((
-                        part.get_payload(decode=True) or b"", filename,
-                        str(msg.get("From", ""))[:500], received.isoformat(),
-                        f"qq:{mid}:{filename}",
-                    ))
     except (OSError, TimeoutError) as exc:
         raise RuntimeError("Could not reach QQ Mail. Check the network and try again.") from exc
     finally:
@@ -368,8 +311,6 @@ def sync_qq_mail(address, authorization_code=""):
             con.executemany("insert into mail values(?,?,?,?,?,?)", rows)
     finally:
         con.close()
-    for raw, filename, sender, received, source_ref in pdf_attachments:
-        import_pdf_bytes(raw, filename, "QQ Mail", sender, received, source_ref)
     DATA.mkdir(mode=0o700, exist_ok=True); DATA.chmod(0o700)
     with os.fdopen(os.open(QQ_AUTH, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as handle:
         json.dump({"email": address, "authorization_code": code}, handle)
@@ -449,72 +390,14 @@ def import_ics(path):
 def import_eml(path):
     paths = list(Path(path).glob("*.eml")) if Path(path).is_dir() else [Path(path)]
     con = db()
-    pdf_attachments = []
     for file in paths:
         msg = email.message_from_bytes(file.read_bytes(), policy=policy.default)
         body = msg.get_body(preferencelist=("plain",))
         content = body.get_content() if body else ""
         mid = msg.get("Message-ID") or hashlib.sha256(file.read_bytes()).hexdigest()
         con.execute("insert or replace into mail values(?,?,?,?,?,?)", (mid, str(msg.get("From", "")), str(msg.get("Subject", "")), content[:20000], str(msg.get("Date", now().isoformat())), "EML"))
-        for part in msg.iter_attachments():
-            filename = part.get_filename() or ""
-            if filename.lower().endswith(".pdf"):
-                pdf_attachments.append((
-                    part.get_payload(decode=True) or b"", filename,
-                    str(msg.get("From", "")), str(msg.get("Date", now().isoformat())),
-                    f"eml:{mid}:{filename}",
-                ))
     con.commit(); con.close()
-    for raw, filename, sender, received, source_ref in pdf_attachments:
-        import_pdf_bytes(raw, filename, "EML", sender, received, source_ref)
     return len(paths)
-
-
-def import_pdf_bytes(content, filename, source="PDF", sender="", received=None, source_ref=""):
-    if not filename.lower().endswith(".pdf"):
-        raise ValueError("Choose a PDF file.")
-    if not content or len(content) > 10_000_000:
-        raise ValueError("PDF files must be between 1 byte and 10 MB.")
-    try:
-        from pypdf import PdfReader
-        from pypdf.errors import PdfReadError
-    except ImportError as exc:
-        raise RuntimeError("PDF import requires pypdf. Install the project dependencies and retry.") from exc
-    try:
-        reader = PdfReader(io.BytesIO(content), strict=False)
-        if reader.is_encrypted:
-            raise ValueError("Encrypted PDFs cannot be imported.")
-        if len(reader.pages) > 100:
-            raise ValueError("PDFs are limited to 100 pages.")
-        extracted = "\n".join((page.extract_text() or "") for page in reader.pages).strip()
-    except (ValueError, OSError, PdfReadError) as exc:
-        raise ValueError(f"Could not read PDF: {exc}") from exc
-    scan_required = not extracted
-    source_label = f"[PDF imported from {source}]\n"
-    scan_label = "[scan_required: this PDF has no selectable text; manual review or OCR is required.]\n" if scan_required else ""
-    body = source_label + scan_label + ("" if scan_required else extracted[:20000])
-    digest = hashlib.sha256(content).hexdigest()
-    mail_id = "pdf:" + hashlib.sha256(f"{source_ref}\0{digest}".encode()).hexdigest()
-    con = db()
-    try:
-        with con:
-            con.execute(
-                "insert or replace into mail values(?,?,?,?,?,?)",
-                (mail_id, sender or filename[:500], filename[:1000], body,
-                 received or now().isoformat(), "PDF"))
-            con.execute(
-                "insert or replace into pdf_imports values(?,?,?,?)",
-                (mail_id, filename[:1000], len(reader.pages), int(scan_required)))
-    finally:
-        con.close()
-    return {"id": mail_id, "pages": len(reader.pages), "scan_required": scan_required, "filename": filename}
-
-
-def import_pdf(path):
-    file = Path(path)
-    if not file.is_file():
-        raise ValueError("PDF path must point to a file.")
-    return import_pdf_bytes(file.read_bytes(), file.name, source_ref=str(file.resolve()))
 
 
 def parse_notice_dates(text):
@@ -731,7 +614,7 @@ def set_reminder_state(reminder_identifier, action, day=None):
     day = day or now().date()
     con = db()
     try:
-        mails = [dict(row) for row in con.execute("select * from mail")]
+        mails = [dict(row) for row in con.execute("select * from mail where source != 'PDF'")]
         target = None
         for mail in mails:
             analysis = mail_analysis(mail)
@@ -1137,7 +1020,7 @@ def build_time_plan(day=None, use_ai=None):
             dict(row) for row in con.execute("select * from tasks where status='open'")
             if row["id"] not in done_refs
         ]
-        mails = [dict(row) for row in con.execute("select * from mail")]
+        mails = [dict(row) for row in con.execute("select * from mail where source != 'PDF'")]
         for mail in mails:
             category = life_admin_category(mail)
             analysis = mail_analysis(mail)
@@ -1408,26 +1291,6 @@ def planner_health(blocks, tasks, events, settings):
     }
 
 
-def parse_multipart_form(content_type, body):
-    envelope = BytesParser(policy=policy.default).parsebytes(
-        b"Content-Type: " + content_type.encode("ascii") + b"\r\nMIME-Version: 1.0\r\n\r\n" + body)
-    if not envelope.is_multipart():
-        raise ValueError("Expected a multipart form upload.")
-    form, upload = {}, None
-    for part in envelope.iter_parts():
-        name = part.get_param("name", header="content-disposition")
-        if not name:
-            continue
-        content = part.get_payload(decode=True) or b""
-        filename = part.get_filename()
-        if filename is not None:
-            upload = (filename, content)
-        else:
-            charset = part.get_content_charset() or "utf-8"
-            form.setdefault(name, []).append(content.decode(charset))
-    return form, upload
-
-
 def choose_stories(con, kind, limit=5):
     rows = [dict(x) for x in con.execute("select * from stories where kind=? limit 100", (kind,))]
     seen = set(); chosen = []
@@ -1489,11 +1352,7 @@ def build_brief(day=None, use_ai=False, use_ai_extract=False):
     old_row = con.execute("select body from briefs where day=?", (day.isoformat(),)).fetchone()
     old = json.loads(old_row["body"]) if old_row else {}
     events = [dict(x) for x in con.execute("select * from events")]
-    mails = [dict(x) for x in con.execute("select * from mail")]
-    pdf_imports = {
-        row["mail_id"]: dict(row)
-        for row in con.execute("select mail_id,filename,page_count,scan_required from pdf_imports")
-    }
+    mails = [dict(x) for x in con.execute("select * from mail where source != 'PDF'")]
     due = []
     review_needed = []
     horizon = config().get("life_admin_horizon_days", 30)
@@ -1520,14 +1379,6 @@ def build_brief(day=None, use_ai=False, use_ai_extract=False):
         elif stored_extraction:
             with con:
                 con.execute("delete from reminder_extractions where mail_id=?", (row["id"],))
-        pdf_info = pdf_imports.get(row["id"], {})
-        if pdf_info.get("scan_required"):
-            review_needed.append({
-                "mail_id": row["id"], "title": row["subject"], "source": row["source"],
-                "sender": row["sender"], "body": row["body"],
-                "scan_required": True,
-                "reason": "Scanned image-only PDF; manual review or OCR is required.",
-            })
         if a["uncertain"]:
             review_needed.append({
                 "mail_id": row["id"], "title": row["subject"], "source": row["source"],
@@ -1585,7 +1436,6 @@ def build_brief(day=None, use_ai=False, use_ai_extract=False):
                 "source": row["source"],
                 "sender": row["sender"],
                 "received": row["received"],
-                "scan_required": bool(pdf_info.get("scan_required", False)),
                 "mail_id": row["id"],
                 "category": selected_category,
                 "amount": extracted["amount"] if extracted else a["amount"],
@@ -2320,10 +2170,9 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
         ambiguity = f" · Date may be ambiguous ({', '.join(esc(value) for value in x['alternate_dates'])})" if x["date_ambiguous"] else ""
         status = f"<span class='admin-badge {esc(state)}'>{esc(state)}</span>"
         priority = f"<span class='admin-badge {esc(x['priority'])}'>{esc(x['priority'].replace('_', ' '))}</span>"
-        scan_flag = "<span class='admin-badge overdue'>SCAN REQUIRED</span> " if x.get("scan_required") else ""
         return (f"<div class='simple-row'><span class='row-badge amber'>!</span><div class='row-body'>"
                 f"<div class='row-title'>{esc(x['title'])}</div><div class='row-meta'>"
-                f"{scan_flag}<span class='admin-badge'>{esc(ADMIN_LABELS.get(x['category'], 'Reminder'))}</span> "
+                f"<span class='admin-badge'>{esc(ADMIN_LABELS.get(x['category'], 'Reminder'))}</span> "
                 f"{priority} {status} · {esc(x['date'])} · {countdown}{amount}{ambiguity}</div>"
                 f"<div class='row-meta'>{esc(x['sender'])} · {esc(x['source'])}"
                 f"{' · ' + esc(x['extraction_warning']) if x['extraction_warning'] else ''}</div>"
@@ -2519,25 +2368,18 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
             f"<small>{esc(item['category'])} · {item['duration_mins']} min"
             f"{' · due ' + esc(item['deadline']) if item['deadline'] else ''} · priority {item['priority']}</small></div></div></li>"
             for item in tasks) or "<li class='empty'>No open manual tasks.</li>"
-        upload_form = (
-            "<form class='admin-form' method='post' action='/import-pdf' enctype='multipart/form-data'>"
-            f"<input type='hidden' name='csrf' value='{CSRF}'><input type='hidden' name='page' value='/life-admin'>"
-            "<label>Import a notice or bill (PDF)<input type='file' name='pdf' accept='application/pdf,.pdf' required></label>"
-            "<p class='upload-hint'>Up to 10 MB and 100 pages. Scanned PDFs are saved with a manual-review warning.</p>"
-            "<button class='button' type='submit'>Import PDF</button></form>")
         extract_form = (
             "<form method='post' action='/extract-life-admin'><input type='hidden' name='csrf' value='" + CSRF + "'>"
             "<input type='hidden' name='page' value='/life-admin'>"
             "<button class='button' type='submit'>Recheck ambiguous notices with AI</button></form>")
         def review_row(x):
-            scan_badge = "<span class='admin-badge overdue'>SCAN REQUIRED</span> " if x.get("scan_required") else ""
             return (f"<div class='simple-row'><span class='row-badge amber'>?</span><div class='row-body'><div class='row-title'>"
-                    f"{scan_badge}{esc(x['title'])}</div><small>{esc(x['sender'])} · {esc(x['source'])} · {esc(x['reason'])}</small>"
+                    f"{esc(x['title'])}</div><small>{esc(x['sender'])} · {esc(x['source'])} · {esc(x['reason'])}</small>"
                     f"<details class='admin-details'><summary>Review source</summary><pre>{esc(x['body'][:6000])}</pre></details></div></div>")
         review_rows = rows(brief.get("review_needed", []), review_row)
         content = banner("Life admin, made actionable", "Review the original notice, then plan the week around sleep, events, and deadlines.", "☼")
         content += "<div class='page-layout'><div class='page-stack'>"
-        content += section("Life admin reminders", "Bills, renewals, and appointments · 30-day horizon", f"{len(brief['reminders'])} items", f"<ul class='list'>{reminders}</ul>")
+        content += section("Life admin reminders", "Email subject and body only · 30-day horizon", f"{len(brief['reminders'])} items", f"<ul class='list'>{reminders}</ul>")
         content += section("Review needed", "Potential actions without a supported date", f"{len(brief.get('review_needed', []))} items", extract_form + f"<ul class='list'>{review_rows}</ul>")
         content += section("Weekly time plan", "Proposals use the next seven days; accept before treating them as commitments.", f"{len(plan)} blocks",
                            "<div class='admin-actions'><form method='post' action='/replan'><input type='hidden' name='csrf' value='" + CSRF + "'><input type='hidden' name='page' value='/life-admin'><button class='button button-primary' type='submit'>Generate / re-plan</button></form>"
@@ -2547,7 +2389,6 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
         content += section("Constraint health", "Live checks for saved weekly blocks", "HEALTH", health_html)
         content += section("Quick add task", "Study, work, or exercise", "TASK", task_form + f"<ul class='list'>{open_task_rows}</ul>")
         content += section("Planner limits & AI", "Settings are stored locally", "SETTINGS", settings_form)
-        content += section("Import PDF", "Text extraction stays on this device", "PDF", upload_form)
         content += section("Overlapping dates", "Deadlines on calendar event days", f"{len(brief['clashes'])} overlaps", f"<ul class='list'>{clashes}</ul>")
         content += note("Human review", "Daybook only suggests reminders and schedule blocks. It does not pay bills, book appointments, send mail, or modify calendars.")
         content += "</div></div>" + qq_dialog()
@@ -2568,7 +2409,7 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
 
 
 def mail_table():
-    con = db(); rows = con.execute("select * from mail order by received desc limit 30").fetchall(); con.close()
+    con = db(); rows = con.execute("select * from mail where source != 'PDF' order by received desc limit 30").fetchall(); con.close()
     return "<ul class='list'>" + ("".join(f"<li class='simple-row'><span class='row-badge'>✉</span><span class='row-body'><span class='row-title'>{html.escape(x['subject'])}</span><small>{html.escape(x['sender'])} · {html.escape(mail_analysis(x)['category'])}</small></span></li>" for x in rows) or "<li class='empty'>No mail imported yet.</li>") + "</ul>"
 
 
@@ -2605,17 +2446,11 @@ def serve(port):
                 length = int(self.headers.get("Content-Length", "0"))
             except ValueError:
                 return self.respond(400, "Invalid content length")
-            is_upload = urllib.parse.urlsplit(self.path).path == "/import-pdf"
-            if length < 0 or length > (10_100_000 if is_upload else 10000):
+            if length < 0 or length > 10000:
                 return self.respond(413, "Too large")
             body = self.rfile.read(length)
-            content_type = self.headers.get("Content-Type", "")
-            upload = None
             try:
-                if content_type.lower().startswith("multipart/form-data"):
-                    form, upload = parse_multipart_form(content_type, body)
-                else:
-                    form = urllib.parse.parse_qs(body.decode("utf-8"))
+                form = urllib.parse.parse_qs(body.decode("utf-8"))
             except (UnicodeDecodeError, LookupError, ValueError) as exc:
                 return self.respond(400, f"Invalid form: {html.escape(str(exc))}")
             if form.get("csrf", [""])[-1] != CSRF: return self.respond(403,"Invalid request token")
@@ -2634,15 +2469,6 @@ def serve(port):
                     if replanned:
                         note += f" · Replanned after {replanned['slipped']} accepted block(s) conflicted with calendar events."
                 elif path == "/sync-gmail": note=sync_gmail()
-                elif path == "/import-pdf":
-                    if page != "/life-admin": return self.respond(400, "PDF import belongs to Life admin")
-                    if not upload:
-                        raise ValueError("Choose a PDF file.")
-                    filename, content = upload
-                    result = import_pdf_bytes(content, filename, "Upload", source_ref="upload")
-                    note = f"Imported {result['filename']} ({result['pages']} pages)."
-                    if result["scan_required"]:
-                        note += " Scanned PDF: manual review or OCR is required."
                 elif path == "/reminder-action":
                     if page != "/life-admin": return self.respond(400, "Reminder actions belong to Life admin")
                     action = form.get("action", [""])[-1]
@@ -2711,7 +2537,7 @@ def serve(port):
             path = urllib.parse.urlsplit(self.path).path
             build_brief(
                 use_ai=path in ("/update", "/sync-calendar"),
-                use_ai_extract=path in ("/sync-qq-mail", "/sync-gmail", "/import-pdf", "/extract-life-admin")
+                use_ai_extract=path in ("/sync-qq-mail", "/sync-gmail", "/extract-life-admin")
             )
             self.redirect_with_notice(page, note,
                                       form.get("month", [None])[-1] if page == "/calendar" else None,
@@ -2768,7 +2594,6 @@ def main():
     s=sub.add_parser("serve"); s.add_argument("--port",type=int,default=8765)
     p=sub.add_parser("import-ics"); p.add_argument("path")
     p=sub.add_parser("import-eml"); p.add_argument("path")
-    p=sub.add_parser("import-pdf"); p.add_argument("path")
     p=sub.add_parser("draft-email"); p.add_argument("mail_id")
     args=parser.parse_args()
     if args.command in ("serve", "daily-brief", "brief", "draft-email", "sync-apple-calendar"):
@@ -2788,13 +2613,8 @@ def main():
     elif args.command=="seed-demo": seed_demo()
     elif args.command=="import-ics": print(import_ics(args.path),"events imported")
     elif args.command=="import-eml": print(import_eml(args.path),"messages imported")
-    elif args.command=="import-pdf":
-        result = import_pdf(args.path)
-        print(f"Imported {result['filename']} ({result['pages']} pages)")
-        if result["scan_required"]:
-            print("Warning: this PDF has no selectable text; manual review or OCR is required.")
     elif args.command=="draft-email":
-        con=db(); msg=con.execute("select * from mail where id=?",(args.mail_id,)).fetchone(); con.close()
+        con=db(); msg=con.execute("select * from mail where id=? and source != 'PDF'",(args.mail_id,)).fetchone(); con.close()
         if not msg: parser.error("Mail ID not found")
         print(suggest_reply(msg["subject"],msg["body"]))
 

@@ -1,4 +1,5 @@
 import datetime as dt
+import base64
 import csv
 import html
 import io
@@ -263,7 +264,8 @@ class CoreTests(unittest.TestCase):
                 self.assertNotIn("正在洗牌", overview)
                 life_admin = agent.render(brief, page="/life-admin")
                 self.assertIn("Weekly time plan", life_admin)
-                self.assertIn("Import PDF", life_admin)
+                self.assertNotIn("Import PDF", life_admin)
+                self.assertNotIn("type='file'", life_admin)
                 self.assertIn("Planner limits & AI", life_admin)
 
     def test_month_calendar_highlights_today_and_shows_real_events(self):
@@ -455,55 +457,88 @@ class CoreTests(unittest.TestCase):
                 agent.set_reminder_state(reminder_id, "done", today)
                 self.assertEqual(next(item for item in agent.build_brief(today)["reminders"] if item["id"] == reminder_id)["status"], "done")
 
-    def test_pdf_import_records_scanned_file_and_eml_attachment_without_database_lock(self):
-        from pypdf import PdfWriter
-        pdf = io.BytesIO()
-        writer = PdfWriter()
-        writer.add_blank_page(width=72, height=72)
-        writer.write(pdf)
+    def test_eml_import_uses_message_body_without_reading_attachments(self):
         message = EmailMessage()
         message["From"] = "sender@example.org"
         message["To"] = "user@example.org"
-        message["Subject"] = "Insurance renewal"
+        message["Subject"] = "Policy update"
         message["Date"] = agent.now().strftime("%a, %d %b %Y %H:%M:%S %z")
-        message.set_content("Please review the attached renewal notice.")
-        message.add_attachment(pdf.getvalue(), maintype="application", subtype="pdf", filename="policy.pdf")
+        message.set_content("Please review the policy update.")
+        message.add_attachment(
+            "Payment due 2099-12-31", subtype="plain", filename="notice.txt")
+        message.add_attachment(
+            b"Payment due 2099-12-31", maintype="application", subtype="pdf",
+            filename="policy.pdf")
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            eml_path = root / "renewal.eml"
+            eml_path = root / "policy.eml"
             eml_path.write_bytes(message.as_bytes())
-            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"):
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"), \
+                    patch.object(agent, "CONFIG", root / "config.json"):
                 self.assertEqual(agent.import_eml(eml_path), 1)
                 con = agent.db()
-                imported = con.execute("select mail_id,filename,page_count,scan_required from pdf_imports").fetchone()
-                self.assertEqual(tuple(imported)[1:], ("policy.pdf", 1, 1))
+                imported = con.execute("select subject,body,source from mail").fetchone()
+                self.assertEqual(imported["subject"], "Policy update")
+                self.assertIn("Please review the policy update.", imported["body"])
+                self.assertNotIn("2099-12-31", imported["body"])
+                self.assertEqual(imported["source"], "EML")
+                con.execute(
+                    "insert into mail values(?,?,?,?,?,?)",
+                    ("legacy-pdf", "sender@example.org", "Invoice due",
+                     f"Payment due {(agent.now().date() + dt.timedelta(days=2)).isoformat()}",
+                     agent.now().isoformat(), "PDF"))
+                tables = {row["name"] for row in con.execute(
+                    "select name from sqlite_master where type='table'")}
+                self.assertNotIn("pdf_imports", tables)
                 con.close()
                 brief = agent.build_brief(agent.now().date())
-                self.assertTrue(any("Scanned image-only PDF" in item["reason"] for item in brief["review_needed"]))
-                markup = agent.render(brief, page="/life-admin")
-                self.assertIn("SCAN REQUIRED", markup)
-                with self.assertRaisesRegex(ValueError, "Could not read PDF"):
-                    agent.import_pdf_bytes(b"not a PDF", "broken.pdf")
+                self.assertEqual(brief["counts"]["mail"], 1)
+                self.assertFalse(any(item["mail_id"] == "legacy-pdf" for item in brief["reminders"]))
 
-    def test_gmail_pdf_attachment_recurses_and_multipart_upload_parses_csrf(self):
+    def test_gmail_sync_reads_body_text_without_downloading_attachments(self):
+        body_text = "Payment due 2099-12-31"
+        encoded_body = base64.urlsafe_b64encode(body_text.encode()).decode().rstrip("=")
+        encoded_attachment = base64.urlsafe_b64encode(
+            b"Payment due 2099-12-31").decode().rstrip("=")
         payload = {
-            "filename": "", "parts": [
-                {"filename": "notice.pdf", "body": {"attachmentId": "att-1"}},
-                {"filename": "", "parts": [{"filename": "nested.pdf", "body": {"data": "JVBERg=="}}]},
+            "mimeType": "multipart/mixed",
+            "parts": [
+                {"mimeType": "text/plain", "body": {"data": encoded_body}},
+                {"mimeType": "text/plain", "filename": "notice.txt",
+                 "body": {"data": encoded_attachment}},
+                {"mimeType": "application/pdf", "filename": "policy.pdf",
+                 "body": {"attachmentId": "attachment-1"}},
             ],
         }
-        attachments = agent.gmail_pdf_attachments(payload)
-        self.assertEqual([item["filename"] for item in attachments], ["notice.pdf", "nested.pdf"])
-        boundary = "daybook-test-boundary"
-        body = (
-            f"--{boundary}\r\nContent-Disposition: form-data; name=\"csrf\"\r\n\r\n{agent.CSRF}\r\n"
-            f"--{boundary}\r\nContent-Disposition: form-data; name=\"pdf\"; filename=\"notice.pdf\"\r\n"
-            "Content-Type: application/pdf\r\n\r\n%PDF-data\r\n"
-            f"--{boundary}--\r\n"
-        ).encode()
-        form, upload = agent.parse_multipart_form(f"multipart/form-data; boundary={boundary}", body)
-        self.assertEqual(form["csrf"], [agent.CSRF])
-        self.assertEqual(upload, ("notice.pdf", b"%PDF-data"))
+        calls = []
+
+        def fake_google_get(path, query=None):
+            calls.append((path, query))
+            if path.endswith("/messages"):
+                return {"messages": [{"id": "message-1"}]}
+            return {
+                "payload": {
+                    "headers": [
+                        {"name": "From", "value": "sender@example.org"},
+                        {"name": "Subject", "value": "Policy update"},
+                    ],
+                    **payload,
+                },
+                "internalDate": str(int(agent.now().timestamp() * 1000)),
+            }
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"), \
+                    patch.object(agent, "google_get", side_effect=fake_google_get):
+                agent.sync_gmail()
+                con = agent.db()
+                imported = con.execute("select subject,body,source from mail").fetchone()
+                self.assertEqual(imported["subject"], "Policy update")
+                self.assertEqual(imported["body"], body_text)
+                self.assertEqual(imported["source"], "Gmail")
+                con.close()
+        self.assertFalse(any("/attachments/" in path for path, _ in calls))
 
     def test_time_plan_respects_calendar_deep_work_deadline_and_exercise_constraints(self):
         with tempfile.TemporaryDirectory() as temp:

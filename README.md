@@ -53,9 +53,7 @@ For offline data, use `uv run python personal_agent.py import-ics calendar.ics` 
 
 ## Life admin and weekly planning
 
-The **Life admin** page combines local reminders with a seven-day study/work/exercise plan. Email from Gmail, QQ Mail, or EML files is checked across subject and body for bill, renewal, appointment, and deadline dates. The reminder horizon is 30 days; dates and senders are suggestions, so open the source snippet before acting. Reminder states (Done, Reopen, and Snooze) are stored in the local SQLite database. EML, Gmail, and QQ PDF attachments are also imported when they are within the PDF size/page limits.
-
-Use **Import PDF** on Life admin or `uv run python personal_agent.py import-pdf path/to/notice.pdf`. Text extraction is local. Image-only PDFs are saved and flagged for manual review/OCR rather than being treated as empty or silently discarded. PDF files are limited to 10 MB and 100 pages. The project declares `pypdf` and `tzdata` so the PDF parser and configured IANA timezone work through `uv sync`, including on Windows.
+The **Life admin** page combines local reminders with a seven-day study/work/exercise plan. Email from Gmail, QQ Mail, or EML files is checked across the subject and text body for bill, renewal, appointment, and deadline dates. Email attachments are not read or processed. The reminder horizon is 30 days; dates and senders are suggestions, so open the source snippet before acting. Reminder states (Done, Reopen, and Snooze) are stored in the local SQLite database. The project declares `tzdata` so configured IANA timezones work through `uv sync`, including on Windows.
 
 Add study, work, or exercise tasks, configure sleep hours, the daily deep-work cap, exercise target, and deadline buffer, then select **Generate / re-plan**. The planner accounts for calendar events and sleep; it places work before each deadline buffer, caps daily study/work time, and distributes exercise across the week. Proposals are persisted locally. Accept a block before treating it as committed, mark completed work Done, or mark an accepted block Slipped to trigger replanning. If constraints make a task impossible to schedule, the page reports it rather than moving work into a busy or protected interval. A calendar sync also replans when an existing block conflicts with a newly synced event.
 
@@ -83,10 +81,10 @@ It prints a draft for review; no send endpoint exists. The model is instructed n
 | --- | --- | --- |
 | Scheduled, short-first brief | Local scheduler, glance card, source-grounded AI priority, detail sections | Process must remain running; no push delivery |
 | Calendar and approval | macOS Calendar read-only sync plus ICS import; suggestions only | No confirmed calendar write flow |
-| A Inbox/deadlines | QQ Mail/Gmail/EML import, rule triage, PDF attachment extraction, ISO/slash/English/Chinese dates, OpenAI reply draft | Accuracy unmeasured; rule triage is limited |
+| A Inbox/deadlines | QQ Mail/Gmail/EML import, rule triage, ISO/slash/English/Chinese dates, OpenAI reply draft | Accuracy unmeasured; rule triage is limited |
 | B News/social digest | Configurable RSS, duplicate title suppression, recency label, useful/skip feedback | Newsletter/YouTube transcript parsing and cross-source semantic deduplication incomplete |
 | C AI learning radar | arXiv AI/CL feeds and interest-ranked reading path | Model/tool and leaderboard sources incomplete |
-| D/E Planner & life admin | Local reminders from mail/PDF with persistent actions; weekly time-block proposals, deterministic constraints, optional AI planner/extractor, slippage replanning | No push reminders; no real-notice validation; held-out evaluation still needed |
+| D/E Planner & life admin | Local email-only reminders with persistent actions; weekly time-block proposals, deterministic constraints, optional AI planner/extractor, slippage replanning | No push reminders; no real-notice validation; held-out evaluation still needed |
 
 The planner does not make calendar changes or perform external transactions. AI extraction is opt-in; planner AI can be disabled from settings.
 
