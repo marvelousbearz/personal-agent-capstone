@@ -9,24 +9,12 @@ import sys
 import time
 from pathlib import Path
 
-from .contracts import DEFAULT_INTERESTS, RefreshBatch, Source, SourceStatus
+from .config import ConfigurationError, read_sources, resolve_settings
+from .contracts import RefreshBatch, Source, SourceStatus
 
 
 def default_data_dir():
     return Path(__file__).resolve().parents[1] / "data"
-
-
-def read_sources(path=None):
-    if path:
-        payload = json.loads(Path(path).read_text(encoding="utf-8"))
-    else:
-        payload = json.loads(Path(__file__).with_name("sources.example.json").read_text(encoding="utf-8"))
-    if not isinstance(payload, list) or len(payload) > 20:
-        raise ValueError("Source configuration must be a list of at most 20 sources.")
-    sources = [Source(**row) for row in payload]
-    if len({s.id for s in sources}) != len(sources):
-        raise ValueError("Source IDs must be unique.")
-    return sources
 
 
 def stamp(value=None):
@@ -52,8 +40,8 @@ def emit(value, output=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Isolated English Discover component; no paid API calls.")
     parser.add_argument("--data-dir", type=Path, default=default_data_dir())
-    parser.add_argument("--timezone", default="Asia/Singapore")
-    parser.add_argument("--interests", default=",".join(DEFAULT_INTERESTS),
+    parser.add_argument("--timezone", help="Override the Discover profile timezone.")
+    parser.add_argument("--interests",
                         help="Comma-separated interests, for example: AI,technology,research")
     parser.add_argument("--as-of", help="Aware ISO timestamp for deterministic offline replay; not evidence of past real use.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -94,15 +82,17 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         from .service import DiscoverService
-        interests = tuple(value.strip() for value in args.interests.split(","))
-        if not 1 <= len(interests) <= 12 or any(not value or len(value) > 100 for value in interests):
-            raise ValueError("Provide one to twelve nonempty interests, each at most 100 characters.")
-        service = DiscoverService(args.data_dir, timezone=args.timezone, interests=interests)
+        settings = resolve_settings(
+            args.data_dir, timezone=args.timezone,
+            interests=args.interests.split(",") if args.interests is not None else None,
+            sources_path=getattr(args, "sources", None),
+        )
+        service = DiscoverService(args.data_dir, timezone=settings.timezone, interests=settings.interests)
         reference = stamp(args.as_of)
         if args.command == "view":
             emit(service.get_discover_view(reference))
         elif args.command == "refresh":
-            result = service.refresh_sources(read_sources(args.sources), reference, replay=bool(args.as_of))
+            result = service.refresh_sources(settings.sources, reference, replay=bool(args.as_of))
             digest = service.generate_digest(reference, trigger="manual", replay=bool(args.as_of))
             emit({"refresh": result, "digest": digest})
         elif args.command == "generate":
@@ -119,10 +109,10 @@ def main(argv=None):
             emit(result, args.output)
         elif args.command == "serve":
             from .web import DiscoverWeb, make_server
-            app = DiscoverWeb(service, read_sources(args.sources))
+            app = DiscoverWeb(service, settings.sources)
             server = make_server(app, args.port)
             print(f"Discover preview: http://127.0.0.1:{server.server_port}/discover")
-            print("The team application has not been modified. Press Ctrl+C to stop.")
+            print("This is the standalone Discover preview. Press Ctrl+C to stop.")
             try:
                 server.serve_forever()
             finally:
@@ -130,7 +120,7 @@ def main(argv=None):
         elif args.command == "daily":
             if args.as_of and not args.once:
                 raise ValueError("Replay time is allowed only with --once, never with a persistent daily runner.")
-            sources = read_sources(args.sources)
+            sources = settings.sources
             while True:
                 emit(service.tick(sources, reference if args.once else stamp(), brief_time=args.time, replay=bool(args.as_of)))
                 if args.once:
@@ -172,6 +162,9 @@ def main(argv=None):
     except KeyboardInterrupt:
         print("Discover stopped.")
         return 0
+    except ConfigurationError as exc:
+        print(f"Discover command failed (ConfigurationError): {exc}", file=sys.stderr)
+        return 1
     except (ValueError, OSError, KeyError, TypeError) as exc:
         # Avoid printing untrusted content or file contents in the generic error path.
         print(f"Discover command failed ({type(exc).__name__}). Check the documented inputs and source status.", file=sys.stderr)

@@ -10,16 +10,17 @@ Prepared December 9, 2026, Asia/Singapore, for Hoon and the team leader. All aut
 | [Failure analysis](failure_analysis.md) | Trace observed/reproduced defects to root causes, fixes and regression evidence |
 | [Contribution statement](contribution_statement.md) | Prepare Teams.pdf with honest Codex attribution and unfilled team percentages |
 | [Demo runbook](demo_runbook.md) | Rehearse the labelled replay/live path with an unused demo profile |
+| [Current integration validation](integration_validation.md) | Review the applied Discover-only host connection, fresh checks, independent findings and merge conditions |
 | [Archived independent materials review](https://github.com/marvelousbearz/personal-agent-capstone/blob/d54d26d7fbb2befef27d50a22a4609c1a2552b49/discover/docs/reviews/materials_review.md) | Read the historical disposition in its immutable source revision; the separate archive is excluded from the current development tree |
-| [Latest responsibility review](pre_pr_review.md) | Keep incomplete course requirements visible |
+| [Historical pre-PR responsibility review](pre_pr_review.md) | Preserve the earlier standalone release's evidence and incomplete course requirements |
 
 ## Evidence that may be quoted
 
-Implementation reference: `a712489df142e59c703c9b936946cd1fcdc31e38`.
+The following are **historical standalone-release results**, with implementation reference `a712489df142e59c703c9b936946cd1fcdc31e38`. They do not certify the applied integration candidate; use [integration validation](integration_validation.md) for that candidate's checks and final review.
 
-- Latest stored regression: 177/177 Discover tests, no skips.
-- Latest stored technical replay: 87/87 checks on 54 original articles.
-- Original and proposed host integration: the same three Windows failures, 18/21 passing.
+- Stored pre-PR regression: 177/177 Discover tests, no skips.
+- Stored pre-PR technical replay: 87/87 checks on 54 original articles.
+- Original and proposed in-memory host integration: the same three Windows failures, 18/21 passing.
 - Historical direct-use run at f53f52d: 21 HTTP checks, 6 evidence checks, 4 containment probes and 10 assistant-observed browser steps.
 - Actual participant observations in the reviewed evidence: zero.
 
@@ -36,7 +37,7 @@ The separately delivered presentation pack omits unconfirmed group numbers, stud
 ## Next actions
 
 1. Hoon reads the code guide and rehearses the explanation with the actual demonstration machine.
-2. The leader reviews [Draft PR #1](https://github.com/marvelousbearz/personal-agent-capstone/pull/1), coordinates integration and checks the complete team's user journey.
+2. Hoon and the leader review [Draft PR #1](https://github.com/marvelousbearz/personal-agent-capstone/pull/1), the applied Discover-only integration and its [validation record](integration_validation.md), then check the complete team's user journey on the demonstration machine. Do not reapply the patch or infer main merge from a passing local check.
 3. Hoon and a consenting participant collect genuine distinct-date observations with actual plain-model outputs, misses and categories. Use the existing [evaluation protocol](evaluation_protocol.md).
 4. Resolve approved Reddit access and the course/permission treatment of manually prepared newsletter/transcript inputs.
 5. The team fills verified IDs and contribution percentages, assembles and checks the final files, and verifies public repository/demo links.

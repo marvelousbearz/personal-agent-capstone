@@ -1,57 +1,64 @@
 # Leader handoff
 
-Hoon's [English engineering and contribution materials](submission_materials.md) supply code explanations, evidence-backed development failures, an honest contribution statement and a demo runbook. The PowerPoint, slide copy, speaker notes and presentation-only reviews are preserved in a separate local handoff for delivery to the leader. Use the engineering materials to assemble the team documents while retaining the disclosed evaluation and integration gaps.
+Hoon owns Discover, the Track 1 Module B news and social digest. Start with the [current integration validation](integration_validation.md), [component README](../README.md), and [English engineering materials](submission_materials.md). The [pre-PR responsibility audit](pre_pr_review.md) preserves the earlier standalone release and must not be read as the current integration result. Full course completion and actual human evaluation remain unestablished.
 
-Hoon owns Discover, the Track 1 Module B news and social digest. Start with the [pre-PR responsibility audit](pre_pr_review.md), [requirements coverage](requirements.md), and [component README](../README.md). The component is ready for Draft PR review; the complete capstone and human evaluation are not finished.
+Hoon's PowerPoint, slide copy, speaker notes and presentation-only reviews remain in a separate local handoff. They are not reintroduced by this integration. Existing leader-owned presentation files on main are retained unchanged.
 
-## Scope and integration boundary
+## Authorized scope and current behavior
 
-The reviewed base is `4ba4af338f0fbfec2bf5f794a2cdb7435d38bb8b`. Proposed files are confined to `discover/`; original framework, teammate code, dependencies and evaluation CSVs remain unchanged. The owned branch is `codex/discover`.
+The user authorized a separate `codex/discover-integration` branch after the leader permitted connecting the owned module while protecting other members' functions and the framework. The original host source baseline is `4ba4af338f0fbfec2bf5f794a2cdb7435d38bb8b`; subsequent upstream presentation additions do not change that host source.
 
-Run independently with `python -m discover serve`. Merging this directory alone does not connect the existing team UI. [integration.patch](../integration.patch) contains proposed shared changes and remains unapplied. The leader owns its review and application. The leader brief requires group notice before any eventual merge; a draft is not a merge, and no group message is sent automatically.
+Host changes are limited to four areas: Discover imports, the existing Discover page-content branch, early Discover GET dispatch and early Discover POST dispatch. The shared renderer signature, Overview, brief builder, scheduler, dependency files and other owners' handlers are preserved. The working tree's [integration.patch](../integration.patch) reproduces the already-applied connection. **Do not apply it a second time.** Reverse applicability can be checked without changing files:
 
-## Implemented and verified
+```text
+git apply --reverse --check discover/integration.patch
+```
 
-- RSS/RDF/Atom ingestion, explicit newsletter/transcript imports, conservative deduplication and source provenance.
-- Explainable top-five ranking, immutable daily snapshots, prior-day comparisons, Open/Useful/Skip/Undo, and isolated SQLite state.
-- Independent daily process with leases, retry, failure retention and honest empty/stale/sparse states.
-- English UI and generic/plain-model evaluation tooling that separates technical replay from human observations.
+The integrated page is `/discover` on the existing team server. Reading it uses cached Discover data. Refresh, Open, Useful, Skip and Undo stay within Discover routes and its separate SQLite state. Discover actions bypass the legacy news-feedback and shared brief-rebuild paths. The page keeps the existing team shell; it does not replace Overview's old news source or connect Discover to the shared morning scheduler.
 
-The current guarded Discover suite passes **177/177** after fixing an extreme publication timestamp that could discard a healthy feed. The preserved captured corpus passes **87/87** replay assertions. Proposed integration in memory remains **18/21**, with the same three original Windows failures below. Exact version boundaries and evidence are in the [pre-PR audit](pre_pr_review.md).
+Normal `personal_agent.py serve` startup still calls the team's key loader, and the shared renderer still reads the display-name configuration. Those original behaviors are unchanged. Discover itself makes no paid API requests. Credential-free integration checks start the actual server handler with synthetic host paths, without invoking that normal CLI startup.
 
-Earlier source checks verified BBC/Guardian, a dated TLDR issue and a NASA transcript. Both imports appear in a focused two-item view; mixed-pool ranks are 7 and 39 among 43, outside the top five. No forced placement or invented timestamp was used. [Browser evidence](backtest_validation.md) records Useful, Skip, refresh, Undo and original-article navigation. These are technical observations, not participant ratings.
+## Configure and reproduce
 
-## Review and integrate on a branch
+1. Review the actual branch diff and [validation record](integration_validation.md) against the current main revision. A conflict-free GitHub status alone does not establish working integration.
+2. In the existing approved demo environment, run `uv run python personal_agent.py serve` and open `http://127.0.0.1:8765/discover`. Use `python -m discover serve` only when the independent port-8766 preview is intended.
+3. Copy `discover/profile.example.json` to ignored `data/discover-profile.json`. Set version `1`, the intended timezone, one to twelve interests, and at most twelve permitted sources. An empty source list enables import-only operation. Full validation and precedence rules are in the [README](../README.md#discover-profile).
+4. Restart the team app and every Discover preview/daily process after editing the profile. Settings are read once per process; no hot reload exists. Explicit existing CLI options override the profile only for that invocation. Keep host and Discover date expectations consistent.
+5. If a daily digest is needed, separately keep `python -m discover daily --time 07:30` running against the same data directory. The team's scheduler does not launch it. Removing a source stops future collection but does not delete eligible stored articles. A settings change does not rerun an already completed scheduled date; manual Refresh generates with the new settings.
+6. Exercise current source refresh, feedback, date labels, restart, empty/failure states and navigation on the actual demonstration machine. Preserve the known platform limits and any unverified results. Coordinate any eventual merge and required group notice separately; this handoff sends no message and does not merge main.
 
-1. Recheck the current team revision before applying the pinned patch; do not force it onto changed framework code.
-2. Review the proposed import, cached news adapter and Discover-only GET/POST routes. Learning collection and the shared briefs database are outside this component's ownership.
-3. Run `git apply --check discover/integration.patch`. Apply only as a separate leader-owned integration change.
-4. Run Discover checks and an integrated smoke test on the demonstration machine. Verify Overview reads cached news and other modules still work.
-5. Configure actual interests and permitted sources consistently. Run `python -m discover daily --time 07:30` with the same data directory as the UI and keep it running. It installs no OS scheduler.
-6. Verify actual successive-date operation, source failures and restart. Coordinate refresh before the shared morning brief, and announce any eventual merge in the group.
+Malformed Discover settings fail closed: the integrated page returns 503 with a fixed configuration explanation and no action forms; actions cannot fall back to bundled fetching. Fix the profile and restart. Saved data is preserved.
+
+## Evidence boundaries
+
+The standalone component includes bounded RSS/RDF/Atom ingestion, explicit newsletter/transcript imports, conservative deduplication, source-grounded excerpts, explainable ranking, immutable snapshots, prior-date comparisons and reversible local feedback. Its independent daily process has leases, retries and failure retention. Actual integrated results and independent-review findings are recorded separately in [integration validation](integration_validation.md).
+
+Historical evidence at the pre-PR release records **177/177** guarded Discover tests and **87/87** captured-corpus replay assertions. The old proposed integration ran in memory and passed **18/21**, with three pre-existing Windows failures. These numbers are not new results for the applied host integration. Current verification uses the actual on-disk host, a separately reconstructed pinned baseline and a real same-server HTTP path.
+
+Earlier source checks verified BBC/Guardian, a dated TLDR issue and a NASA transcript. Both imports appeared in a focused two-item view; their mixed-pool ranks were 7 and 39 among 43, outside the top five. No forced placement or invented date was used. [Earlier browser evidence](backtest_validation.md) covers Useful, Skip, refresh, Undo and original-article navigation at its dated release. Actual participant observations remain zero.
 
 ## Remaining owners
 
 | Owner | Task | Completion evidence |
 | --- | --- | --- |
-| Hoon + leader | Resolve Reddit access and course acceptance of permitted manual newsletter/transcript imports | Working permitted source or explicit course-approved scope decision |
-| Hoon | Maintain recurring current inputs; reproduce the target-machine demo | Source/date checks, configured interests and reproducible commands |
+| Hoon + leader | Review the scoped integration and target-machine behavior; coordinate an eventual merge | Final diff, current validation, target-machine user path and required group notice |
+| Hoon + leader | Resolve Reddit access and acceptance of permitted manual newsletter/transcript imports | Working permitted source or explicit course-approved scope decision |
+| Hoon | Maintain recurring current inputs and reproduce the demonstration | Source/date checks, consistent profile and reproducible commands |
 | Hoon + participant | At least five actual daily comparisons with generic and plain-model outputs | Frozen inputs, actual model replies, ratings, important misses and category results |
-| Leader | Apply/test shared integration and coordinate merge | Scoped integration diff, group notice, successful target-machine user path |
-| Hoon + team | Contributions, tools, analyzed failures, slides and demo evidence | Complete team documents and accessible repository/demo links |
+| Hoon + team | Complete contributions, tools, analyzed failures, slides and demo evidence | Final team documents and accessible repository/demo links |
 
-Use the [English checklist](five_day_evaluation_checklist.md), [blank record](five_day_evaluation_record.md), and [evaluation protocol](evaluation_protocol.md). Start with fresh study state and keep completed observations separate from unscored packets. Five simulated dates do not replace five actual dates.
+Use the [English checklist](five_day_evaluation_checklist.md), [blank record](five_day_evaluation_record.md), and [evaluation protocol](evaluation_protocol.md). Start with fresh study state and separate completed observations from unscored packets. Five simulated dates do not replace five actual dates.
 
 ## Known limits
 
-- Approved current Reddit access is not implemented or verified. Parsing its feed format alone does not satisfy that named input.
-- TLDR/NASA technical preparation helpers extract fixed public HTML before local import. Permission and acceptance under the course's official-API/RSS wording are not inferred from accessibility.
-- Ranking is deterministic and summaries are source excerpts. Discover makes no paid model calls. The team must demonstrate its overall agent and actual plain-model comparison separately.
-- Two original Apple Calendar tests fail on Windows and one original test assumes POSIX permissions. These predate Discover; verify the Mac path without modifying another owner's files here.
-- The host's broader request handling, shared scheduler and non-English teammate content remain with the corresponding owners.
+- Approved current Reddit access is not implemented or verified. Parsing a feed format does not establish access to that named source.
+- TLDR/NASA technical preparation helpers extract fixed public HTML before local import. Accessibility does not prove permission or acceptance under the course's official-API/RSS wording.
+- Ranking is deterministic and summaries are source excerpts. The team must demonstrate its overall agent and actual plain-model comparison separately.
+- The previous Windows baseline had two macOS-only Apple Calendar failures and one POSIX-permissions assertion. Compare fresh baseline/candidate results; do not call 18/21 a fully passing suite or treat an additional failure as pre-existing.
+- The host's broader request handling, startup, scheduler and other modules remain their owners' responsibility. An isolated Discover check does not verify Apple Calendar/JXA or the leader's actual Mac setup.
 
 ## Prepared coordination message - not sent
 
-> Discover is ready for Draft PR review on codex/discover. The new discover/ component preserves all original team files and includes ingestion, reading lists, feedback, daily snapshots, a standalone UI and evaluation tools. The latest suite passes 177 tests and captured-news replay passes 87 assertions. Shared integration is proposed only and needs your review on the demonstration machine. Actual five-day human comparisons, approved Reddit access, source-policy decisions and final team deliverables remain open. No API key, raw publisher body, database or participant record is included.
+> Discover is connected to the team app on a separate integration branch. The host changes are limited to the Discover page and its request dispatch; Overview, the shared brief/scheduler and other modules are preserved. Please use the integration validation record for the actual test results and merge conditions. The profile is local and requires restarting both the app and any Discover daily process after edits. Actual five-day human comparisons, approved Reddit access, source-policy decisions and final team deliverables remain open.
 
-No key is needed for Discover. Keep private inputs and state out of Git. The evidence establishes component behavior within its tested scope; it is not a professor's grade or complete capstone acceptance.
+Keep keys, private inputs, raw captures and participant state out of Git. Technical evidence is not a professor's grade or complete capstone acceptance.

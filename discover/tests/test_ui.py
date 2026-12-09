@@ -54,6 +54,37 @@ class Markup(HTMLParser):
 
 
 class DiscoverUITests(unittest.TestCase):
+    def test_configuration_error_has_no_actions_or_private_input(self):
+        data = view()
+        data.update(status="configuration_error", undo_story_id="hidden-story",
+                    message="private profile value", error="C:/private/profile.json")
+        before = copy.deepcopy(data)
+        output = render_discover_content(data, "private-csrf")
+        parsed = Markup(output)
+        self.assertIn("Discover configuration is invalid", output)
+        self.assertIn("restart the app", output)
+        self.assertIn("Refresh and feedback are paused", output)
+        self.assertEqual(parsed.forms, [])
+        self.assertEqual(parsed.links, [])
+        self.assertTrue(any(attrs.get("role") == "alert" for _, attrs in parsed.tags))
+        for private_value in ("private profile value", "C:/private/profile.json", "private-csrf",
+                              "hidden-story", "story-one", "New evaluation methods for agents"):
+            self.assertNotIn(private_value, output)
+        self.assertNotIn("Sources could not be refreshed", output)
+        self.assertNotIn("Your first digest starts here", output)
+        self.assertEqual(data, before)
+
+    def test_configuration_error_can_render_without_digest_fields_or_io(self):
+        with patch("sqlite3.connect", side_effect=AssertionError("Database access")), \
+             patch("urllib.request.urlopen", side_effect=AssertionError("Network access")), \
+             patch("socket.getaddrinfo", side_effect=AssertionError("DNS access")):
+            output = standalone_document({"status": "configuration_error"}, "csrf")
+        parsed = Markup(output)
+        self.assertEqual(parsed.forms, [])
+        self.assertEqual(sum(tag == "h1" for tag, _ in parsed.tags), 1)
+        self.assertEqual(sum("data-discover-root" in attrs for _, attrs in parsed.tags), 1)
+        self.assertFalse(any(tag == "script" for tag, _ in parsed.tags))
+
     def test_native_forms_have_csrf_distinct_actions_and_unique_event_ids(self):
         markup = Markup(render_discover_content(view(), "safe-csrf"))
         self.assertEqual(len(markup.forms), 4)

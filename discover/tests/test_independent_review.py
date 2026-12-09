@@ -293,7 +293,8 @@ class IndependentAcceptanceTests(unittest.TestCase):
         result = host_discover_page(host_render, bridge)
         self.assertEqual(result, "Synthetic rendered shell")
         self.assertEqual(seen["kwargs"]["page"], "/discover")
-        self.assertEqual(seen["kwargs"]["discover_view"]["status"], "empty")
+        self.assertEqual(seen["brief"]["_discover_view"]["status"], "empty")
+        self.assertEqual(set(seen["kwargs"]), {"page"})
         self.assertFalse(fresh.exists())
 
     def test_non_ascii_csrf_is_forbidden_without_creating_storage(self):

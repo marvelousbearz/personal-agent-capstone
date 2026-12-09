@@ -1,6 +1,6 @@
 # Discover demonstration runbook
 
-This is a prepared English rehearsal procedure, not a record of a completed rehearsal. It covers Hoon's component only. The shared integration patch is unapplied.
+This is a prepared English rehearsal procedure, not a record of a completed rehearsal. It covers Hoon's component only. Discover is connected on the integration branch through its existing team-app tab and scoped routes; the [patch](../integration.patch) is already applied. Read [integration validation](integration_validation.md) for the actual checks and merge conditions. Do not reapply the patch or infer a successful target-machine rehearsal from earlier standalone tests.
 
 ## Choose and disclose the mode
 
@@ -9,8 +9,9 @@ This is a prepared English rehearsal procedure, not a record of a completed rehe
 | Captured real-news replay | Real source evidence, fixed-clock ranking and reversible feedback | The preserved private capture or its backtest preview must exist locally |
 | Offline synthetic preview | UI controls, sparse/failure states and interaction mechanics | Only the committed Discover files and an existing reviewed Python runtime |
 | Live standalone session | Current public feeds and today's feedback | Working approved feed access on the demonstration machine |
+| Live integrated team tab | The same Discover workflow inside the existing team shell | Reviewed integration revision, approved team demo profile and current source access |
 
-Use an existing reviewed Python 3.12 environment. Do not install dependencies, change OS security settings, apply the shared patch or create an API key for this rehearsal. The shared application's uv/clean-checkout demonstration remains a team task.
+Use an existing reviewed Python 3.12 environment. Do not install dependencies, change OS security settings, reapply the patch or create an API key for Discover. The shared application's uv/clean-checkout and actual demonstration-machine checks remain team tasks. The integrated host retains its original startup key loader; this does not mean Discover makes paid API requests.
 
 ## A. Captured real-news replay
 
@@ -51,13 +52,35 @@ Open http://127.0.0.1:8766/discover, then select Refresh sources explicitly. The
 
 Open an original only when its public URL and current source are appropriate for the demonstration. This creates a browser request outside the app's guarded test process. Do not sign in or use private account material.
 
+## D. Live integrated team tab
+
+Use the team's approved demonstration checkout and profile. This command uses that checkout's `data/`; it is not a disposable test-harness launch. Preserve existing team and participant state instead of deleting or resetting it for a rehearsal.
+
+```text
+uv run python personal_agent.py serve
+```
+
+Open `http://127.0.0.1:8765/discover`. Confirm the existing Daybook navigation and Discover tab, then check the saved date, sources and selection reasons before using Refresh. Exercise Discover's Useful, Skip, Undo and Open controls. Other pages should remain available, but their startup, services and full demo paths require their respective owners' verification.
+
+For personalization, use the ignored `data/discover-profile.json` described in the [README](../README.md#discover-profile). It contains version `1`, timezone, interests and sources. Restart the host and any independent Discover preview/daily process after editing it. An invalid profile shows a configuration error with no action forms and HTTP 503; fix it and restart instead of repeatedly refreshing.
+
+Discover's existing `daily` process is separate from the team's unchanged scheduler. If used, launch it with the same data directory and retain consistent profile settings. Removing a source affects future fetching only; it does not purge old eligible articles. Settings changes do not repeat an already completed scheduled date, so use an explicit Refresh when a new digest is needed. Keep actual-date observations separate from controlled replay.
+
+For automated credential-free server verification before rehearsal, use the actual-host HTTP check:
+
+```text
+python -I -B discover/tools/integration_http_check.py --report data/discover-checks/rehearsal-http.json
+```
+
+That check uses synthetic host paths and a designated loopback listener without invoking the normal host CLI key loader. It does not prove the leader's private profile, real Apple Calendar permissions or complete Mac environment works.
+
 ## 45-second component interaction
 
 This is a target allocation for team planning. It has not been timed by a human presenter.
 
 | Target time | Action | Explain or verify |
 | --- | --- | --- |
-| 0-8 seconds | Show the mode banner, date, source and selection reason | Say whether this is live, captured replay or synthetic |
+| 0-8 seconds | Show the date, source and selection reason; show the replay banner when present | Explicitly say whether this is live integrated, live standalone, captured replay or synthetic |
 | 8-18 seconds | Mark one story Useful, reload | Its preference survives the page reload |
 | 18-28 seconds | Skip that story | It disappears and Undo becomes available |
 | 28-38 seconds | In captured replay, Refresh, then Undo | Refresh can refill the list from eligible unskipped candidates. Undo restores the original story and prior Useful preference |

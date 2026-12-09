@@ -4,30 +4,11 @@
  from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
  from pathlib import Path
  from zoneinfo import ZoneInfo
-+from discover.integration import get_bridge, host_discover_page
++from discover.integration import handle_host_get, handle_host_post
  
  ROOT = Path(__file__).resolve().parent
  DATA = ROOT / "data"
-@@ -457,7 +458,8 @@
-                 due.append({"date":date.isoformat(), "title":row["subject"], "source":row["source"], "mail_id":row["id"], "category":a["category"]})
-     due.sort(key=lambda x:x["date"])
-     today_events = [e for e in events if iso(e["start"]).date() == day]
--    news, papers = choose_stories(con,"news"), choose_stories(con,"paper")
-+    news = get_bridge(ROOT, config()).service.legacy_news(now())
-+    papers = choose_stories(con,"paper")
-     interests = config().get("learning_interests", [])
-     papers.sort(key=lambda p: sum(t.lower() in p["title"].lower() for t in interests),reverse=True)
-     clashes = []
-@@ -1113,7 +1115,7 @@
-     return month_html, by_day.get(selected, []), selected, month_key, len(unique_ids), bool(synced)
- 
- 
--def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
-+def render(brief, notice="", page="/", calendar_month=None, calendar_day=None, discover_view=None):
-     esc = html.escape
-     day = brief["day"]
-     agent = brief.get("agent", {})
-@@ -1229,12 +1231,11 @@
+@@ -1229,12 +1230,12 @@
          content += "<div class='page-stack'>" + section("Mail triage", "Latest imported messages", f"{brief['counts']['mail']} total", mail_table())
          content += note("About QQ Mail", "Sync reads recent Inbox messages. You can also import EML files locally.") + "</div></div>" + qq_dialog()
      elif page == "/discover":
@@ -38,10 +19,11 @@
 -        content += "<div class='page-stack'>" + section("Reading queue", "Stories and feedback", "READING", f"<div class='mini-stat'><span>Stories</span><strong>{len(brief['news'])}</strong></div><div class='mini-stat'><span>Feedback</span><strong>Useful / Skip</strong></div><a class='side-action' href='/learning'>View papers →</a>")
 -        content += note("Sources", "The digest uses configured RSS feeds. Source links open in a new tab; feedback stays local.") + "</div></div>"
 +        from discover.ui import render_discover_content
++        from discover.integration import get_bridge
 +        title, subtitle, eyebrow = "Discover", "Your daily reading, with sources and context.", "FEEDS"
 +        actions = ""
-+        view = discover_view if discover_view is not None else get_bridge(ROOT, config()).view()
-+        content = render_discover_content(view, CSRF)
++        view = brief.get("_discover_view")
++        content = render_discover_content(view if view is not None else get_bridge(ROOT).view(), CSRF)
      elif page == "/learning":
          title, subtitle, eyebrow = "Learning radar", "Papers from your arXiv feed.", "PAPERS"
          actions = action_form("/refresh", "Refresh papers", True)
@@ -49,27 +31,17 @@
          def do_GET(self):
              url = urllib.parse.urlsplit(self.path)
              page = url.path
-+            if page == "/discover":
-+                return self.respond(200, host_discover_page(render, get_bridge(ROOT, config())))
++            if handle_host_get(self, ROOT, render):
++                return
              if page not in PAGES: return self.respond(404,"Not found")
              token = urllib.parse.parse_qs(url.query).get("notice", [""])[0]
              with FLASH_LOCK: saved = FLASH.pop(token, None) if token else None
-@@ -1303,6 +1306,18 @@
+@@ -1299,6 +1302,8 @@
+             self.respond(200,render(build_brief(), notice, page,
+                                     query.get("month", [None])[0], query.get("day", [None])[0]))
+         def do_POST(self):
++            if handle_host_post(self, ROOT, CSRF):
++                return
+             length = int(self.headers.get("Content-Length", "0"))
              if length > 10000: return self.respond(413,"Too large")
              form=urllib.parse.parse_qs(self.rfile.read(length).decode())
-             if form.get("csrf", [""])[0] != CSRF: return self.respond(403,"Invalid request token")
-+            if self.path in ("/discover/refresh", "/discover/feedback", "/discover/open"):
-+                if any(len(values) != 1 for values in form.values()):
-+                    return self.respond(400, "Repeated form fields are not accepted.")
-+                status, location, message = get_bridge(ROOT, config()).action(
-+                    self.path, {key: values[0] for key, values in form.items()}, csrf=CSRF)
-+                if status == 303:
-+                    self.send_response(303)
-+                    self.send_header("Location", location)
-+                    self.send_header("Cache-Control", "no-store")
-+                    self.end_headers()
-+                    return
-+                return self.respond(status, message)
-             page = form.get("page", ["/"])[0]
-             if page not in PAGES: page = "/"
-             try:

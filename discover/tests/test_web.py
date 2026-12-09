@@ -24,6 +24,25 @@ class WebTests(unittest.TestCase):
         handler._send(200, "Preview")
         handler.send_header.assert_any_call("Referrer-Policy", "same-origin")
 
+    def test_redirect_serializes_unicode_and_preserves_existing_uri_escapes(self):
+        for target, expected in (("https://example.org/\u2603", "https://example.org/%E2%98%83"),
+                                 ("https://example.org/%E2%98%83", "https://example.org/%E2%98%83")):
+            with self.subTest(target=target):
+                handler = object.__new__(handler_for(Mock()))
+                handler.send_response = Mock()
+                handler.send_header = Mock(side_effect=lambda name, value: value.encode("latin-1"))
+                handler.end_headers = Mock()
+                handler.wfile = io.BytesIO()
+                handler._send(303, "", target)
+                handler.send_header.assert_any_call("Location", expected)
+
+    def test_bad_redirect_is_rejected_before_any_headers(self):
+        handler = object.__new__(handler_for(Mock()))
+        handler.send_response = Mock()
+        with self.assertRaises(ValueError):
+            handler._send(303, "", "https://example.org/\r\nInjected: value")
+        handler.send_response.assert_not_called()
+
     def setUp(self):
         self.service = Mock()
         self.service.get_article.return_value = {"url": "https://example.org/changed-current-url"}

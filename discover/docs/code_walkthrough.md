@@ -1,6 +1,6 @@
 # Discover code walkthrough
 
-Prepared for Hoon's component explanation on December 9, 2026. Source baseline: `a712489df142e59c703c9b936946cd1fcdc31e38`. This guide describes inspected implementation and existing verification evidence. It does not claim a completed participant study or an integrated team demonstration.
+Prepared for Hoon's component explanation on December 9, 2026. The ranking/state explanation builds on standalone source `a712489df142e59c703c9b936946cd1fcdc31e38`; configuration and host-connection sections describe the current integration branch. This guide separates inspected implementation from dated verification. Consult [integration validation](integration_validation.md) for current candidate results and independent review. A completed participant study or target-machine team demonstration is not inferred.
 
 ## The explanation to give first
 
@@ -26,19 +26,20 @@ flowchart LR
 | Module | Functions or classes to explain | Responsibility |
 | --- | --- | --- |
 | [contracts.py](../contracts.py) | `Source`, `Article`, `SourceStatus`, `RefreshBatch` | Shared data shapes. `Article` keeps publication and retrieval times, source URLs, evidence kind and provenance separately. |
+| [config.py](../config.py) | `DiscoverSettings`, `resolve_settings`, `read_sources` | Validated read-only Discover profile and immutable process settings shared by CLI and integration. |
 | [ingestion.py](../ingestion.py) | `canonical_url`, `fetch_sources`, `parse_feed`, `import_newsletter`, `import_transcript`, `deduplicate` | Bounded feed fetching, source normalization, local imports and conservative duplicate handling. |
 | [service.py](../service.py) | `DiscoverService` | Owns `discover.sqlite3`: ingest, eligibility, ranking, immutable snapshots, feedback and daily execution state. |
 | [web.py](../web.py) | `DiscoverWeb`, `handler_for`, `make_server` | Loopback HTTP adapter. GET reads; validated POST performs refresh or feedback. |
 | [ui.py](../ui.py) | `standalone_document` and its rendering helpers | English HTML, source details, explanations, feedback forms and visible failure/cached-state messages. |
 | [evaluation.py](../evaluation.py) | `comparison_prompt`, `make_packet`, `validate_observation`, `evaluate_records` | Freezes comparison context, validates actual observations and reports results with denominators. |
 | [__main__.py](../__main__.py) | `main` | Standalone CLI. Global options precede the subcommand. |
-| [integration.py](../integration.py) | `get_bridge`, `host_discover_page` | Proposed bridge for the team application. It reads cached Discover state without calling the host brief/database builder on Discover GET. |
+| [integration.py](../integration.py) | `get_bridge`, `host_discover_page`, `handle_host_get`, `handle_host_post` | Applied Discover-only bridge. It renders cached state inside the existing shell and separates Discover actions from legacy host handlers. |
 
-The [integration patch](../integration.patch) remains unapplied. Publishing the Discover directory does not connect the team's existing UI or scheduled morning brief. Shared integration belongs to the leader's separate review.
+The [integration patch](../integration.patch) reproduces the connection already applied on `codex/discover-integration`. It changes only host imports, the existing Discover content branch and early Discover GET/POST dispatch. `render()` keeps its original signature: the adapter supplies `_discover_view` inside a synthetic brief with empty legacy news. GET bypasses `build_brief`; Discover actions do not call legacy `/feedback` or rebuild shared briefs. Overview, the shared scheduler and other owners' handlers retain their existing behavior. The patch is not an instruction to apply it again or merge main.
 
 ## 2. Understand what the input actually contains
 
-`fetch_sources` processes configured sources independently and returns article evidence plus per-source status. A failed source does not discard healthy results from other sources. It accepts at most 12 sources per refresh; feed parsing examines at most 200 entries per feed. Feed bytes are limited to 2,000,000, local newsletter/transcript input to 200,000 bytes. The CLI source-file parser permits up to 20 entries, but the stricter refresh limit still applies: configure at most 12 for this path.
+`fetch_sources` processes configured sources independently and returns article evidence plus per-source status. A failed source does not discard healthy results from other sources. It accepts at most 12 sources per refresh; the shared profile/CLI source parser now enforces the same limit. Feed parsing examines at most 200 entries per feed. Feed bytes are limited to 2,000,000, local newsletter/transcript input to 200,000 bytes.
 
 The public transport has a 12-second overall deadline per source and at most four redirects. It validates resolved addresses, rejects any prohibited address in a DNS result, connects to a checked numerical address, validates HTTPS against the original hostname, rejects HTTPS-to-HTTP downgrade and rejects compressed responses. HTTP remains accepted as an input scheme; HTTPS sources should be preferred. These checks reduce exposure; they are not a claim of a complete OS sandbox.
 
@@ -90,7 +91,7 @@ Each generated snapshot appends a new revision containing selected items, eligib
 
 Change labels compare each candidate with **selected items in the previous ordinary digest on an earlier local date**. A missing earlier selection means `new`; a changed retained content hash means `updated`; otherwise it is `unchanged`. No prior digest means `first_run`. A prior date gap names the actual date. Thus `new` means new to the selected digest, not necessarily newly published or globally novel.
 
-After a date change or total source failure, the view labels cached evidence as stale. It anchors age explanations to snapshot generation time. The host adapter's `new_since_yesterday` is true only for a ready current-day view, an actual yesterday comparison and a new/updated item. See `test_singapore_midnight_dates_cached_comparison_without_rewriting_evidence` and `test_failed_same_day_refresh_cannot_claim_new_since_yesterday` in [test_service.py](../tests/test_service.py).
+After a date change or total source failure, the view labels cached evidence as stale. It anchors age explanations to snapshot generation time. The retained `legacy_news()` compatibility helper sets `new_since_yesterday` only for a ready current-day view, an actual yesterday comparison and a new/updated item; the applied tab-only integration does not wire that helper into Overview or the shared brief. See `test_singapore_midnight_dates_cached_comparison_without_rewriting_evidence` and `test_failed_same_day_refresh_cannot_claim_new_since_yesterday` in [test_service.py](../tests/test_service.py).
 
 ## 6. Explain feedback and the special Undo revision
 
@@ -102,9 +103,15 @@ That cached Undo revision is marked `retained=True` and `cached_revision=True`, 
 
 ## 7. Explain scheduling and HTTP boundaries
 
+`resolve_settings` reads `<data-dir>/discover-profile.json` without creating a directory, database or network request. Version `1`, timezone, interests and sources are required; invalid shapes, duplicate fields/source IDs, unsupported versions and unsafe URLs fail with sanitized errors. The returned dataclass and its source tuple are immutable. Existing explicit CLI options override a fully validated profile, then absent-profile defaults apply. The host bridge caches its first result per project root. Restart the host and any Discover preview/daily process after changes; there is no hot reload or settings endpoint. A broken profile produces a Discover-only 503 page without forms instead of falling back to fetching defaults.
+
+Removing a configured source prevents future collection but does not delete its previously stored eligible articles. Existing snapshots and feedback remain unchanged. Configuration changes do not reopen a completed scheduled date. Use an explicit manual Refresh when a new digest is wanted after restarting with updated settings.
+
 `tick` checks a configured local `HH:MM` time, then claims a per-date `scheduled_runs` row with a unique run token. Completion is separate from manual generation or page reads. A failed or unfinished attempt can be retried after five minutes. Ingest, generation and completion check ownership, so an expired worker cannot replace the newer worker's result. A completed date stays completed across process restart. This is a running-process scheduler, not an installed Windows task or a guarantee that a sleeping laptop executes on time. The CLI daily loop checks every 30 seconds.
 
 `make_server` binds to `127.0.0.1`. GET renders cached results. POST validates Host, an Origin when supplied, CSRF token, bounded form data and one value per field. The action adapter accepts only Refresh, feedback and Open paths. Refresh has a nonblocking lock, and error responses avoid reflecting arbitrary source exceptions. Source strings are escaped by the UI. Loopback and CSRF protection are not multi-user authentication; this component is designed for local single-user use.
+
+The integrated host calls the same Discover-specific parsing/response helpers before its original POST parser, only for the Discover namespace. Other routes retain the old parser and action logic. The normal host CLI still loads its key and the shared shell reads its display-name configuration; Discover does not initiate an additional team-config read or a paid model call. The shared morning scheduler remains unchanged and does not launch Discover's independent daily process.
 
 Scheduler race checks are in [test_independent_review.py](../tests/test_independent_review.py), including both `test_expired_failed_scheduler_worker_cannot_overwrite_winner` and `test_expired_successful_scheduler_worker_cannot_duplicate_winner`. Native form Origin handling is covered by [test_web.py](../tests/test_web.py), `test_response_preserves_native_post_origin_without_cross_site_referrers`.
 
@@ -114,11 +121,13 @@ Run commands from the repository root using an existing reviewed Python environm
 
 ```text
 python -I -B discover/tools/run_checks.py --report data/discover-checks/walkthrough-tests.json
-git apply --check discover/integration.patch
+python -I -B discover/tools/run_checks.py --suite integrated --report data/discover-checks/walkthrough-host.json
+python -I -B discover/tools/integration_http_check.py --report data/discover-checks/walkthrough-http.json
+git apply --reverse --check discover/integration.patch
 python -m discover --data-dir data/discover-walkthrough --timezone Asia/Singapore --interests "AI,technology,science" view
 ```
 
-`view` is read-only and should report an empty state for a genuinely new directory. `git apply --check` checks applicability; it does not apply the patch. The following optional command starts a separate local UI, and its Refresh action explicitly reads the configured public feeds:
+`view` is read-only and should report an empty state for a genuinely new directory. Reverse-check verifies that the documented patch is already present without applying or removing it. Integrated checks load the actual on-disk host; baseline mode separately reconstructs the pinned original. The HTTP check exercises the real nested team handler using isolated synthetic host paths and a designated loopback port. Current outcomes belong to [integration validation](integration_validation.md). The following optional command starts a separate local UI, and its Refresh action explicitly reads the configured public feeds:
 
 ```text
 python -m discover --data-dir data/discover-walkthrough --timezone Asia/Singapore --interests "AI,technology,science" serve --sources discover/sources.live-check.json
@@ -128,7 +137,7 @@ Open `http://127.0.0.1:8766/discover`. Check sources, refresh, inspect dates and
 
 `--as-of` marks supported replay generation/import paths as replay evidence; that provenance survives later normal generation and export. It cannot create a legitimate past human observation. Real-study instructions are in [evaluation_protocol.md](evaluation_protocol.md). `comparison_prompt` supplies neutral-ID-ordered evidence and shared context; it excludes Discover candidate ranking fields. `make_packet` requires the actual model response and leaves all ratings blank. Validation checks hashes, source identity, chronological dates, real-response consistency and unique participant/date observations. Category outputs include denominators. Hash consistency does not authenticate a participant or prevent a wholly fabricated packet with recomputed hashes.
 
-Existing [pre-PR verification](pre_pr_verification.json) records 177/177 Discover tests and 87/87 replay checks with 54 original captured articles. Proposed integration passed 18/21 with the exact three original Windows failures. Earlier browser evidence belongs to release `f53f52d`; the later production delta is publication-time validation. These are bounded engineering observations. Human observations remain zero, and recommendation usefulness superiority has not been measured.
+Historical [pre-PR verification](pre_pr_verification.json) records 177/177 Discover tests and 87/87 replay checks with 54 original captured articles. The earlier proposed integration passed 18/21 in memory with the exact three original Windows failures. Browser evidence at release `f53f52d` and the later standalone publication-time fix belong to those dated milestones. They are not new runs for the applied integration. Human observations remain zero, and recommendation usefulness superiority has not been measured.
 
 ## Questions to be ready to answer
 
@@ -140,6 +149,6 @@ Existing [pre-PR verification](pre_pr_verification.json) records 177/177 Discove
 | Does five-date backtesting satisfy five days of user evaluation? | No. It replays one fixed corpus with controlled time and automated actions. The participant comparison remains uncompleted. |
 | Is the baseline a completed ChatGPT comparison? | No. The newest-five baseline is implemented; actual same-context ChatGPT/Claude outputs and human ratings are still needed. |
 | What happens if sources fail? | Partial failure preserves healthy arrivals; total failure retains the last good snapshot and shows its stale status. It does not invent fresh news. |
-| Is it already part of the team app? | The standalone component is ready for review. Shared UI/core scheduling and the demonstration machine still need leader-led integration. |
-| What is the biggest remaining limitation? | Source-policy/access decisions and genuine prospective usefulness evidence, alongside integrated deployment. Passing unit tests does not settle these questions. |
+| Is it already part of the team app? | The Discover tab is connected on the integration branch. Consult current validation for tested behavior and merge conditions. Main merge, the actual demo machine and the complete team journey are separate gates; the shared scheduler is intentionally unchanged. |
+| What is the biggest remaining limitation? | Source-policy/access decisions, genuine prospective usefulness evidence and target-machine verification. Passing unit tests does not settle these questions. |
 

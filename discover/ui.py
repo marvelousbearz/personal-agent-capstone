@@ -272,6 +272,14 @@ def _exclusions(view):
 
 def render_discover_content(view, csrf):
     """Render a self-contained content fragment; no state, network or model I/O."""
+    if view.get("status") == "configuration_error":
+        # Configuration errors may contain paths or rejected private values.
+        # This state intentionally renders fixed copy and no actionable forms.
+        return (f"<div class='discover-root' data-discover-root><style>{STYLE}</style>"
+                "<section class='discover-status discover-status-error' role='alert' aria-labelledby='discover-config-title'>"
+                "<div><h2 id='discover-config-title'>Check your Discover settings</h2>"
+                "<p>Discover configuration is invalid. Check your local profile and restart the app.</p>"
+                "<p>Refresh and feedback are paused until the profile is valid.</p></div></section></div>")
     timezone = view.get("timezone", "Asia/Singapore")
     items = [item for item in view.get("items", []) if isinstance(item, dict) and item.get("feedback") != "skip"][:5]
     sources, failed, _ = _health(view)

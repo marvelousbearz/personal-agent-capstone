@@ -1,0 +1,577 @@
+{
+  "date": "2026-12-09",
+  "timezone": "Asia/Singapore",
+  "host_baseline_commit": "4ba4af338f0fbfec2bf5f794a2cdb7435d38bb8b",
+  "upstream_base_commit": "423ecb8f0e7e42445eedb47c0a03cb73d27b11ba",
+  "host_normalized_sha256": "c2cac3a6950f8196eab9a24f33c4c7d57a1c47e845c2c979b09a245ed3eff009",
+  "hash_definition": "SHA-256 of the local reviewed bytes; Git checkout line-ending conversion may change raw text hashes.",
+  "code_sha256": {
+    "discover/__init__.py": "50b43ef0915d7c696c01337345ca8b97eacfdd9d20872bac1ea5c47e74f8a231",
+    "discover/__main__.py": "0abf45dc3eb15ae9d4e766a61567ba590a13e691f4b469c72c146e5aa9a9d7f8",
+    "discover/config.py": "f9911aab15bbd2fb12c0bdea6fec890c0a170f29919694d14594065fc0b31fb2",
+    "discover/contracts.py": "9ab870996581c1879bdd650c44bfab12d7ec4fbd04d1f7db88328c9c29decc88",
+    "discover/evaluation.py": "14ab48497c73793e73a16dd86497be24a5ffa4bc76300c90e372fc1c157c60ba",
+    "discover/ingestion.py": "eab9447b33bd61540ba3ff4f648736f9f455522aba985e678ba53f5844dfd15d",
+    "discover/integration.py": "f2b01a24681233d84399111a85c0cae9d1cbe77173135b12171fb34b266c4cfb",
+    "discover/service.py": "d26011d049bf40b6766d5de1e9b3f456052ab7dda4af827256bce28aa05fb093",
+    "discover/tests/test_config.py": "430b2b01c7c9b70c9dc370a2af0cc2ad78806d03dc9003c309f298ec0c79e7c8",
+    "discover/tests/test_evaluation.py": "75ea238f51a8950b792af95ec394880037d928809a0157accabb7459e14c3978",
+    "discover/tests/test_fresh_input_check.py": "24090deab0462561d80610f324030ff8ac699b49ceec76f6ee89dd069124d09f",
+    "discover/tests/test_http_guard.py": "36c6ce2da0b8d5865ee5b4fbad98d2ab371350319d8ee92327578e833e275266",
+    "discover/tests/test_independent_review.py": "b7c003d698b8123330c7845e9a14e1a5054b2e75db46380310ff7b0c197d8f0c",
+    "discover/tests/test_ingestion.py": "9a9972c6578764b167b3243bc94eaf1b6b1770a897c031fed003edae408b261a",
+    "discover/tests/test_integration.py": "0c05ff9e49878b4d4785c9a5dc8dfd8d3385daf2c43ffa51433eec1e888a56f7",
+    "discover/tests/test_service.py": "8103ce183bab4f7db40051942dc24a0d0fbb443d45700af917904fc4e0f0ee2a",
+    "discover/tests/test_ui.py": "6d8291aef93b6e8227853995ac849cb8a1eeeda1664c73ee0a0b04c65dfa42a4",
+    "discover/tests/test_web.py": "88cfbbfcf480f6106f9d6de9e69fcecb263ec4b2886652eb744e57c04f400f19",
+    "discover/tools/backtest_check.py": "ea21184efeedb8ab6f55b56b0c47bd6609538a5bbd1a5eadfdb30dcb592315c9",
+    "discover/tools/build_integration_patch.py": "39c70f6568cf2ec30688e51aae788698a50ecdfbbcd05a69f111af629c7eaf98",
+    "discover/tools/fresh_input_check.py": "1397f04e75c6aed93bc5e4c778d5db60d2bd165c4cb534fe4c51c0495dda77da",
+    "discover/tools/integration_http_check.py": "67d951b5ca2400612d8904aef1871fe312ab10d272281195c40efa42563e79cc",
+    "discover/tools/live_check.py": "6277131cd92e3930472025f2248697ddd5bfba2042cc44abb58aafe5caafef3a",
+    "discover/tools/preview_fixture.py": "2f09a46fda0970c712ca642c4d4ab39e36de8e23a30a53f5cd3aee8251be491f",
+    "discover/tools/replay_preview.py": "4fc1769fcb6e67ea772929f9faafc3e528d68b6bcf9ee24670b38889a85b21bf",
+    "discover/tools/run_checks.py": "88ff7676ac50e0c020efb095696fad8e5cd56ae048111a710986ab185b20b62b",
+    "discover/tools/source_input_check.py": "948569dd1ab4062be0dd7f53a703767bdcafbc9eb4e9a92af420ec43654177ab",
+    "discover/ui.py": "78d967e21326856020b0e8581115448c616a265b912ac203a215de5818c0d7d1",
+    "discover/web.py": "57c88413c2a75279fe5094dd0a3ee9e6e51e8cf299e17633c155ff19c11189cf",
+    "personal_agent.py": "c2cac3a6950f8196eab9a24f33c4c7d57a1c47e845c2c979b09a245ed3eff009",
+    "discover/profile.example.json": "c78ce80934702487e2ecc997fc67e7b340a3f0583eb9e46a9859f0ddcf86a28d",
+    "discover/sources.example.json": "8c1eca91d15aca1c15250b8b56433cbf2de0fc06dab0f0160608dcc2a740861c",
+    "discover/integration.patch": "4159108aa55a7599d54b3e8a7024e754872b6faafa722828de50e45c31516ba7"
+  },
+  "reports": {
+    "discover": {
+      "local_report": "data/discover-checks/final-discover.json",
+      "sha256": "f068005a06e58dc14d301a18f0b77b9011e37db702ddfefbd0bc385bb3f399b6",
+      "passed": 206,
+      "run": 206,
+      "skipped": 0
+    },
+    "baseline": {
+      "local_report": "data/discover-checks/first-baseline.json",
+      "sha256": "3c3fa69f51ba16d734df7895fbc3ae005702a295fd2b2b0ffb6190fbd2de0e08",
+      "passed": 18,
+      "run": 21
+    },
+    "integrated_core": {
+      "local_report": "data/discover-checks/first-integrated.json",
+      "sha256": "ad7e5600dfe11bdaedbfcaff9ecac4e2062ef483690e1ef857ca89501ab5968f",
+      "passed": 18,
+      "run": 21,
+      "no_new_failures": true
+    },
+    "actual_host_http": {
+      "local_report": "data/discover-checks/host-http-final.json",
+      "sha256": "48089d42e0dc00c1e39723ebef917fcef5fe6919d8c13210bfb5dba3f5bd1cdb",
+      "passed": 108,
+      "run": 108,
+      "listeners_closed": 4,
+      "checks": [
+        {
+          "check": "actual host empty Discover GET",
+          "passed": true
+        },
+        {
+          "check": "empty GET creates no Discover database and performs no fetch",
+          "passed": true
+        },
+        {
+          "check": "Discover response headers",
+          "passed": true
+        },
+        {
+          "check": "actual host refresh redirects to same-server Discover",
+          "passed": true
+        },
+        {
+          "check": "real parser and service select five synthetic stories",
+          "passed": true
+        },
+        {
+          "check": "ready GET renders host navigation and all action routes",
+          "passed": true
+        },
+        {
+          "check": "ready GET preserves SQLite bytes",
+          "passed": true
+        },
+        {
+          "check": "Useful POST",
+          "passed": true
+        },
+        {
+          "check": "Useful visible on next real GET",
+          "passed": true
+        },
+        {
+          "check": "repeated Useful event is idempotent",
+          "passed": true
+        },
+        {
+          "check": "Skip POST",
+          "passed": true
+        },
+        {
+          "check": "Skip hidden on next view",
+          "passed": true
+        },
+        {
+          "check": "refresh after Skip",
+          "passed": true
+        },
+        {
+          "check": "refresh honors Skip",
+          "passed": true
+        },
+        {
+          "check": "Undo after regeneration",
+          "passed": true
+        },
+        {
+          "check": "Undo fetches nothing and preserves old snapshots",
+          "passed": true
+        },
+        {
+          "check": "Open uses stored snapshot URL without following it",
+          "passed": true
+        },
+        {
+          "check": "repeated Open event is idempotent",
+          "passed": true
+        },
+        {
+          "check": "invalid token rejected without writes",
+          "passed": true
+        },
+        {
+          "check": "missing token rejected without writes",
+          "passed": true
+        },
+        {
+          "check": "non-ASCII token rejected without writes",
+          "passed": true
+        },
+        {
+          "check": "cross-site origin rejected without writes",
+          "passed": true
+        },
+        {
+          "check": "invalid Host rejected without writes",
+          "passed": true
+        },
+        {
+          "check": "repeated fields rejected without writes",
+          "passed": true
+        },
+        {
+          "check": "invalid UTF-8 rejected without writes",
+          "passed": true
+        },
+        {
+          "check": "invalid length rejected without writes",
+          "passed": true
+        },
+        {
+          "check": "negative length rejected without writes",
+          "passed": true
+        },
+        {
+          "check": "zero length rejected without writes",
+          "passed": true
+        },
+        {
+          "check": "oversized body rejected without writes",
+          "passed": true
+        },
+        {
+          "check": "wrong content type rejected without writes",
+          "passed": true
+        },
+        {
+          "check": "too many fields rejected without writes",
+          "passed": true
+        },
+        {
+          "check": "unknown Discover action rejected without writes",
+          "passed": true
+        },
+        {
+          "check": "query-suffixed action rejected without writes",
+          "passed": true
+        },
+        {
+          "check": "unknown feedback rejected without writes",
+          "passed": true
+        },
+        {
+          "check": "unknown story rejected without writes",
+          "passed": true
+        },
+        {
+          "check": "unknown snapshot rejected without writes",
+          "passed": true
+        },
+        {
+          "check": "blank repeated fields rejected without writes",
+          "passed": true
+        },
+        {
+          "check": "invalid percent escape rejected without writes",
+          "passed": true
+        },
+        {
+          "check": "percent-encoded invalid UTF-8 rejected without writes",
+          "passed": true
+        },
+        {
+          "check": "null origin rejected without writes",
+          "passed": true
+        },
+        {
+          "check": "repeated Content-Length rejected without writes",
+          "passed": true
+        },
+        {
+          "check": "Transfer-Encoding rejected without writes",
+          "passed": true
+        },
+        {
+          "check": "repeated Host rejected without writes",
+          "passed": true
+        },
+        {
+          "check": "repeated Origin rejected without writes",
+          "passed": true
+        },
+        {
+          "check": "missing Content-Length rejected without writes",
+          "passed": true
+        },
+        {
+          "check": "hostile GET Host rejected",
+          "passed": true
+        },
+        {
+          "check": "unknown Discover GET rejected",
+          "passed": true
+        },
+        {
+          "check": "concurrent refresh returns 409",
+          "passed": true
+        },
+        {
+          "check": "unexpected refresh failure is sanitized",
+          "passed": true
+        },
+        {
+          "check": "refresh lock released after failure",
+          "passed": true
+        },
+        {
+          "check": "next-date GET is stale and read-only",
+          "passed": true
+        },
+        {
+          "check": "failed sources preserve digest",
+          "passed": true
+        },
+        {
+          "check": "next-date retry recovers",
+          "passed": true
+        },
+        {
+          "check": "next-date snapshot distinguishes new and updated stories",
+          "passed": true
+        },
+        {
+          "check": "next-date comparison and updated badges rendered",
+          "passed": true
+        },
+        {
+          "check": "Discover never calls host db",
+          "passed": true
+        },
+        {
+          "check": "Discover never calls host build_brief",
+          "passed": true
+        },
+        {
+          "check": "Discover never calls host fetch_feeds",
+          "passed": true
+        },
+        {
+          "check": "Discover never calls host sync_apple_calendar",
+          "passed": true
+        },
+        {
+          "check": "Discover never calls host sync_qq_mail",
+          "passed": true
+        },
+        {
+          "check": "Discover never calls host sync_gmail",
+          "passed": true
+        },
+        {
+          "check": "Discover never calls host scheduler",
+          "passed": true
+        },
+        {
+          "check": "Discover never calls host openai_text",
+          "passed": true
+        },
+        {
+          "check": "Discover never calls host get_pet",
+          "passed": true
+        },
+        {
+          "check": "Discover never calls host draw_daily_tarot",
+          "passed": true
+        },
+        {
+          "check": "Discover never calls host talk_to_pet",
+          "passed": true
+        },
+        {
+          "check": "Discover never calls host mail_table",
+          "passed": true
+        },
+        {
+          "check": "Discover leaves shared database bytes and records unchanged",
+          "passed": true
+        },
+        {
+          "check": "host credential paths remain absent",
+          "passed": true
+        },
+        {
+          "check": "invalid profile GET returns safe 503",
+          "passed": true
+        },
+        {
+          "check": "invalid profile POST returns safe 503",
+          "passed": true
+        },
+        {
+          "check": "invalid profile requests preserve databases",
+          "passed": true
+        },
+        {
+          "check": "other host page still usable with invalid Discover profile",
+          "passed": true
+        },
+        {
+          "check": "candidate source unchanged across runs",
+          "passed": true
+        },
+        {
+          "check": "legacy observation count identical",
+          "passed": true
+        },
+        {
+          "check": "legacy behavior unchanged: GET /",
+          "passed": true
+        },
+        {
+          "check": "legacy behavior unchanged: GET /calendar",
+          "passed": true
+        },
+        {
+          "check": "legacy behavior unchanged: GET /calendar?month=2026-11&day=2026-11-03",
+          "passed": true
+        },
+        {
+          "check": "legacy behavior unchanged: GET /inbox",
+          "passed": true
+        },
+        {
+          "check": "legacy behavior unchanged: GET /learning",
+          "passed": true
+        },
+        {
+          "check": "legacy behavior unchanged: GET /life-admin",
+          "passed": true
+        },
+        {
+          "check": "legacy behavior unchanged: GET /unknown",
+          "passed": true
+        },
+        {
+          "check": "legacy behavior unchanged: POST /sync-qq-mail",
+          "passed": true
+        },
+        {
+          "check": "legacy behavior unchanged: notice /sync-qq-mail",
+          "passed": true
+        },
+        {
+          "check": "legacy behavior unchanged: POST /refresh",
+          "passed": true
+        },
+        {
+          "check": "legacy behavior unchanged: notice /refresh",
+          "passed": true
+        },
+        {
+          "check": "legacy behavior unchanged: POST /update",
+          "passed": true
+        },
+        {
+          "check": "legacy behavior unchanged: notice /update",
+          "passed": true
+        },
+        {
+          "check": "legacy behavior unchanged: POST /sync-calendar",
+          "passed": true
+        },
+        {
+          "check": "legacy behavior unchanged: notice /sync-calendar",
+          "passed": true
+        },
+        {
+          "check": "legacy behavior unchanged: POST /sync-gmail",
+          "passed": true
+        },
+        {
+          "check": "legacy behavior unchanged: notice /sync-gmail",
+          "passed": true
+        },
+        {
+          "check": "legacy behavior unchanged: POST /draw-tarot",
+          "passed": true
+        },
+        {
+          "check": "legacy behavior unchanged: notice /draw-tarot",
+          "passed": true
+        },
+        {
+          "check": "legacy behavior unchanged: POST /adopt-pet",
+          "passed": true
+        },
+        {
+          "check": "legacy behavior unchanged: notice /adopt-pet",
+          "passed": true
+        },
+        {
+          "check": "legacy behavior unchanged: POST /pet-chat",
+          "passed": true
+        },
+        {
+          "check": "legacy behavior unchanged: notice /pet-chat",
+          "passed": true
+        },
+        {
+          "check": "legacy behavior unchanged: POST /feedback",
+          "passed": true
+        },
+        {
+          "check": "legacy behavior unchanged: notice /feedback",
+          "passed": true
+        },
+        {
+          "check": "legacy behavior unchanged: reject /refresh",
+          "passed": true
+        },
+        {
+          "check": "legacy behavior unchanged: reject /unknown",
+          "passed": true
+        },
+        {
+          "check": "legacy behavior unchanged: reject /draw-tarot",
+          "passed": true
+        },
+        {
+          "check": "legacy behavior unchanged: reject /pet-chat",
+          "passed": true
+        },
+        {
+          "check": "legacy shared database effects identical",
+          "passed": true
+        },
+        {
+          "check": "all actual host listeners closed",
+          "passed": true
+        },
+        {
+          "check": "only reviewed source cache probes denied after preflight",
+          "passed": true
+        },
+        {
+          "check": "tested code unchanged throughout run",
+          "passed": true
+        }
+      ],
+      "denial_canaries": [
+        "external DNS",
+        "subprocess",
+        "private file read",
+        "source write",
+        "SQLite outside disposable data",
+        "unrelated loopback"
+      ]
+    },
+    "live_public_feeds": {
+      "local_report": "data/discover-live-checks/live-8pk3ywhn/live_report.json",
+      "sha256": "847b6add1429b9543497168f00a44d347824d38a33ef5d1ca7e383469aec3383",
+      "passed": 13,
+      "articles_received": 53,
+      "eligible": 42,
+      "selected": 5,
+      "observed_utc": "2026-12-09T11:27:55Z",
+      "sources": [
+        "BBC Technology",
+        "The Guardian Technology"
+      ]
+    },
+    "browser": {
+      "local_report": "data/discover-checks/browser-session.json",
+      "sha256": "28694556ef63284e91782bf44ddfd3132251c5a8b49b5cdad0afe3a641ab1b8e",
+      "synthetic": true,
+      "listener_closed": true,
+      "viewport_test": {
+        "width": 390,
+        "height": 844,
+        "document_scroll_width": 375,
+        "clipped_text_elements": 0
+      },
+      "observations": [
+        "empty page",
+        "native refresh",
+        "useful persistence",
+        "skip",
+        "skip after refresh",
+        "cached undo restores useful",
+        "six page navigation",
+        "desktop layout",
+        "narrow layout",
+        "keyboard focus"
+      ],
+      "limit": "Open redirect covered by actual HTTP, not followed by browser; unrelated extension console error observed."
+    }
+  },
+  "known_windows_failures": [
+    [
+      "errors",
+      "test_apple_calendar_utc_event_appears_on_local_day (test_core.CoreTests.test_apple_calendar_utc_event_appears_on_local_day)",
+      "RuntimeError: Apple Calendar sync requires macOS; use import-ics elsewhere"
+    ],
+    [
+      "errors",
+      "test_calendar_sync_replaces_only_requested_month (test_core.CoreTests.test_calendar_sync_replaces_only_requested_month)",
+      "RuntimeError: Apple Calendar sync requires macOS; use import-ics elsewhere"
+    ],
+    [
+      "failures",
+      "test_qq_sync_reads_without_marking_mail_and_saves_code_locally (test_core.CoreTests.test_qq_sync_reads_without_marking_mail_and_saves_code_locally)",
+      "AssertionError: 438 != 384"
+    ]
+  ],
+  "human_observations": 0,
+  "paid_calls": 0,
+  "historical_replay": {
+    "assertions_passed": 87,
+    "original_articles": 54,
+    "rerun_in_this_integration": false
+  },
+  "merge_status": "Not merged; technical review complete, target-machine verification and leader coordination remain."
+}

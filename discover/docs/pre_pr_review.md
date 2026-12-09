@@ -1,5 +1,7 @@
 # Discover responsibility and Draft PR review
 
+> **Historical standalone pre-PR record.** The body below preserves its original release, ownership boundary and measured counts. It predates the user's later authorization to connect Discover on a separate integration branch. Its references to an unapplied patch, unchanged original host files and 177/87/18-of-21 results describe that earlier state, not the current candidate. For the applied Discover-only connection, fresh evidence, independent review and merge conditions, read [integration validation](integration_validation.md) and the [current handoff](handoff.md). Do not apply the patch again based on this historical record. No main merge or completed human study is implied.
+
 Reviewed December 9, 2026, Asia/Singapore. **Accepted for an isolated Draft PR review. Full course completion is not established.** The latest production correction and documents received independent review; no unresolved P0/P1/P2 code blocker remains within that reviewed scope.
 
 ## Assignment and source hierarchy

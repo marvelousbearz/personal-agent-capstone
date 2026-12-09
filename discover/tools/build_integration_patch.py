@@ -1,62 +1,63 @@
-"""Build an UNAPPLIED leader patch from an exact baseline; never edit the host."""
+"""Reproduce the applied Discover-only patch against a pinned host baseline.
 
+Accept the exact original host or this exact integration; never write the host.
+Reconstruction is hash-checked, not a permissive undo.
+"""
 from __future__ import annotations
-
 import difflib
 import hashlib
 from pathlib import Path
 
+BASELINE_SHA256 = "50c6309bf40eddf6337097656d75f7406d4dca9a94d6c7d2df39934aefcdc421"
+BASELINE_COMMIT = "4ba4af338f0fbfec2bf5f794a2cdb7435d38bb8b"
+ORIGINAL_DISCOVER = '''    elif page == "/discover":
+        title, subtitle, eyebrow = "Discover", "Recent links from your feeds.", "FEEDS"
+        actions = action_form("/refresh", "Refresh feeds", True)
+        content = banner("From your feeds", "Mark Useful or Skip as you read.", "◇")
+        content += "<div class='page-layout'>" + section("News digest", "Recent stories from configured sources", f"{len(brief['news'])} stories", f"<ul class='list'>{news}</ul>")
+        content += "<div class='page-stack'>" + section("Reading queue", "Stories and feedback", "READING", f"<div class='mini-stat'><span>Stories</span><strong>{len(brief['news'])}</strong></div><div class='mini-stat'><span>Feedback</span><strong>Useful / Skip</strong></div><a class='side-action' href='/learning'>View papers →</a>")
+        content += note("Sources", "The digest uses configured RSS feeds. Source links open in a new tab; feedback stays local.") + "</div></div>"
+'''
+INTEGRATED_DISCOVER = '''    elif page == "/discover":
+        from discover.ui import render_discover_content
+        from discover.integration import get_bridge
+        title, subtitle, eyebrow = "Discover", "Your daily reading, with sources and context.", "FEEDS"
+        actions = ""
+        view = brief.get("_discover_view")
+        content = render_discover_content(view if view is not None else get_bridge(ROOT).view(), CSRF)
+'''
+EDITS = (
+    ("from zoneinfo import ZoneInfo\n", "from zoneinfo import ZoneInfo\nfrom discover.integration import handle_host_get, handle_host_post\n"),
+    (ORIGINAL_DISCOVER, INTEGRATED_DISCOVER),
+    ('            page = url.path\n', '            page = url.path\n            if handle_host_get(self, ROOT, render):\n                return\n'),
+    ('        def do_POST(self):\n', '        def do_POST(self):\n            if handle_host_post(self, ROOT, CSRF):\n                return\n'),
+)
+
+def _transform(source, *, reverse=False):
+    for before, after in reversed(EDITS) if reverse else EDITS:
+        old, new = (after, before) if reverse else (before, after)
+        if source.count(old) != 1:
+            raise ValueError("Host baseline changed; review the integration instead of guessing.")
+        source = source.replace(old, new, 1)
+    return source
+
+def baseline_source(root):
+    current = (Path(root) / "personal_agent.py").read_text(encoding="utf-8")
+    if hashlib.sha256(current.encode()).hexdigest() == BASELINE_SHA256:
+        return current
+    original = _transform(current, reverse=True)
+    if hashlib.sha256(original.encode()).hexdigest() != BASELINE_SHA256:
+        raise ValueError("Protected host content differs from the pinned baseline.")
+    return original
 
 def build_patch(root):
-    root = Path(root)
-    source = root / "personal_agent.py"
-    original = source.read_text(encoding="utf-8")
-    modified = original
-    edits = [
-        ("from zoneinfo import ZoneInfo\n", "from zoneinfo import ZoneInfo\nfrom discover.integration import get_bridge, host_discover_page\n"),
-        ('    news, papers = choose_stories(con,"news"), choose_stories(con,"paper")\n',
-         '    news = get_bridge(ROOT, config()).service.legacy_news(now())\n    papers = choose_stories(con,"paper")\n'),
-        ('def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):\n',
-         'def render(brief, notice="", page="/", calendar_month=None, calendar_day=None, discover_view=None):\n'),
-        ('            page = url.path\n',
-         '            page = url.path\n            if page == "/discover":\n                return self.respond(200, host_discover_page(render, get_bridge(ROOT, config())))\n'),
-        ('            page = form.get("page", ["/"])[0]\n',
-         '            if self.path in ("/discover/refresh", "/discover/feedback", "/discover/open"):\n'
-         '                if any(len(values) != 1 for values in form.values()):\n'
-         '                    return self.respond(400, "Repeated form fields are not accepted.")\n'
-         '                status, location, message = get_bridge(ROOT, config()).action(\n'
-         '                    self.path, {key: values[0] for key, values in form.items()}, csrf=CSRF)\n'
-         '                if status == 303:\n'
-         '                    self.send_response(303)\n'
-         '                    self.send_header("Location", location)\n'
-         '                    self.send_header("Cache-Control", "no-store")\n'
-         '                    self.end_headers()\n'
-         '                    return\n'
-         '                return self.respond(status, message)\n'
-         '            page = form.get("page", ["/"])[0]\n'),
-    ]
-    for before, after in edits:
-        if modified.count(before) != 1:
-            raise ValueError("Host baseline changed; review the integration patch instead of guessing.")
-        modified = modified.replace(before, after, 1)
-    start = modified.index('    elif page == "/discover":\n')
-    end = modified.index('    elif page == "/learning":\n', start)
-    modified = modified[:start] + (
-        '    elif page == "/discover":\n'
-        '        from discover.ui import render_discover_content\n'
-        '        title, subtitle, eyebrow = "Discover", "Your daily reading, with sources and context.", "FEEDS"\n'
-        '        actions = ""\n'
-        '        view = discover_view if discover_view is not None else get_bridge(ROOT, config()).view()\n'
-        '        content = render_discover_content(view, CSRF)\n'
-    ) + modified[end:]
-    patch = "".join(difflib.unified_diff(original.splitlines(keepends=True), modified.splitlines(keepends=True),
-        fromfile="a/personal_agent.py", tofile="b/personal_agent.py"))
-    return patch, modified, hashlib.sha256(source.read_bytes()).hexdigest()
-
+    original = baseline_source(root)
+    modified = _transform(original)
+    patch = "".join(difflib.unified_diff(original.splitlines(keepends=True), modified.splitlines(keepends=True), fromfile="a/personal_agent.py", tofile="b/personal_agent.py"))
+    return patch, modified, BASELINE_SHA256
 
 if __name__ == "__main__":
     root = Path(__file__).resolve().parents[2]
     patch, _, baseline = build_patch(root)
-    target = root / "discover" / "integration.patch"
-    target.write_text(patch, encoding="utf-8", newline="\n")
-    print(f"Wrote unapplied integration patch. Host SHA-256: {baseline}")
+    (root / "discover" / "integration.patch").write_text(patch, encoding="utf-8", newline="\n")
+    print(f"Wrote reproducible Discover-only patch. Normalized host baseline SHA-256: {baseline}")
