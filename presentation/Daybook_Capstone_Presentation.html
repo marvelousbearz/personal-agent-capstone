@@ -270,57 +270,6 @@
   </aside>
 </section>
       <section class="slide divider lilac" data-title="Part 04 divider"><div><span class="eyebrow">Chapter 04</span><div class="divider-line"></div><h1>Learning<br>radar</h1></div><div class="outline-symbol" aria-hidden="true">✦</div><span class="chapter-no" aria-hidden="true">04</span><div class="footer-line"><span>Daybook / Learning radar</span><span>12</span></div></section>
-      <section class="slide empty-cover lilac" data-title="Learning cover"><div class="cover-index"><span>Daybook / 04</span><i aria-hidden="true">✦</i></div><h1 class="big-word">Learning<br>radar</h1><span class="ambient" aria-hidden="true">✦</span><div class="footer-line"><span>Section cover</span><span>13</span></div></section>
-      <section class="slide divider red" data-title="Part 05 divider"><div><span class="eyebrow">Chapter 05</span><div class="divider-line"></div><h1>Life admin</h1></div><div class="outline-symbol" aria-hidden="true">☼</div><span class="chapter-no" aria-hidden="true">05</span><div class="footer-line"><span>Daybook / Life admin</span><span>14</span></div></section>
-      <section class="slide life-admin-layout red" data-title="Life admin integrated workflow">
-        <div><span class="overline eyebrow">Chapter 05 / Integrated workflow</span><h1>From notice<br>to scheduled action.</h1><p class="lead">Life Admin combines mail extraction (Module E) with constraint-based time planning (Module D). One actionable notice becomes one visible plan block.</p><p class="life-bottleneck"><strong>Bottleneck:</strong> Module E extraction accuracy determines whether Module D receives complete and correct work.</p></div>
-        <div class="life-flow">
-          <div><b>01 / EXTRACT</b><h3>Understand the email</h3><p>Identify bills, renewals, appointments and other actions. Resolve dates and distinguish clear, ambiguous or ignored items.</p></div>
-          <div><b>02 / PRIORITIZE</b><h3>Build the task set</h3><p>Convert verified reminders into tasks with deadlines, durations and source references. Preserve human edits and reminder status.</p></div>
-          <div><b>03 / PLAN</b><h3>Reserve feasible time</h3><p>Place blocks around calendar events and sleep, then preserve fixed-time and preparation constraints.</p></div>
-        </div>
-        <div class="footer-line"><span>Life admin / Module E feeds Module D</span><span>15</span></div>
-      </section>
-      <section class="slide life-admin-layout red" data-title="Life admin time planner evaluation">
-        <div><span class="overline eyebrow">Module D / Time planner</span><h1>Planning is constrained,<br>but deadline errors remain.</h1><p class="lead">Standard, large-block and mixed datasets test whether generated plans avoid overload, missed deadlines and skipped work.</p></div>
-        <div class="life-panel">
-          <table class="life-table" aria-label="Time planner evaluation results">
-            <thead><tr><th>Constraint</th><th>Standard</th><th>Large blocks</th><th>Mixed</th></tr></thead>
-            <tbody>
-              <tr><td>Overloaded days</td><td>0 / 0</td><td>0 / 0</td><td>0 / 0</td></tr>
-              <tr class="is-key"><td>Work after deadline</td><td>0 / 0</td><td>2 / 2</td><td class="hl">4 / 3</td></tr>
-              <tr><td>Skipped exercise blocks</td><td>0 / 0</td><td>0 / 0</td><td>0 / 0</td></tr>
-            </tbody>
-          </table>
-          <p class="life-findings">Each cell shows <strong>rule-based / AI-based</strong>. Both approaches were clean on the standard set; the AI-based planner improved the mixed dataset from 4 deadline violations to 3.</p>
-          <div class="life-metrics"><div><strong>0</strong><span>standard violations</span></div><div><strong>2 vs 2</strong><span>large-block deadline errors</span></div><div><strong>4 vs 3</strong><span>mixed deadline errors</span></div></div>
-        </div>
-        <div class="footer-line"><span>Life admin / Module D evaluation</span><span>16</span></div>
-      </section>
-      <section class="slide life-admin-layout red" data-title="Life admin reminder evaluation">
-        <div><span class="overline eyebrow">Module E / Life admin</span><h1>AI improves extraction,<br>not yet perfectly.</h1><p class="lead">A 60-email held-out set measures correct, missed and false reminders. A 333-email real-life set measures practical false positives.</p></div>
-        <div class="life-eval-grid">
-          <div class="life-panel"><b style="font-size:10px;letter-spacing:.12em;color:#9e754c">60-EMAIL TEST SET</b>
-            <table class="life-table" aria-label="Life admin held-out reminder results">
-              <thead><tr><th>Result</th><th>Ground truth</th><th>Rule</th><th>AI</th><th>ChatGPT</th></tr></thead>
-              <tbody><tr><td>Correct</td><td>29</td><td>16</td><td class="hl">25</td><td>29</td></tr><tr><td>Missed</td><td>0</td><td>11</td><td class="hl">2</td><td>0</td></tr><tr><td>Wrong</td><td>0</td><td>2</td><td>2</td><td>0</td></tr></tbody>
-            </table>
-          </div>
-          <div class="life-panel"><b style="font-size:10px;letter-spacing:.12em;color:#9e754c">333 REAL EMAILS</b><div class="life-metrics"><div><strong>3</strong><span>ground truth found by all</span></div><div><strong>38 / 14 / 11</strong><span>rule / AI / ChatGPT false positives</span></div><div><strong>Receipt</strong><span>common false-positive source</span></div></div></div>
-        </div>
-        <div class="footer-line"><span>Life admin / Module E evaluation</span><span>17</span></div>
-      </section>
-      <section class="slide red" data-title="Life admin conclusion" style="display:flex;flex-direction:column;justify-content:center">
-        <div><span class="overline eyebrow">Conclusion / Modules D + E</span><h1 class="title-lg">Extraction accuracy matters,<br>but scheduling must be actionable.</h1><p class="lead">Life Admin works end-to-end only when reminders are grounded, verified and translated into feasible time blocks.</p></div>
-        <div class="life-takeaway">
-          <div><b>1 · Extract</b><p>AI reduced missed reminders from 11 to 2 on the 60-email test set, but paid receipts remain a false-positive risk.</p></div>
-          <div><b>2 · Integrate</b><p>Verified email items become planner tasks with deadlines and source references; human edits retain priority over future checks.</p></div>
-          <div><b>3 · Improve</b><p>Next, enforce work completion, record all constraint violations, and add stronger paid-status and renewal validation.</p></div>
-        </div>
-        <div class="footer-line"><span>Daybook / Life admin conclusion</span><span>18</span></div>
-      </section>
-    </main>
-    <nav class="nav-bottom" aria-label="Slide navigation"><div class="nav-left"><b id="slideNumber">01 / 18</b><span id="slideTitle">Cover</span></div><span class="nav-hint">← → to navigate · F fullscreen · Space timer</span><div class="nav-buttons"><button id="previous" type="button" aria-label="Previous slide">←</button><button id="next" type="button" aria-label="Next slide">→</button></div></nav>
       <section class="slide lilac lr-talk" data-title="Learning / A personal bookshelf">
         <span class="overline eyebrow">Chapter 04 / Learning radar</span>
         <h1>Which tab should I open first?</h1>
@@ -350,9 +299,55 @@
         <div class="footer-line"><span>Daybook / Learning radar</span><span>14</span></div>
       </section>
       <section class="slide divider red" data-title="Part 05 divider"><div><span class="eyebrow">Chapter 05</span><div class="divider-line"></div><h1>Life admin</h1></div><div class="outline-symbol" aria-hidden="true">☼</div><span class="chapter-no" aria-hidden="true">05</span><div class="footer-line"><span>Daybook / Life admin</span><span>15</span></div></section>
-      <section class="slide empty-cover red" data-title="Life admin cover"><div class="cover-index"><span>Daybook / 05</span><i aria-hidden="true">☼</i></div><h1 class="big-word">Life admin</h1><span class="ambient" aria-hidden="true">☼</span><div class="footer-line"><span>Section cover</span><span>16</span></div></section>
+      <section class="slide life-admin-layout red" data-title="Life admin integrated workflow">
+        <div><span class="overline eyebrow">Chapter 05 / Integrated workflow</span><h1>From notice<br>to scheduled action.</h1><p class="lead">Life Admin combines mail extraction (Module E) with constraint-based time planning (Module D). One actionable notice becomes one visible plan block.</p><p class="life-bottleneck"><strong>Bottleneck:</strong> Module E extraction accuracy determines whether Module D receives complete and correct work.</p></div>
+        <div class="life-flow">
+          <div><b>01 / EXTRACT</b><h3>Understand the email</h3><p>Identify bills, renewals, appointments and other actions. Resolve dates and distinguish clear, ambiguous or ignored items.</p></div>
+          <div><b>02 / PRIORITIZE</b><h3>Build the task set</h3><p>Convert verified reminders into tasks with deadlines, durations and source references. Preserve human edits and reminder status.</p></div>
+          <div><b>03 / PLAN</b><h3>Reserve feasible time</h3><p>Place blocks around calendar events and sleep, then preserve fixed-time and preparation constraints.</p></div>
+        </div>
+        <div class="footer-line"><span>Life admin / Module E feeds Module D</span><span>16</span></div>
+      </section>
+      <section class="slide life-admin-layout red" data-title="Life admin time planner evaluation">
+        <div><span class="overline eyebrow">Module D / Time planner</span><h1>Planning is constrained,<br>but deadline errors remain.</h1><p class="lead">Standard, large-block and mixed datasets test whether generated plans avoid overload, missed deadlines and skipped work.</p></div>
+        <div class="life-panel">
+          <table class="life-table" aria-label="Time planner evaluation results">
+            <thead><tr><th>Constraint</th><th>Standard</th><th>Large blocks</th><th>Mixed</th></tr></thead>
+            <tbody>
+              <tr><td>Overloaded days</td><td>0 / 0</td><td>0 / 0</td><td>0 / 0</td></tr>
+              <tr class="is-key"><td>Work after deadline</td><td>0 / 0</td><td>2 / 2</td><td class="hl">4 / 3</td></tr>
+              <tr><td>Skipped exercise blocks</td><td>0 / 0</td><td>0 / 0</td><td>0 / 0</td></tr>
+            </tbody>
+          </table>
+          <p class="life-findings">Each cell shows <strong>rule-based / AI-based</strong>. Both approaches were clean on the standard set; the AI-based planner improved the mixed dataset from 4 deadline violations to 3.</p>
+          <div class="life-metrics"><div><strong>0</strong><span>standard violations</span></div><div><strong>2 vs 2</strong><span>large-block deadline errors</span></div><div><strong>4 vs 3</strong><span>mixed deadline errors</span></div></div>
+        </div>
+        <div class="footer-line"><span>Life admin / Module D evaluation</span><span>17</span></div>
+      </section>
+      <section class="slide life-admin-layout red" data-title="Life admin reminder evaluation">
+        <div><span class="overline eyebrow">Module E / Life admin</span><h1>AI improves extraction,<br>not yet perfectly.</h1><p class="lead">A 60-email held-out set measures correct, missed and false reminders. A 333-email real-life set measures practical false positives.</p></div>
+        <div class="life-eval-grid">
+          <div class="life-panel"><b style="font-size:10px;letter-spacing:.12em;color:#9e754c">60-EMAIL TEST SET</b>
+            <table class="life-table" aria-label="Life admin held-out reminder results">
+              <thead><tr><th>Result</th><th>Ground truth</th><th>Rule</th><th>AI</th><th>ChatGPT</th></tr></thead>
+              <tbody><tr><td>Correct</td><td>29</td><td>16</td><td class="hl">25</td><td>29</td></tr><tr><td>Missed</td><td>0</td><td>11</td><td class="hl">2</td><td>0</td></tr><tr><td>Wrong</td><td>0</td><td>2</td><td>2</td><td>0</td></tr></tbody>
+            </table>
+          </div>
+          <div class="life-panel"><b style="font-size:10px;letter-spacing:.12em;color:#9e754c">333 REAL EMAILS</b><div class="life-metrics"><div><strong>3</strong><span>ground truth found by all</span></div><div><strong>38 / 14 / 11</strong><span>rule / AI / ChatGPT false positives</span></div><div><strong>Receipt</strong><span>common false-positive source</span></div></div></div>
+        </div>
+        <div class="footer-line"><span>Life admin / Module E evaluation</span><span>18</span></div>
+      </section>
+      <section class="slide red" data-title="Life admin conclusion" style="display:flex;flex-direction:column;justify-content:center">
+        <div><span class="overline eyebrow">Conclusion / Modules D + E</span><h1 class="title-lg">Extraction accuracy matters,<br>but scheduling must be actionable.</h1><p class="lead">Life Admin works end-to-end only when reminders are grounded, verified and translated into feasible time blocks.</p></div>
+        <div class="life-takeaway">
+          <div><b>1 · Extract</b><p>AI reduced missed reminders from 11 to 2 on the 60-email test set, but paid receipts remain a false-positive risk.</p></div>
+          <div><b>2 · Integrate</b><p>Verified email items become planner tasks with deadlines and source references; human edits retain priority over future checks.</p></div>
+          <div><b>3 · Improve</b><p>Next, enforce work completion, record all constraint violations, and add stronger paid-status and renewal validation.</p></div>
+        </div>
+        <div class="footer-line"><span>Daybook / Life admin conclusion</span><span>19</span></div>
+      </section>
     </main>
-    <nav class="nav-bottom" aria-label="Slide navigation"><div class="nav-left"><b id="slideNumber">01 / 16</b><span id="slideTitle">Cover</span></div><span class="nav-hint">← → to navigate · F fullscreen · Space timer</span><div class="nav-buttons"><button id="previous" type="button" aria-label="Previous slide">←</button><button id="next" type="button" aria-label="Next slide">→</button></div></nav>
+    <nav class="nav-bottom" aria-label="Slide navigation"><div class="nav-left"><b id="slideNumber">01 / 19</b><span id="slideTitle">Cover</span></div><span class="nav-hint">← → to navigate · F fullscreen · Space timer</span><div class="nav-buttons"><button id="previous" type="button" aria-label="Previous slide">←</button><button id="next" type="button" aria-label="Next slide">→</button></div></nav>
   </div>
   <script>
     (() => {
