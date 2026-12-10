@@ -1,0 +1,126 @@
+{
+  "reviewed_at": "2026-12-08T19:21:14.849215+00:00",
+  "base_commit": "4ba4af338f0fbfec2bf5f794a2cdb7435d38bb8b",
+  "previous_release": "f53f52dd021d263d972aabbba00c264bc219b2bb",
+  "branch": "codex/discover",
+  "disposition": "Accepted for Draft PR review; course completion not established",
+  "latest_tests": {
+    "discover": {
+      "passed": 177,
+      "run": 177,
+      "skipped": 0
+    },
+    "captured_replay": {
+      "passed": 87,
+      "original_articles": 54,
+      "human_observations": 0
+    },
+    "integrated": {
+      "passed": 18,
+      "run": 21,
+      "matches_original_failure_set": true,
+      "preexisting_failed_tests": [
+        "test_apple_calendar_utc_event_appears_on_local_day (test_core.CoreTests.test_apple_calendar_utc_event_appears_on_local_day)",
+        "test_calendar_sync_replaces_only_requested_month (test_core.CoreTests.test_calendar_sync_replaces_only_requested_month)",
+        "test_qq_sync_reads_without_marking_mail_and_saves_code_locally (test_core.CoreTests.test_qq_sync_reads_without_marking_mail_and_saves_code_locally)"
+      ]
+    },
+    "integration_patch_applied": false,
+    "integration_patch_check": true
+  },
+  "code_sha256": {
+    "contracts.py": "416b5ec18d99c8dd5c59de087d136e60ec59a15f46e24a8fb8664ecd887d2be5",
+    "ingestion.py": "09567b3646112bbb3d6b7f8285e9d61e856496e92865ad5bf7b4371bd2cccb66",
+    "service.py": "12c0d61c79f2768aa1c2794b447835b373ec1ef477461bb636019410e02cc14a",
+    "evaluation.py": "9196a43d855edf7b13c2a79e21c63beacac4e9bf0ac97b63dfa176343b6e8c7c",
+    "tools/fresh_input_check.py": "25f02a97627fb0c54885889cdb606f89db4ed1051b03d0cfa55ef1c2019e1077",
+    "tools/backtest_check.py": "0271c540bbf5e744fbcbbfa704e88713c0e65d56e0a7340aedc882f5bbd05451"
+  },
+  "new_test_file_sha256": "ec334b420d71c31531bbf6d9109ca452cfdf4b6d0f755171a989c4a17a249d06",
+  "evidence_sha256": {
+    "data/discover-checks/prepush-ingestion-boundary-tests.json": "f1aeb24a4c948826ef4d183e6e76345465c6eb734d3072895a369e9802c92bd7",
+    "data/discover-backtests/replay-ypn_o2c7/backtest_report.json": "6b8bcb18847f66188a7ea565498e9267e78538dc7da1321f92d4545c8b5d365b",
+    "data/discover-checks/prepush-integrated-tests.json": "59cd688e8ebe5989c2a6f8762e9b1efbb38a2470d451e6b437e3c34606a140af",
+    "data/discover-checks/baseline_tests.json": "298fb23ea18a1bf8b6beceb20500e9f22621d56aa39e8558e755b02d7b594535"
+  },
+  "original_team_files": [
+    {
+      "path": ".gitignore",
+      "sha256": "426e4cbfd3fd25f48c109a5fd6be8512e698223d8a85d2581554ca350ae29543",
+      "unchanged": true
+    },
+    {
+      "path": "README.md",
+      "sha256": "57b60107282b130bd3988ef457cf2ab34a8e297f72bdb2d9b59cb4186d5cadc0",
+      "unchanged": true
+    },
+    {
+      "path": "apple_calendar.js",
+      "sha256": "9c392c10d075fc0763e790a1be8fdb66704bf4da3fd7549e6a1c5f919087b0b1",
+      "unchanged": true
+    },
+    {
+      "path": "config.example.json",
+      "sha256": "cbda1f8d3d0130f6a93d6290e0aaec768882f09f1b24ed57afb7258392b2e52a",
+      "unchanged": true
+    },
+    {
+      "path": "evaluate.py",
+      "sha256": "378a34bcb5ad31810d24fb5fe183b147370ee2df2853b234d8536c53437b6d48",
+      "unchanged": true
+    },
+    {
+      "path": "evaluation/digest_ratings.csv",
+      "sha256": "446eb71626e7bec64ece95cdc66014e829679ccfe7c75b3b40e6f51d38b3d836",
+      "unchanged": true
+    },
+    {
+      "path": "evaluation/email_labels.csv",
+      "sha256": "c4149ac37451531d303ff0449ca2b000ae067cdb29ea685f032bfa8d84833b8c",
+      "unchanged": true
+    },
+    {
+      "path": "evaluation/failure_cases.csv",
+      "sha256": "6f63891ccce938592e49a77a3e6fd8df60e680536b920a62614749330f725d17",
+      "unchanged": true
+    },
+    {
+      "path": "personal_agent.py",
+      "sha256": "2071816d43d8beb561eab2e09f71740089bdd1c6e6c1e8ff7171ccf6291ee552",
+      "unchanged": true
+    },
+    {
+      "path": "pyproject.toml",
+      "sha256": "09d6696c1303e7395e27d3e41a13577f756dab0ee1ada2c18d85d07de681c517",
+      "unchanged": true
+    },
+    {
+      "path": "tests/test_core.py",
+      "sha256": "4a7f819a6a610d3e524d6bd4417e2dc143894987a8070346227fec26fcaaa387",
+      "unchanged": true
+    },
+    {
+      "path": "uv.lock",
+      "sha256": "deb73380abd1c065bb5af2921e416134e4ff151251c6d66143549b00679d496d",
+      "unchanged": true
+    }
+  ],
+  "publication_scan": {
+    "historical_blobs_at_previous_release": 94,
+    "credential_pattern_matches": 0,
+    "current_text_files_checked": 58,
+    "non_english_script_files": 0,
+    "raw_publisher_bodies_databases_and_keys_tracked": false,
+    "scope": "Targeted patterns and reviewed file inventory, not a universal secret-detection guarantee"
+  },
+  "production_change": "Catch publication timestamp UTC rollover while retaining healthy feed siblings; explicit invalid import errors",
+  "paid_calls": 0,
+  "human_study_completed": false,
+  "unresolved_course_gates": [
+    "Approved Reddit access or explicit course scope decision",
+    "Course acceptance and permission evidence for manually imported publisher-prepared newsletter/transcript text",
+    "Actual five-day same-participant comparison, plain-model output, misses and category results",
+    "Leader integration, real daily operation, target-machine/clean-checkout reproduction",
+    "Team-wide analyzed failures, presentation and final artifacts"
+  ]
+}

@@ -1,0 +1,14 @@
+[
+  {
+    "id": "eff-updates",
+    "name": "Electronic Frontier Foundation",
+    "url": "https://www.eff.org/rss/updates.xml",
+    "kind": "feed"
+  },
+  {
+    "id": "nasa-news",
+    "name": "NASA",
+    "url": "https://www.nasa.gov/news-release/feed/",
+    "kind": "feed"
+  }
+]
