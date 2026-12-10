@@ -993,7 +993,7 @@ def overview_clock(day):
             f"<div class='clock-zone'>{esc(zone)}</div></div>")
 
 
-def pet_panel(notice=""):
+def pet_panel(notice="", page="/"):
     esc = html.escape
     pet, history = get_pet()
     species = pet["species"] if pet else "cat"
@@ -1014,7 +1014,7 @@ def pet_panel(notice=""):
                  f"<h3>{esc(pet['name'])}</h3><p>A small pause in your day, whenever you need one.</p>"
                  f"<div class='pet-history' aria-label='Recent pet conversation'>{bubbles}</div>"
                  "<form class='pet-message-form' method='post' action='/pet-chat'>"
-                 f"<input type='hidden' name='csrf' value='{CSRF}'><input type='hidden' name='page' value='/'>"
+                 f"<input type='hidden' name='csrf' value='{CSRF}'><input type='hidden' name='page' value='{page}'>"
                  "<label for='pet-message'>Say something</label><div class='pet-input-row'>"
                  "<input id='pet-message' name='message' maxlength='500' required autocomplete='off' placeholder='How was your day?'>"
                  "<button class='pet-submit' type='submit'>Send ↗</button></div></form>"
@@ -1029,7 +1029,7 @@ def pet_panel(notice=""):
         inner = ("<span class='pet-kicker'>A LITTLE COMPANY</span><h3>Someone to come home to</h3>"
                  "<p>Choose a companion, give them a name, and start a conversation.</p>"
                  "<form class='pet-adopt-form' method='post' action='/adopt-pet'>"
-                 f"<input type='hidden' name='csrf' value='{CSRF}'><input type='hidden' name='page' value='/'>"
+                 f"<input type='hidden' name='csrf' value='{CSRF}'><input type='hidden' name='page' value='{page}'>"
                  f"<label>Choose your pet</label><div class='pet-choices'>{choices}</div>"
                  "<label for='pet-name'>Give them a name</label><div class='pet-input-row'>"
                  "<input id='pet-name' name='name' maxlength='24' required autocomplete='off' placeholder='A name you like'>"
@@ -1150,7 +1150,7 @@ def calendar_month_view(today, month=None, day=None):
     return month_html, by_day.get(selected, []), selected, month_key, len(unique_ids), bool(synced)
 
 
-def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
+def render(brief, notice="", page="/", calendar_month=None, calendar_day=None, shelf="1"):
     esc = html.escape
     day = brief["day"]
     agent = brief.get("agent", {})
@@ -1273,12 +1273,10 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
         view = brief.get("_discover_view")
         content = render_discover_content(view if view is not None else get_bridge(ROOT).view(), CSRF)
     elif page == "/learning":
-        title, subtitle, eyebrow = "Learning radar", "Papers from your arXiv feed.", "PAPERS"
-        actions = action_form("/refresh", "Refresh papers", True)
-        content = banner("Papers to read", "Choose one paper and try an idea from it.", "✦")
-        content += "<div class='page-layout'>" + section("Recommended papers", "From the arXiv learning feed", f"{len(brief['learning'])} picks", f"<ul class='list'>{learning}</ul>")
-        content += "<div class='page-stack'>" + section("Reading steps", "For a paper you choose", "3 STEPS", "<div class='mini-stat'><span>01</span><strong>Read the abstract</strong></div><div class='mini-stat'><span>02</span><strong>Reproduce one idea</strong></div><div class='mini-stat'><span>03</span><strong>Note a limitation</strong></div>")
-        content += note("Your settings", f"Level: {esc(config()['learning_level'])}. Interests come from your local config file.") + "</div></div>"
+        import learning_radar
+        title, subtitle, eyebrow = "Learning radar", "Resources for your interests and reading level.", "LEARNING"
+        actions = action_form("/learning/refresh", "Refresh arXiv papers", True)
+        content = learning_radar.render(db, config(), action_form, shelf) + pet_panel(notice if notice.startswith(("Pet:", "Pet failed:")) else "", page)
     else:
         title, subtitle, eyebrow = "Life admin", "Bills, renewals, and other dates from email.", "REMINDERS"
         actions = mail_sync_button
@@ -1287,11 +1285,11 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
         content += "<div class='page-stack'>" + section("Overlapping dates", "Deadlines on calendar event days", f"{len(brief['clashes'])} overlaps", f"<ul class='list'>{clashes}</ul>")
         content += note("Check the source", "Dates found in email may be incomplete. Open the original message for details.") + "</div></div>" + qq_dialog()
 
-    if page == "/" and notice.startswith(("Pet failed:", "Pet:")):
+    if page in ("/", "/learning") and notice.startswith(("Pet failed:", "Pet:")):
         notice = ""
     notice_class = "notice error" if notice.startswith(("Action failed:", "抽牌失败：")) else "notice"
     top_date = "" if page == "/" else f"<span class='date-chip'>{esc(display_date)}</span>"
-    page_script = CLOCK_SCRIPT + PET_SCRIPT if page == "/" else TAROT_SCRIPT if page == "/calendar" else ""
+    page_script = CLOCK_SCRIPT + PET_SCRIPT if page == "/" else PET_SCRIPT if page == "/learning" else TAROT_SCRIPT if page == "/calendar" else ""
     heading_html = esc(title)
     folio = f"{list(PAGES).index(page) + 1:02d} / {len(PAGES):02d}"
     return f"""<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><meta name='theme-color' content='#315d57'><title>{esc(page_name)} · Daybook</title><style>{STYLE}</style></head><body>
@@ -1327,17 +1325,18 @@ def serve(port):
     class Handler(BaseHTTPRequestHandler):
         def respond(self, code, body):
             raw=body.encode(); self.send_response(code); self.send_header("Content-Type","text/html; charset=utf-8"); self.send_header("Content-Length",str(len(raw))); self.send_header("Cache-Control","no-store"); self.end_headers(); self.wfile.write(raw)
-        def redirect_with_notice(self, page, note, month=None, day=None):
+        def redirect_with_notice(self, page, note, month=None, day=None, shelf=None):
             token = secrets.token_urlsafe(12)
             with FLASH_LOCK:
                 if len(FLASH) >= 64: FLASH.clear()
                 FLASH[token] = (page, note)
             self.send_response(303)
             query = {"notice": token}
+            if page == "/learning" and shelf: query["shelf"] = shelf
             if page == "/calendar" and month:
                 query["month"] = month
                 if day: query["day"] = day
-            fragment = "#pet" if page == "/" and note.startswith(("Pet failed:", "Pet:")) else ""
+            fragment = "#pet" if page in ("/", "/learning") and note.startswith(("Pet failed:", "Pet:")) else ""
             self.send_header("Location", page + "?" + urllib.parse.urlencode(query) + fragment)
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
@@ -1352,7 +1351,7 @@ def serve(port):
             notice = saved[1] if saved and saved[0] == page else ""
             query = urllib.parse.parse_qs(url.query)
             self.respond(200,render(build_brief(), notice, page,
-                                    query.get("month", [None])[0], query.get("day", [None])[0]))
+                                    query.get("month", [None])[0], query.get("day", [None])[0], query.get("shelf", ["1"])[0]))
         def do_POST(self):
             if handle_host_post(self, ROOT, CSRF):
                 return
@@ -1365,6 +1364,9 @@ def serve(port):
             try:
                 if self.path == "/sync-qq-mail":
                     note = sync_qq_mail(form.get("email", [""])[0], form.get("authorization_code", [""])[0])
+                elif self.path.startswith("/learning/") and page == "/learning":
+                    import learning_radar
+                    note = learning_radar.action(self.path, form, db, config(), load_openai_key, openai_text)
                 elif self.path == "/refresh":
                     result=fetch_feeds(); note=f"Feeds checked: {result['items_seen']} items; {len(result['feed_errors'])} source errors"
                 elif self.path in ("/update", "/sync-calendar"):
@@ -1376,10 +1378,10 @@ def serve(port):
                     draw_daily_tarot()
                     note = "今日塔罗已揭晓。"
                 elif self.path == "/adopt-pet":
-                    if page != "/": return self.respond(400, "Pet adoption belongs to Overview")
+                    if page not in ("/", "/learning"): return self.respond(400, "Invalid pet page")
                     note = "Pet: " + adopt_pet(form.get("species", [""])[0], form.get("name", [""])[0])
                 elif self.path == "/pet-chat":
-                    if page != "/": return self.respond(400, "Pet chat belongs to Overview")
+                    if page not in ("/", "/learning"): return self.respond(400, "Invalid pet page")
                     note = "Pet: " + talk_to_pet(form.get("message", [""])[0])
                 elif self.path == "/feedback":
                     con=db(); sid=form.get("id",[""])[0]; choice=form.get("choice",[""])[0]
@@ -1392,7 +1394,7 @@ def serve(port):
             build_brief(use_ai=self.path in ("/update", "/sync-calendar"))
             self.redirect_with_notice(page, note,
                                       form.get("month", [None])[0] if page == "/calendar" else None,
-                                      form.get("day", [None])[0] if page == "/calendar" else None)
+                                      form.get("day", [None])[0] if page == "/calendar" else None, form.get("shelf", [None])[0])
         def log_message(self, fmt,*args): print(fmt%args)
     server=ThreadingHTTPServer(("127.0.0.1",port),Handler)
     print(f"Open http://127.0.0.1:{port}")
