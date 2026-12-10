@@ -552,6 +552,8 @@ def parse_notice_dates(text):
 
 
 def resolve_relative_notice_dates(row):
+    if isinstance(row, sqlite3.Row):
+        row = dict(row)
     text = f"{row.get('subject', '')} {row.get('body', '')}".lower()
     received = str(row.get("received", "")).strip()
     anchor = None

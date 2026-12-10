@@ -396,6 +396,15 @@ class CoreTests(unittest.TestCase):
         analysis = agent.mail_analysis(row)
         self.assertEqual(analysis["dates"], [dt.date(2026, 12, 11)])
         self.assertIn(dt.date(2026, 12, 11), analysis["possible_dates"])
+        con = sqlite3.connect(":memory:")
+        con.row_factory = sqlite3.Row
+        sqlite_row = con.execute(
+            "select ? as subject, ? as body, ? as received",
+            (row["subject"], row["body"], row["received"]),
+        ).fetchone()
+        self.assertEqual(
+            agent.mail_analysis(sqlite_row)["dates"], [dt.date(2026, 12, 11)])
+        con.close()
         ai_result = {
             "email_type": "appointment", "classification": "clear",
             "title": "Confirm appointment", "due_date": "2026-12-11",
