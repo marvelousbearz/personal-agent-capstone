@@ -1,0 +1,150 @@
+{
+  "date": "2026-12-09",
+  "timezone": "Asia/Singapore",
+  "starting_release": "e4f5bb23267f76411c1d9413199c477393becdc1",
+  "hash_definition": "SHA-256 of local reviewed bytes; Git line-ending conversion may change text byte hashes.",
+  "code_sha256": {
+    "discover/__init__.py": "50b43ef0915d7c696c01337345ca8b97eacfdd9d20872bac1ea5c47e74f8a231",
+    "discover/__main__.py": "0abf45dc3eb15ae9d4e766a61567ba590a13e691f4b469c72c146e5aa9a9d7f8",
+    "discover/config.py": "f9911aab15bbd2fb12c0bdea6fec890c0a170f29919694d14594065fc0b31fb2",
+    "discover/contracts.py": "9ab870996581c1879bdd650c44bfab12d7ec4fbd04d1f7db88328c9c29decc88",
+    "discover/evaluation.py": "14ab48497c73793e73a16dd86497be24a5ffa4bc76300c90e372fc1c157c60ba",
+    "discover/ingestion.py": "baa4e0d38c2cd3f5a9cb069c96f0dc47b394ef45475d78109af09d8f3cfb07bb",
+    "discover/integration.py": "f2b01a24681233d84399111a85c0cae9d1cbe77173135b12171fb34b266c4cfb",
+    "discover/service.py": "d26011d049bf40b6766d5de1e9b3f456052ab7dda4af827256bce28aa05fb093",
+    "discover/tests/test_collection_hold.py": "846bf483748128f67bc8aa3357859ef0a1188d4cb9d3501c6eaafb40eb2ff93c",
+    "discover/tests/test_config.py": "2d5536a08aa2eec14af898ffd524915c9c821c8bfa88e2b9e0f5b5c30e84e5f8",
+    "discover/tests/test_evaluation.py": "75ea238f51a8950b792af95ec394880037d928809a0157accabb7459e14c3978",
+    "discover/tests/test_evaluation_form.py": "fc704a2ef48d0d6393e2d8d126b0320cd83cba54d306a72ffb964a9a5fbec7de",
+    "discover/tests/test_fresh_input_check.py": "24090deab0462561d80610f324030ff8ac699b49ceec76f6ee89dd069124d09f",
+    "discover/tests/test_http_guard.py": "36c6ce2da0b8d5865ee5b4fbad98d2ab371350319d8ee92327578e833e275266",
+    "discover/tests/test_independent_review.py": "b7c003d698b8123330c7845e9a14e1a5054b2e75db46380310ff7b0c197d8f0c",
+    "discover/tests/test_ingestion.py": "9a9972c6578764b167b3243bc94eaf1b6b1770a897c031fed003edae408b261a",
+    "discover/tests/test_integration.py": "0c05ff9e49878b4d4785c9a5dc8dfd8d3385daf2c43ffa51433eec1e888a56f7",
+    "discover/tests/test_service.py": "8103ce183bab4f7db40051942dc24a0d0fbb443d45700af917904fc4e0f0ee2a",
+    "discover/tests/test_source_attribution.py": "ec9f83ccac0c0fd0b52950639894bb462e4988cb5f0bc5f3b583ccf0975d639c",
+    "discover/tests/test_ui.py": "6d8291aef93b6e8227853995ac849cb8a1eeeda1664c73ee0a0b04c65dfa42a4",
+    "discover/tests/test_wall_clock_check.py": "8a594e86125db99792d8a00f4655a47cca0d084be799b5280d2e215301e48782",
+    "discover/tests/test_web.py": "88cfbbfcf480f6106f9d6de9e69fcecb263ec4b2886652eb744e57c04f400f19",
+    "discover/tools/backtest_check.py": "ea21184efeedb8ab6f55b56b0c47bd6609538a5bbd1a5eadfdb30dcb592315c9",
+    "discover/tools/build_integration_patch.py": "39c70f6568cf2ec30688e51aae788698a50ecdfbbcd05a69f111af629c7eaf98",
+    "discover/tools/fresh_input_check.py": "1397f04e75c6aed93bc5e4c778d5db60d2bd165c4cb534fe4c51c0495dda77da",
+    "discover/tools/integration_http_check.py": "67d951b5ca2400612d8904aef1871fe312ab10d272281195c40efa42563e79cc",
+    "discover/tools/live_check.py": "6277131cd92e3930472025f2248697ddd5bfba2042cc44abb58aafe5caafef3a",
+    "discover/tools/preview_fixture.py": "2f09a46fda0970c712ca642c4d4ab39e36de8e23a30a53f5cd3aee8251be491f",
+    "discover/tools/render_evaluation_form.py": "9e5ed47d0b4d908ad2489b9c476cdcd3749402858f5e962e0e107c7a9858c772",
+    "discover/tools/replay_preview.py": "4fc1769fcb6e67ea772929f9faafc3e528d68b6bcf9ee24670b38889a85b21bf",
+    "discover/tools/run_checks.py": "88ff7676ac50e0c020efb095696fad8e5cd56ae048111a710986ab185b20b62b",
+    "discover/tools/source_input_check.py": "6e745471a9e0df012c666cd443c8bf9110ad535c2388cd9f1330dc473bb9c386",
+    "discover/tools/wall_clock_check.py": "a914115e303a63cc41b8153ae717a49ef1162ee1a976a6f6f90926da0071aee3",
+    "discover/ui.py": "84c19fe9db72aa0c8fe16016daf555963f03a3f6db1c3675f5a896df9d9b5533",
+    "discover/web.py": "57c88413c2a75279fe5094dd0a3ee9e6e51e8cf299e17633c155ff19c11189cf",
+    "personal_agent.py": "c2cac3a6950f8196eab9a24f33c4c7d57a1c47e845c2c979b09a245ed3eff009",
+    "discover/profile.example.json": "9986551137b5ef4e8a58dc2fd72a2e7e9a31230e6ebaab2c5193dd4d0dab1fcb",
+    "discover/sources.example.json": "99fb426581804d966d281e155b5de897422e900223126f94e632cfaa0202af8b",
+    "discover/sources.live-check.json": "3c7cb0db15d6346757b397adcc261fc3c6f6c989e6d1a2872c0d2a08a67f7833",
+    "discover/integration.patch": "4159108aa55a7599d54b3e8a7024e754872b6faafa722828de50e45c31516ba7"
+  },
+  "reports": {
+    "discover": {
+      "local_report": "data/discover-checks/remaining-discover-final.json",
+      "sha256": "69e11ba783d0198dd815f1ac2a23e80f6816fbe49a198e21f19c25aed3290744",
+      "passed": 224,
+      "run": 224,
+      "skipped": 0
+    },
+    "baseline": {
+      "local_report": "data/discover-checks/remaining-baseline-final.json",
+      "sha256": "2639af9a836395431acf77e09cd145c7d2beb4aaa3c7f2e2a21041109b3e130b",
+      "passed": 18,
+      "run": 21
+    },
+    "integrated": {
+      "local_report": "data/discover-checks/remaining-integrated-final.json",
+      "sha256": "cddc6b9919e9308512b44f1a2f7ac6724a5a18ab7bc2cb97c8aaa672f105dbdf",
+      "passed": 18,
+      "run": 21
+    },
+    "http": {
+      "local_report": "data/discover-checks/remaining-http.json",
+      "sha256": "ce5cf46ba9e615ff9a2ffab05aa1b4a4815edde225669cb02805939338945df4",
+      "passed": 108,
+      "run": 108,
+      "listeners_closed": 4
+    },
+    "live": {
+      "local_report": "data/discover-live-checks/live-lfo5j_iw/live_report.json",
+      "sha256": "35d6c914b52c9c6b0760a9bb4d59cbe1b96496801418593088253c56e025ab3d",
+      "passed": 13,
+      "run": 13,
+      "received": 60,
+      "eligible": 26,
+      "selected": 5,
+      "sources": [
+        "EFF Updates",
+        "NASA"
+      ],
+      "started_at": "2026-12-09T13:06:40.666130+00:00",
+      "completed_at": "2026-12-09T13:06:42.717268+00:00",
+      "study_eligible": false
+    },
+    "clock_first": {
+      "local_report": "data/discover-wall-clock-checks/wall-clock-oabjnd3_/first_report.json",
+      "sha256": "cd6caca457e97cde1b7c3673b627ef26d98ef289b1fc5d81712ff66bd7ed23d0",
+      "passed": 11,
+      "run": 11,
+      "synthetic": true,
+      "actual_minute_boundary": "2026-12-09T21:01:00+08:00"
+    },
+    "clock_restart": {
+      "local_report": "data/discover-wall-clock-checks/wall-clock-oabjnd3_/restart_report.json",
+      "sha256": "d6d1b8fc991ba983953425a63c59f7fe1b8a9c7be63a828ec8dae44a58b349e9",
+      "passed": 7,
+      "run": 7,
+      "synthetic": true,
+      "same_date": true
+    },
+    "form_download": {
+      "local_report": "Local evaluation_form/browser_download_verification.json",
+      "sha256": "1600f8eecee13fdb3b1af0463bcad07c7ba57d054de76364a017474ca2dea72c",
+      "passed": 9,
+      "run": 9,
+      "synthetic": true,
+      "raw_export_sha256": "b7ce7f355aa45766ac1375a0af3a804d6dcd9198c511004a181ee9c268ab3604",
+      "narrow_viewport_verified": false
+    }
+  },
+  "known_windows_failures": [
+    [
+      "errors",
+      "test_apple_calendar_utc_event_appears_on_local_day (test_core.CoreTests.test_apple_calendar_utc_event_appears_on_local_day)",
+      "RuntimeError: Apple Calendar sync requires macOS; use import-ics elsewhere"
+    ],
+    [
+      "errors",
+      "test_calendar_sync_replaces_only_requested_month (test_core.CoreTests.test_calendar_sync_replaces_only_requested_month)",
+      "RuntimeError: Apple Calendar sync requires macOS; use import-ics elsewhere"
+    ],
+    [
+      "failures",
+      "test_qq_sync_reads_without_marking_mail_and_saves_code_locally (test_core.CoreTests.test_qq_sync_reads_without_marking_mail_and_saves_code_locally)",
+      "AssertionError: 438 != 384"
+    ]
+  ],
+  "human_observations": 0,
+  "paid_calls": 0,
+  "unresolved_quality_cases": [
+    "Event-level duplicate EFF blog/press release",
+    "Flattened NASA APOD navigation excerpt"
+  ],
+  "not_established": [
+    "Actual midnight rollover",
+    "Persistent unattended loop",
+    "All item-level content rights",
+    "Reddit access and course import acceptance",
+    "Actual plain-model and five-date human comparison",
+    "Leader demonstration machine",
+    "Main merge",
+    "Official submission"
+  ]
+}

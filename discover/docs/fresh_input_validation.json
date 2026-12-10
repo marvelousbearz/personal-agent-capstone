@@ -1,0 +1,704 @@
+{
+  "date": "2026-12-09",
+  "timezone": "Asia/Singapore",
+  "base_release": "77805dc8369889857273cf1f75422d2751461101",
+  "collection": {
+    "path": "data/discover-input-checks/input-27qyqler/collection.json",
+    "started_at": "2026-12-08T18:04:22.558762+00:00",
+    "completed_at": "2026-12-08T18:04:25.776724+00:00",
+    "code_sha256": {
+      "ingestion.py": "ed4f46fd62fd6b4839606145f68d46b1f49a998eb6ec88149f7db8f833c2abee",
+      "tools/source_input_check.py": "6f8160a69513796788628bdeb65dd0ad5c789e556c0fba8f8ab2b288e7e51d08",
+      "tools/fresh_input_check.py": "25f02a97627fb0c54885889cdb606f89db4ed1051b03d0cfa55ef1c2019e1077"
+    },
+    "captures": [
+      {
+        "id": "newsletter",
+        "url": "https://ai.tldr.tech/p/2026-12-08-tldr-ai",
+        "status": "ok",
+        "file": "newsletter-99f45530d386d84af78d732fe90803b15b2705061d99cc67128db63181a63d08.raw",
+        "bytes": 739379,
+        "sha256": "99f45530d386d84af78d732fe90803b15b2705061d99cc67128db63181a63d08",
+        "retrieved_at": "2026-12-08T18:04:23.794559+00:00"
+      },
+      {
+        "id": "transcript",
+        "url": "https://science.nasa.gov/solar-system/skywatching/skywatching-tips/whats-up-december-2026-skywatching-tips-from-nasa/",
+        "status": "ok",
+        "file": "transcript-1a5dcd0a488c445d2b0d55afb0b1943a406c07746b6b132f435bd4ec1bcd6191.raw",
+        "bytes": 309410,
+        "sha256": "1a5dcd0a488c445d2b0d55afb0b1943a406c07746b6b132f435bd4ec1bcd6191",
+        "retrieved_at": "2026-12-08T18:04:23.981589+00:00"
+      },
+      {
+        "id": "video_feed",
+        "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCryGec9PdUCLjpJW2mgCuLw",
+        "status": "ok",
+        "file": "video_feed-44bdbde97c25e2a664d5cc1b06d96027b0ae1f2975f9b896b065880ab3a1c63d.raw",
+        "bytes": 30853,
+        "sha256": "44bdbde97c25e2a664d5cc1b06d96027b0ae1f2975f9b896b065880ab3a1c63d",
+        "retrieved_at": "2026-12-08T18:04:24.433448+00:00"
+      },
+      {
+        "id": "nasa_policy",
+        "url": "https://www.nasa.gov/nasa-brand-center/images-and-media/",
+        "status": "ok",
+        "file": "nasa_policy-3c371482ff1f1077669f5cb3de85c2e364ac72956eee6aa966de224d6018dce3.raw",
+        "bytes": 319591,
+        "sha256": "3c371482ff1f1077669f5cb3de85c2e364ac72956eee6aa966de224d6018dce3",
+        "retrieved_at": "2026-12-08T18:04:24.751980+00:00"
+      },
+      {
+        "id": "bbc",
+        "url": "https://feeds.bbci.co.uk/news/technology/rss.xml",
+        "status": "ok",
+        "file": "bbc-c8f0d9e69c20512d68735d56e2846ed985a74dc7d502df42c7e6cbaa1b832794.raw",
+        "bytes": 15597,
+        "sha256": "c8f0d9e69c20512d68735d56e2846ed985a74dc7d502df42c7e6cbaa1b832794",
+        "retrieved_at": "2026-12-08T18:04:25.088673+00:00"
+      },
+      {
+        "id": "guardian",
+        "url": "https://www.theguardian.com/technology/rss",
+        "status": "ok",
+        "file": "guardian-4bb7818d3003a85dc543125a83316b3c17d11aa01dc6b1a6bcfc6066a481e408.raw",
+        "bytes": 110795,
+        "sha256": "4bb7818d3003a85dc543125a83316b3c17d11aa01dc6b1a6bcfc6066a481e408",
+        "retrieved_at": "2026-12-08T18:04:25.774716+00:00"
+      }
+    ],
+    "network_events": [
+      {
+        "at": "2026-12-08T18:04:22.558762+00:00",
+        "event": "dns_attempt",
+        "host": "ai.tldr.tech",
+        "port": 443
+      },
+      {
+        "at": "2026-12-08T18:04:22.574745+00:00",
+        "event": "dns_validated",
+        "host": "ai.tldr.tech",
+        "addresses": [
+          "2606:4700::6810:1878",
+          "2606:4700::6810:1778",
+          "104.16.23.120",
+          "104.16.24.120"
+        ]
+      },
+      {
+        "at": "2026-12-08T18:04:22.574745+00:00",
+        "event": "connect_attempt",
+        "destination": [
+          "2606:4700::6810:1878",
+          443,
+          0,
+          0
+        ]
+      },
+      {
+        "at": "2026-12-08T18:04:22.681789+00:00",
+        "event": "http_request",
+        "host": "ai.tldr.tech",
+        "method": "GET",
+        "path": "/p/2026-12-08-tldr-ai"
+      },
+      {
+        "at": "2026-12-08T18:04:23.458389+00:00",
+        "event": "http_response",
+        "host": "ai.tldr.tech",
+        "status": 200,
+        "content_type": "text/html; charset=utf-8",
+        "server_date": "Tue, 08 Dec 2026 18:04:23 GMT"
+      },
+      {
+        "at": "2026-12-08T18:04:23.796753+00:00",
+        "event": "dns_attempt",
+        "host": "science.nasa.gov",
+        "port": 443
+      },
+      {
+        "at": "2026-12-08T18:04:23.810498+00:00",
+        "event": "dns_validated",
+        "host": "science.nasa.gov",
+        "addresses": [
+          "192.0.66.161"
+        ]
+      },
+      {
+        "at": "2026-12-08T18:04:23.811438+00:00",
+        "event": "connect_attempt",
+        "destination": [
+          "192.0.66.161",
+          443
+        ]
+      },
+      {
+        "at": "2026-12-08T18:04:23.861891+00:00",
+        "event": "http_request",
+        "host": "science.nasa.gov",
+        "method": "GET",
+        "path": "/solar-system/skywatching/skywatching-tips/whats-up-december-2026-skywatching-tips-from-nasa/"
+      },
+      {
+        "at": "2026-12-08T18:04:23.890021+00:00",
+        "event": "http_response",
+        "host": "science.nasa.gov",
+        "status": 200,
+        "content_type": "text/html; charset=UTF-8",
+        "server_date": "Tue, 08 Dec 2026 18:04:24 GMT"
+      },
+      {
+        "at": "2026-12-08T18:04:23.981589+00:00",
+        "event": "dns_attempt",
+        "host": "www.youtube.com",
+        "port": 443
+      },
+      {
+        "at": "2026-12-08T18:04:23.989804+00:00",
+        "event": "dns_validated",
+        "host": "www.youtube.com",
+        "addresses": [
+          "2001:4860:4826:400::",
+          "2001:4860:482b:400::",
+          "2001:4860:482c:400::",
+          "2001:4860:4827:400::",
+          "2001:4860:482d:400::",
+          "2001:4860:4829:400::",
+          "2001:4860:4828:400::",
+          "2001:4860:482a:400::",
+          "142.251.155.4",
+          "142.251.152.4",
+          "142.251.156.4",
+          "142.251.151.4",
+          "142.251.154.4",
+          "142.251.157.4",
+          "142.251.153.4",
+          "142.251.150.4"
+        ]
+      },
+      {
+        "at": "2026-12-08T18:04:23.989804+00:00",
+        "event": "connect_attempt",
+        "destination": [
+          "2001:4860:4826:400::",
+          443,
+          0,
+          0
+        ]
+      },
+      {
+        "at": "2026-12-08T18:04:24.035939+00:00",
+        "event": "http_request",
+        "host": "www.youtube.com",
+        "method": "GET",
+        "path": "/feeds/videos.xml?channel_id=UCryGec9PdUCLjpJW2mgCuLw"
+      },
+      {
+        "at": "2026-12-08T18:04:24.417531+00:00",
+        "event": "http_response",
+        "host": "www.youtube.com",
+        "status": 200,
+        "content_type": "text/xml; charset=UTF-8",
+        "server_date": "Tue, 08 Dec 2026 18:04:24 GMT"
+      },
+      {
+        "at": "2026-12-08T18:04:24.442932+00:00",
+        "event": "dns_attempt",
+        "host": "www.nasa.gov",
+        "port": 443
+      },
+      {
+        "at": "2026-12-08T18:04:24.465091+00:00",
+        "event": "dns_validated",
+        "host": "www.nasa.gov",
+        "addresses": [
+          "2a04:fa87:fffd::c000:426c",
+          "192.0.66.108"
+        ]
+      },
+      {
+        "at": "2026-12-08T18:04:24.480926+00:00",
+        "event": "connect_attempt",
+        "destination": [
+          "2a04:fa87:fffd::c000:426c",
+          443,
+          0,
+          0
+        ]
+      },
+      {
+        "at": "2026-12-08T18:04:24.545029+00:00",
+        "event": "http_request",
+        "host": "www.nasa.gov",
+        "method": "GET",
+        "path": "/nasa-brand-center/images-and-media/"
+      },
+      {
+        "at": "2026-12-08T18:04:24.567559+00:00",
+        "event": "http_response",
+        "host": "www.nasa.gov",
+        "status": 200,
+        "content_type": "text/html; charset=UTF-8",
+        "server_date": "Tue, 08 Dec 2026 18:04:24 GMT"
+      },
+      {
+        "at": "2026-12-08T18:04:24.753983+00:00",
+        "event": "dns_attempt",
+        "host": "feeds.bbci.co.uk",
+        "port": 443
+      },
+      {
+        "at": "2026-12-08T18:04:24.785245+00:00",
+        "event": "dns_validated",
+        "host": "feeds.bbci.co.uk",
+        "addresses": [
+          "23.220.64.154"
+        ]
+      },
+      {
+        "at": "2026-12-08T18:04:24.785245+00:00",
+        "event": "connect_attempt",
+        "destination": [
+          "23.220.64.154",
+          443
+        ]
+      },
+      {
+        "at": "2026-12-08T18:04:24.974632+00:00",
+        "event": "http_request",
+        "host": "feeds.bbci.co.uk",
+        "method": "GET",
+        "path": "/news/technology/rss.xml"
+      },
+      {
+        "at": "2026-12-08T18:04:25.086578+00:00",
+        "event": "http_response",
+        "host": "feeds.bbci.co.uk",
+        "status": 200,
+        "content_type": "text/xml; charset=utf-8",
+        "server_date": "Tue, 08 Dec 2026 18:04:25 GMT"
+      },
+      {
+        "at": "2026-12-08T18:04:25.089495+00:00",
+        "event": "dns_attempt",
+        "host": "www.theguardian.com",
+        "port": 443
+      },
+      {
+        "at": "2026-12-08T18:04:25.192935+00:00",
+        "event": "dns_validated",
+        "host": "www.theguardian.com",
+        "addresses": [
+          "2a04:4e42:25::367",
+          "151.101.157.111"
+        ]
+      },
+      {
+        "at": "2026-12-08T18:04:25.192935+00:00",
+        "event": "connect_attempt",
+        "destination": [
+          "2a04:4e42:25::367",
+          443,
+          0,
+          0
+        ]
+      },
+      {
+        "at": "2026-12-08T18:04:25.286231+00:00",
+        "event": "http_request",
+        "host": "www.theguardian.com",
+        "method": "GET",
+        "path": "/technology/rss"
+      },
+      {
+        "at": "2026-12-08T18:04:25.395552+00:00",
+        "event": "http_response",
+        "host": "www.theguardian.com",
+        "status": 302,
+        "content_type": null,
+        "server_date": "Tue, 08 Dec 2026 18:04:25 GMT"
+      },
+      {
+        "at": "2026-12-08T18:04:25.411299+00:00",
+        "event": "dns_attempt",
+        "host": "www.theguardian.com",
+        "port": 443
+      },
+      {
+        "at": "2026-12-08T18:04:25.411299+00:00",
+        "event": "dns_validated",
+        "host": "www.theguardian.com",
+        "addresses": [
+          "2a04:4e42:25::367",
+          "151.101.157.111"
+        ]
+      },
+      {
+        "at": "2026-12-08T18:04:25.411299+00:00",
+        "event": "connect_attempt",
+        "destination": [
+          "2a04:4e42:25::367",
+          443,
+          0,
+          0
+        ]
+      },
+      {
+        "at": "2026-12-08T18:04:25.538614+00:00",
+        "event": "http_request",
+        "host": "www.theguardian.com",
+        "method": "GET",
+        "path": "/uk/technology/rss"
+      },
+      {
+        "at": "2026-12-08T18:04:25.616319+00:00",
+        "event": "http_response",
+        "host": "www.theguardian.com",
+        "status": 200,
+        "content_type": "text/xml; charset=UTF-8",
+        "server_date": "Tue, 08 Dec 2026 18:04:25 GMT"
+      }
+    ],
+    "denial_canaries": [
+      "unlisted DNS",
+      "private connection",
+      "unrelated read",
+      "outside write"
+    ]
+  },
+  "validation": {
+    "path": "data/discover-input-checks/input-27qyqler/fresh-validation-cdfb6457/validation.json",
+    "sha256": "8c2257426ea73d4bf0dc5bb7f2541fd24780740ec78df49e2bb4fecb6e43f516",
+    "completed_at": "2026-12-08T18:04:31.459823+00:00",
+    "reference_time": "2026-12-08T18:04:31.149489+00:00",
+    "code_sha256": {
+      "contracts.py": "416b5ec18d99c8dd5c59de087d136e60ec59a15f46e24a8fb8664ecd887d2be5",
+      "ingestion.py": "ed4f46fd62fd6b4839606145f68d46b1f49a998eb6ec88149f7db8f833c2abee",
+      "service.py": "12c0d61c79f2768aa1c2794b447835b373ec1ef477461bb636019410e02cc14a",
+      "__main__.py": "b53854a3e1da652a2743affe27df82ca7631d68187ce70285f4d32f34a14930b",
+      "ui.py": "ed1669cf7ec45dde3f528def999e475486accaccfefbfeee819bca10310d22bc",
+      "web.py": "4c29a655f87bbab80dbdb4e6639670fad777fc6e9f2024e0b61290fa2f287dcb",
+      "tools/source_input_check.py": "6f8160a69513796788628bdeb65dd0ad5c789e556c0fba8f8ab2b288e7e51d08",
+      "tools/fresh_input_check.py": "25f02a97627fb0c54885889cdb606f89db4ed1051b03d0cfa55ef1c2019e1077"
+    },
+    "interests_declared_before_ranking": [
+      "AI",
+      "technology",
+      "science"
+    ],
+    "ranking_changed": false,
+    "source_dates_changed": false,
+    "publication_evidence": {
+      "newsletter": {
+        "metadata": "2026-12-08T14:00:00.000Z",
+        "field": "article:published_time and JSON-LD datePublished"
+      },
+      "transcript": {
+        "metadata": "2026-12-01T16:52:01+00:00",
+        "field": "Official YouTube Atom entry published",
+        "video_id": "PEar9X3NBNM"
+      }
+    },
+    "extraction": {
+      "newsletter": "Only div#content-blocks text, excluding scripts/styles/templates; whitespace normalized",
+      "transcript": "Only wp-block-paragraph paragraphs between Transcript and Learn More and Get Involved headings; image captions/credits excluded",
+      "transcript_paragraphs": 12,
+      "body_hashes": {
+        "newsletter": "8f04165e71feb22941df8b979a1f04351c3a7e5563a06af4d4f3adfc7e464376",
+        "transcript": "3017b4938589f4e1bf21c234c7fcb466463c55f9d3019c338326c6fe28a3fc93"
+      },
+      "body_bytes": {
+        "newsletter": 7268,
+        "transcript": 2331
+      }
+    },
+    "checks": [
+      {
+        "check": "newsletter is actually current without changing source dates",
+        "passed": true
+      },
+      {
+        "check": "transcript is actually current without changing source dates",
+        "passed": true
+      },
+      {
+        "check": "Actual spoken section excludes photo credits and page navigation",
+        "passed": true
+      },
+      {
+        "check": "focused contains one eligible newsletter",
+        "passed": true
+      },
+      {
+        "check": "Focused recommendation displays the actual newsletter",
+        "passed": true
+      },
+      {
+        "check": "focused contains one eligible transcript",
+        "passed": true
+      },
+      {
+        "check": "Focused recommendation displays the actual transcript",
+        "passed": true
+      },
+      {
+        "check": "focused recommendations equal unchanged production ranking",
+        "passed": true
+      },
+      {
+        "check": "focused starts with no feedback or affinity",
+        "passed": true
+      },
+      {
+        "check": "focused remains marked as technical replay",
+        "passed": true
+      },
+      {
+        "check": "Focused list honestly contains two of five without padding",
+        "passed": true
+      },
+      {
+        "check": "Open targets actual newsletter permalink",
+        "passed": true
+      },
+      {
+        "check": "Open targets actual transcript permalink",
+        "passed": true
+      },
+      {
+        "check": "focused snapshot remains immutable",
+        "passed": true
+      },
+      {
+        "check": "mixed contains one eligible newsletter",
+        "passed": true
+      },
+      {
+        "check": "mixed contains one eligible transcript",
+        "passed": true
+      },
+      {
+        "check": "mixed recommendations equal unchanged production ranking",
+        "passed": true
+      },
+      {
+        "check": "mixed starts with no feedback or affinity",
+        "passed": true
+      },
+      {
+        "check": "mixed remains marked as technical replay",
+        "passed": true
+      },
+      {
+        "check": "mixed snapshot remains immutable",
+        "passed": true
+      },
+      {
+        "check": "Actual video metadata refresh preserves explicit transcript wholesale",
+        "passed": true
+      },
+      {
+        "check": "Video source health still records successful refresh",
+        "passed": true
+      },
+      {
+        "check": "No external network requests during offline validation",
+        "passed": true
+      },
+      {
+        "check": "Code remains unchanged throughout validation",
+        "passed": true
+      }
+    ],
+    "all_checks_passed": true,
+    "denial_canaries": [
+      "unlisted DNS",
+      "private connection",
+      "unrelated read",
+      "outside write"
+    ],
+    "human_observations": 0,
+    "paid_api_calls": 0,
+    "study_eligible": false,
+    "network_requests_during_validation": 0,
+    "results": {
+      "focused": {
+        "candidate_count": 2,
+        "selected_count": 2,
+        "excluded_count": 0,
+        "ranks": [
+          {
+            "id": "discover-d0d9b249a900f6f5f6035bdcd11f91c9933c3ffb3d1679a57d4aaa2a53fca999",
+            "kind": "newsletter",
+            "rank": 1,
+            "score": 32.66039,
+            "selected": true,
+            "published_at": "2026-12-08T14:00:00+00:00",
+            "fetched_at": "2026-12-08T18:04:23.794559+00:00",
+            "url": "https://ai.tldr.tech/p/2026-12-08-tldr-ai",
+            "exclusion_reasons": []
+          },
+          {
+            "id": "discover-74296f0286c76b91656b4ea9f6f3f7b5ea697cdc1d27375cad99bc7050d7c5fe",
+            "kind": "transcript",
+            "rank": 2,
+            "score": 18.899302,
+            "selected": true,
+            "published_at": "2026-12-01T16:52:01+00:00",
+            "fetched_at": "2026-12-08T18:04:23.981589+00:00",
+            "url": "https://www.youtube.com/watch?v=PEar9X3NBNM",
+            "exclusion_reasons": []
+          }
+        ],
+        "interests": [
+          "AI",
+          "technology",
+          "science"
+        ],
+        "initial_feedback_empty": true,
+        "initial_affinity_empty": true,
+        "replay": true,
+        "rendered_file": "data/discover-input-checks/input-27qyqler/fresh-validation-cdfb6457/focused-view.html"
+      },
+      "mixed": {
+        "candidate_count": 43,
+        "selected_count": 5,
+        "excluded_count": 11,
+        "ranks": [
+          {
+            "id": "discover-d0d9b249a900f6f5f6035bdcd11f91c9933c3ffb3d1679a57d4aaa2a53fca999",
+            "kind": "newsletter",
+            "rank": 7,
+            "score": 32.66039,
+            "selected": false,
+            "published_at": "2026-12-08T14:00:00+00:00",
+            "fetched_at": "2026-12-08T18:04:23.794559+00:00",
+            "url": "https://ai.tldr.tech/p/2026-12-08-tldr-ai",
+            "exclusion_reasons": []
+          },
+          {
+            "id": "discover-74296f0286c76b91656b4ea9f6f3f7b5ea697cdc1d27375cad99bc7050d7c5fe",
+            "kind": "transcript",
+            "rank": 39,
+            "score": 18.899302,
+            "selected": false,
+            "published_at": "2026-12-01T16:52:01+00:00",
+            "fetched_at": "2026-12-08T18:04:23.981589+00:00",
+            "url": "https://www.youtube.com/watch?v=PEar9X3NBNM",
+            "exclusion_reasons": []
+          }
+        ],
+        "interests": [
+          "AI",
+          "technology",
+          "science"
+        ],
+        "initial_feedback_empty": true,
+        "initial_affinity_empty": true,
+        "replay": true,
+        "rendered_file": "data/discover-input-checks/input-27qyqler/fresh-validation-cdfb6457/mixed-view.html"
+      }
+    },
+    "actual_transcript_preserved": true,
+    "video_source_refresh": {
+      "status": "ok",
+      "successful_sources": 1,
+      "failed_sources": 0,
+      "articles_received": 15,
+      "message": "Source evidence saved. Generate a digest to review it."
+    }
+  },
+  "regression": {
+    "path": "data/discover-checks/fresh_independent_final.json",
+    "tests_run": 175,
+    "failures": 0,
+    "errors": 0,
+    "skips": 0,
+    "passed": true
+  },
+  "integration": {
+    "path": "data/discover-checks/fresh_integrated_final.json",
+    "tests_run": 21,
+    "failures": [
+      "test_qq_sync_reads_without_marking_mail_and_saves_code_locally (test_core.CoreTests.test_qq_sync_reads_without_marking_mail_and_saves_code_locally)"
+    ],
+    "errors": [
+      "test_apple_calendar_utc_event_appears_on_local_day (test_core.CoreTests.test_apple_calendar_utc_event_appears_on_local_day)",
+      "test_calendar_sync_replaces_only_requested_month (test_core.CoreTests.test_calendar_sync_replaces_only_requested_month)"
+    ],
+    "expected_existing_platform_failures": true,
+    "patch_applied": false
+  },
+  "original_team_files": [
+    {
+      "path": ".gitignore",
+      "sha256": "426e4cbfd3fd25f48c109a5fd6be8512e698223d8a85d2581554ca350ae29543",
+      "unchanged": true
+    },
+    {
+      "path": "README.md",
+      "sha256": "57b60107282b130bd3988ef457cf2ab34a8e297f72bdb2d9b59cb4186d5cadc0",
+      "unchanged": true
+    },
+    {
+      "path": "apple_calendar.js",
+      "sha256": "9c392c10d075fc0763e790a1be8fdb66704bf4da3fd7549e6a1c5f919087b0b1",
+      "unchanged": true
+    },
+    {
+      "path": "config.example.json",
+      "sha256": "cbda1f8d3d0130f6a93d6290e0aaec768882f09f1b24ed57afb7258392b2e52a",
+      "unchanged": true
+    },
+    {
+      "path": "evaluate.py",
+      "sha256": "378a34bcb5ad31810d24fb5fe183b147370ee2df2853b234d8536c53437b6d48",
+      "unchanged": true
+    },
+    {
+      "path": "evaluation/digest_ratings.csv",
+      "sha256": "446eb71626e7bec64ece95cdc66014e829679ccfe7c75b3b40e6f51d38b3d836",
+      "unchanged": true
+    },
+    {
+      "path": "evaluation/email_labels.csv",
+      "sha256": "c4149ac37451531d303ff0449ca2b000ae067cdb29ea685f032bfa8d84833b8c",
+      "unchanged": true
+    },
+    {
+      "path": "evaluation/failure_cases.csv",
+      "sha256": "6f63891ccce938592e49a77a3e6fd8df60e680536b920a62614749330f725d17",
+      "unchanged": true
+    },
+    {
+      "path": "personal_agent.py",
+      "sha256": "2071816d43d8beb561eab2e09f71740089bdd1c6e6c1e8ff7171ccf6291ee552",
+      "unchanged": true
+    },
+    {
+      "path": "pyproject.toml",
+      "sha256": "09d6696c1303e7395e27d3e41a13577f756dab0ee1ada2c18d85d07de681c517",
+      "unchanged": true
+    },
+    {
+      "path": "tests/test_core.py",
+      "sha256": "4a7f819a6a610d3e524d6bd4417e2dc143894987a8070346227fec26fcaaa387",
+      "unchanged": true
+    },
+    {
+      "path": "uv.lock",
+      "sha256": "deb73380abd1c065bb5af2921e416134e4ff151251c6d66143549b00679d496d",
+      "unchanged": true
+    }
+  ],
+  "new_software_installed": false,
+  "pushed": false,
+  "merged": false,
+  "limitations": [
+    "Both inputs selected only in the focused two-input profile, not in mixed top five",
+    "No participant ratings or five-day study",
+    "Actual real-date rollover and leader integration pending",
+    "Reddit RSS retired; no approved API access",
+    "Fixed input examples expire under the unchanged fourteen-day rule"
+  ]
+}

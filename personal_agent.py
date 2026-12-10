@@ -29,6 +29,7 @@ from email import policy
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from zoneinfo import ZoneInfo
+from discover.integration import handle_host_get, handle_host_post
 
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "data"
@@ -1265,12 +1266,12 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
         content += "<div class='page-stack'>" + section("Mail triage", "Latest imported messages", f"{brief['counts']['mail']} total", mail_table())
         content += note("About QQ Mail", "Sync reads recent Inbox messages. You can also import EML files locally.") + "</div></div>" + qq_dialog()
     elif page == "/discover":
-        title, subtitle, eyebrow = "Discover", "Recent links from your feeds.", "FEEDS"
-        actions = action_form("/refresh", "Refresh feeds", True)
-        content = banner("From your feeds", "Mark Useful or Skip as you read.", "◇")
-        content += "<div class='page-layout'>" + section("News digest", "Recent stories from configured sources", f"{len(brief['news'])} stories", f"<ul class='list'>{news}</ul>")
-        content += "<div class='page-stack'>" + section("Reading queue", "Stories and feedback", "READING", f"<div class='mini-stat'><span>Stories</span><strong>{len(brief['news'])}</strong></div><div class='mini-stat'><span>Feedback</span><strong>Useful / Skip</strong></div><a class='side-action' href='/learning'>View papers →</a>")
-        content += note("Sources", "The digest uses configured RSS feeds. Source links open in a new tab; feedback stays local.") + "</div></div>"
+        from discover.ui import render_discover_content
+        from discover.integration import get_bridge
+        title, subtitle, eyebrow = "Discover", "Your daily reading, with sources and context.", "FEEDS"
+        actions = ""
+        view = brief.get("_discover_view")
+        content = render_discover_content(view if view is not None else get_bridge(ROOT).view(), CSRF)
     elif page == "/learning":
         title, subtitle, eyebrow = "Learning radar", "Papers from your arXiv feed.", "PAPERS"
         actions = action_form("/refresh", "Refresh papers", True)
@@ -1343,6 +1344,8 @@ def serve(port):
         def do_GET(self):
             url = urllib.parse.urlsplit(self.path)
             page = url.path
+            if handle_host_get(self, ROOT, render):
+                return
             if page not in PAGES: return self.respond(404,"Not found")
             token = urllib.parse.parse_qs(url.query).get("notice", [""])[0]
             with FLASH_LOCK: saved = FLASH.pop(token, None) if token else None
@@ -1351,6 +1354,8 @@ def serve(port):
             self.respond(200,render(build_brief(), notice, page,
                                     query.get("month", [None])[0], query.get("day", [None])[0]))
         def do_POST(self):
+            if handle_host_post(self, ROOT, CSRF):
+                return
             length = int(self.headers.get("Content-Length", "0"))
             if length > 10000: return self.respond(413,"Too large")
             form=urllib.parse.parse_qs(self.rfile.read(length).decode())

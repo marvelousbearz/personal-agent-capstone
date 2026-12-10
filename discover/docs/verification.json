@@ -1,0 +1,673 @@
+{
+  "review_date": "2026-12-09",
+  "timezone": "Asia/Singapore",
+  "baseline_commit": "4ba4af338f0fbfec2bf5f794a2cdb7435d38bb8b",
+  "upstream_main_rechecked": "4ba4af338f0fbfec2bf5f794a2cdb7435d38bb8b",
+  "discover": {
+    "tests": 132,
+    "passed": true,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "python": "3.12.16"
+  },
+  "host": {
+    "baseline_tests": 21,
+    "baseline_passed": 18,
+    "integrated_tests": 21,
+    "integrated_passed": 18,
+    "unchanged_failures": [
+      "test_qq_sync_reads_without_marking_mail_and_saves_code_locally (test_core.CoreTests.test_qq_sync_reads_without_marking_mail_and_saves_code_locally)",
+      "test_apple_calendar_utc_event_appears_on_local_day (test_core.CoreTests.test_apple_calendar_utc_event_appears_on_local_day)",
+      "test_calendar_sync_replaces_only_requested_month (test_core.CoreTests.test_calendar_sync_replaces_only_requested_month)"
+    ],
+    "additional_regressions": 0
+  },
+  "original_files": [
+    {
+      "path": ".gitignore",
+      "sha256": "426e4cbfd3fd25f48c109a5fd6be8512e698223d8a85d2581554ca350ae29543",
+      "unchanged": true
+    },
+    {
+      "path": "README.md",
+      "sha256": "57b60107282b130bd3988ef457cf2ab34a8e297f72bdb2d9b59cb4186d5cadc0",
+      "unchanged": true
+    },
+    {
+      "path": "apple_calendar.js",
+      "sha256": "9c392c10d075fc0763e790a1be8fdb66704bf4da3fd7549e6a1c5f919087b0b1",
+      "unchanged": true
+    },
+    {
+      "path": "config.example.json",
+      "sha256": "cbda1f8d3d0130f6a93d6290e0aaec768882f09f1b24ed57afb7258392b2e52a",
+      "unchanged": true
+    },
+    {
+      "path": "evaluate.py",
+      "sha256": "378a34bcb5ad31810d24fb5fe183b147370ee2df2853b234d8536c53437b6d48",
+      "unchanged": true
+    },
+    {
+      "path": "evaluation/digest_ratings.csv",
+      "sha256": "446eb71626e7bec64ece95cdc66014e829679ccfe7c75b3b40e6f51d38b3d836",
+      "unchanged": true
+    },
+    {
+      "path": "evaluation/email_labels.csv",
+      "sha256": "c4149ac37451531d303ff0449ca2b000ae067cdb29ea685f032bfa8d84833b8c",
+      "unchanged": true
+    },
+    {
+      "path": "evaluation/failure_cases.csv",
+      "sha256": "6f63891ccce938592e49a77a3e6fd8df60e680536b920a62614749330f725d17",
+      "unchanged": true
+    },
+    {
+      "path": "personal_agent.py",
+      "sha256": "2071816d43d8beb561eab2e09f71740089bdd1c6e6c1e8ff7171ccf6291ee552",
+      "unchanged": true
+    },
+    {
+      "path": "pyproject.toml",
+      "sha256": "09d6696c1303e7395e27d3e41a13577f756dab0ee1ada2c18d85d07de681c517",
+      "unchanged": true
+    },
+    {
+      "path": "tests/test_core.py",
+      "sha256": "4a7f819a6a610d3e524d6bd4417e2dc143894987a8070346227fec26fcaaa387",
+      "unchanged": true
+    },
+    {
+      "path": "uv.lock",
+      "sha256": "deb73380abd1c065bb5af2921e416134e4ff151251c6d66143549b00679d496d",
+      "unchanged": true
+    }
+  ],
+  "synthetic_http": [
+    {
+      "state": "empty",
+      "synthetic": true,
+      "process_id": 10212,
+      "started_at": "2026-12-09T00:48:26.620234+08:00",
+      "completed_at": "2026-12-09T00:48:26.762016+08:00",
+      "checks": [
+        {
+          "check": "cached GET",
+          "passed": true
+        },
+        {
+          "check": "same-origin form policy",
+          "passed": true
+        },
+        {
+          "check": "first-run text",
+          "passed": true
+        },
+        {
+          "check": "GET leaves database unchanged",
+          "passed": true
+        },
+        {
+          "check": "reject invalid Host",
+          "passed": true
+        },
+        {
+          "check": "reject invalid Origin",
+          "passed": true
+        },
+        {
+          "check": "reject non-ASCII CSRF",
+          "passed": true
+        },
+        {
+          "check": "unknown route",
+          "passed": true
+        }
+      ],
+      "denial_canaries": [
+        {
+          "check": "external DNS denied",
+          "passed": true
+        },
+        {
+          "check": "outside-profile write denied",
+          "passed": true
+        },
+        {
+          "check": "outside-scope read denied",
+          "passed": true
+        },
+        {
+          "check": "unrelated loopback connection denied",
+          "passed": true
+        }
+      ],
+      "network_observed": [
+        {
+          "event": "socket.bind",
+          "address": [
+            "127.0.0.1",
+            8767
+          ]
+        },
+        {
+          "event": "socket.connect",
+          "address": [
+            "127.0.0.1",
+            8767
+          ]
+        },
+        {
+          "event": "socket.connect",
+          "address": [
+            "127.0.0.1",
+            8767
+          ]
+        },
+        {
+          "event": "socket.connect",
+          "address": [
+            "127.0.0.1",
+            8767
+          ]
+        },
+        {
+          "event": "socket.connect",
+          "address": [
+            "127.0.0.1",
+            8767
+          ]
+        },
+        {
+          "event": "socket.connect",
+          "address": [
+            "127.0.0.1",
+            8767
+          ]
+        }
+      ]
+    },
+    {
+      "state": "sparse",
+      "synthetic": true,
+      "process_id": 15260,
+      "started_at": "2026-12-09T00:48:35.43362+08:00",
+      "completed_at": "2026-12-09T00:48:35.559964+08:00",
+      "checks": [
+        {
+          "check": "cached GET",
+          "passed": true
+        },
+        {
+          "check": "same-origin form policy",
+          "passed": true
+        },
+        {
+          "check": "honest sparse count",
+          "passed": true
+        },
+        {
+          "check": "GET leaves database unchanged",
+          "passed": true
+        },
+        {
+          "check": "reject invalid Host",
+          "passed": true
+        },
+        {
+          "check": "reject invalid Origin",
+          "passed": true
+        },
+        {
+          "check": "reject non-ASCII CSRF",
+          "passed": true
+        },
+        {
+          "check": "unknown route",
+          "passed": true
+        }
+      ],
+      "denial_canaries": [
+        {
+          "check": "external DNS denied",
+          "passed": true
+        },
+        {
+          "check": "outside-profile write denied",
+          "passed": true
+        },
+        {
+          "check": "outside-scope read denied",
+          "passed": true
+        },
+        {
+          "check": "unrelated loopback connection denied",
+          "passed": true
+        }
+      ],
+      "network_observed": [
+        {
+          "event": "socket.bind",
+          "address": [
+            "127.0.0.1",
+            8768
+          ]
+        },
+        {
+          "event": "socket.connect",
+          "address": [
+            "127.0.0.1",
+            8768
+          ]
+        },
+        {
+          "event": "socket.connect",
+          "address": [
+            "127.0.0.1",
+            8768
+          ]
+        },
+        {
+          "event": "socket.connect",
+          "address": [
+            "127.0.0.1",
+            8768
+          ]
+        },
+        {
+          "event": "socket.connect",
+          "address": [
+            "127.0.0.1",
+            8768
+          ]
+        },
+        {
+          "event": "socket.connect",
+          "address": [
+            "127.0.0.1",
+            8768
+          ]
+        }
+      ]
+    },
+    {
+      "state": "errors",
+      "synthetic": true,
+      "process_id": 3952,
+      "started_at": "2026-12-09T00:49:09.125378+08:00",
+      "completed_at": "2026-12-09T00:49:09.22397+08:00",
+      "checks": [
+        {
+          "check": "cached GET",
+          "passed": true
+        },
+        {
+          "check": "same-origin form policy",
+          "passed": true
+        },
+        {
+          "check": "source failure remains visible",
+          "passed": true
+        },
+        {
+          "check": "GET leaves database unchanged",
+          "passed": true
+        },
+        {
+          "check": "reject invalid Host",
+          "passed": true
+        },
+        {
+          "check": "reject invalid Origin",
+          "passed": true
+        },
+        {
+          "check": "reject non-ASCII CSRF",
+          "passed": true
+        },
+        {
+          "check": "unknown route",
+          "passed": true
+        }
+      ],
+      "denial_canaries": [
+        {
+          "check": "external DNS denied",
+          "passed": true
+        },
+        {
+          "check": "outside-profile write denied",
+          "passed": true
+        },
+        {
+          "check": "outside-scope read denied",
+          "passed": true
+        },
+        {
+          "check": "unrelated loopback connection denied",
+          "passed": true
+        }
+      ],
+      "network_observed": [
+        {
+          "event": "socket.bind",
+          "address": [
+            "127.0.0.1",
+            8769
+          ]
+        },
+        {
+          "event": "socket.connect",
+          "address": [
+            "127.0.0.1",
+            8769
+          ]
+        },
+        {
+          "event": "socket.connect",
+          "address": [
+            "127.0.0.1",
+            8769
+          ]
+        },
+        {
+          "event": "socket.connect",
+          "address": [
+            "127.0.0.1",
+            8769
+          ]
+        },
+        {
+          "event": "socket.connect",
+          "address": [
+            "127.0.0.1",
+            8769
+          ]
+        },
+        {
+          "event": "socket.connect",
+          "address": [
+            "127.0.0.1",
+            8769
+          ]
+        }
+      ]
+    },
+    {
+      "state": "stale",
+      "synthetic": true,
+      "process_id": 3272,
+      "started_at": "2026-12-09T00:48:41.892099+08:00",
+      "completed_at": "2026-12-09T00:48:42.023494+08:00",
+      "checks": [
+        {
+          "check": "cached GET",
+          "passed": true
+        },
+        {
+          "check": "same-origin form policy",
+          "passed": true
+        },
+        {
+          "check": "cached reading heading",
+          "passed": true
+        },
+        {
+          "check": "GET leaves database unchanged",
+          "passed": true
+        },
+        {
+          "check": "reject invalid Host",
+          "passed": true
+        },
+        {
+          "check": "reject invalid Origin",
+          "passed": true
+        },
+        {
+          "check": "reject non-ASCII CSRF",
+          "passed": true
+        },
+        {
+          "check": "unknown route",
+          "passed": true
+        }
+      ],
+      "denial_canaries": [
+        {
+          "check": "external DNS denied",
+          "passed": true
+        },
+        {
+          "check": "outside-profile write denied",
+          "passed": true
+        },
+        {
+          "check": "outside-scope read denied",
+          "passed": true
+        },
+        {
+          "check": "unrelated loopback connection denied",
+          "passed": true
+        }
+      ],
+      "network_observed": [
+        {
+          "event": "socket.bind",
+          "address": [
+            "127.0.0.1",
+            8770
+          ]
+        },
+        {
+          "event": "socket.connect",
+          "address": [
+            "127.0.0.1",
+            8770
+          ]
+        },
+        {
+          "event": "socket.connect",
+          "address": [
+            "127.0.0.1",
+            8770
+          ]
+        },
+        {
+          "event": "socket.connect",
+          "address": [
+            "127.0.0.1",
+            8770
+          ]
+        },
+        {
+          "event": "socket.connect",
+          "address": [
+            "127.0.0.1",
+            8770
+          ]
+        },
+        {
+          "event": "socket.connect",
+          "address": [
+            "127.0.0.1",
+            8770
+          ]
+        }
+      ]
+    },
+    {
+      "state": "populated",
+      "synthetic": true,
+      "process_id": 17312,
+      "started_at": "2026-12-09T00:48:38.892621+08:00",
+      "completed_at": "2026-12-09T00:48:39.067693+08:00",
+      "checks": [
+        {
+          "check": "cached GET",
+          "passed": true
+        },
+        {
+          "check": "same-origin form policy",
+          "passed": true
+        },
+        {
+          "check": "GET leaves database unchanged",
+          "passed": true
+        },
+        {
+          "check": "reject invalid Host",
+          "passed": true
+        },
+        {
+          "check": "reject invalid Origin",
+          "passed": true
+        },
+        {
+          "check": "reject non-ASCII CSRF",
+          "passed": true
+        },
+        {
+          "check": "unknown route",
+          "passed": true
+        },
+        {
+          "check": "Useful POST with local Origin",
+          "passed": true
+        },
+        {
+          "check": "Skip POST",
+          "passed": true
+        },
+        {
+          "check": "Skip hides selected item",
+          "passed": true
+        },
+        {
+          "check": "Undo POST",
+          "passed": true
+        },
+        {
+          "check": "Undo restores selected item",
+          "passed": true
+        },
+        {
+          "check": "Open POST",
+          "passed": true
+        },
+        {
+          "check": "Open uses stored destination without fetching it",
+          "passed": true
+        }
+      ],
+      "denial_canaries": [
+        {
+          "check": "external DNS denied",
+          "passed": true
+        },
+        {
+          "check": "outside-profile write denied",
+          "passed": true
+        },
+        {
+          "check": "outside-scope read denied",
+          "passed": true
+        },
+        {
+          "check": "unrelated loopback connection denied",
+          "passed": true
+        }
+      ],
+      "network_observed": [
+        {
+          "event": "socket.bind",
+          "address": [
+            "127.0.0.1",
+            8771
+          ]
+        },
+        {
+          "event": "socket.connect",
+          "address": [
+            "127.0.0.1",
+            8771
+          ]
+        },
+        {
+          "event": "socket.connect",
+          "address": [
+            "127.0.0.1",
+            8771
+          ]
+        },
+        {
+          "event": "socket.connect",
+          "address": [
+            "127.0.0.1",
+            8771
+          ]
+        },
+        {
+          "event": "socket.connect",
+          "address": [
+            "127.0.0.1",
+            8771
+          ]
+        },
+        {
+          "event": "socket.connect",
+          "address": [
+            "127.0.0.1",
+            8771
+          ]
+        },
+        {
+          "event": "socket.connect",
+          "address": [
+            "127.0.0.1",
+            8771
+          ]
+        },
+        {
+          "event": "socket.connect",
+          "address": [
+            "127.0.0.1",
+            8771
+          ]
+        },
+        {
+          "event": "socket.connect",
+          "address": [
+            "127.0.0.1",
+            8771
+          ]
+        },
+        {
+          "event": "socket.connect",
+          "address": [
+            "127.0.0.1",
+            8771
+          ]
+        }
+      ]
+    }
+  ],
+  "browser": {
+    "engine": "Chrome",
+    "synthetic": true,
+    "desktop_visual": "inspected",
+    "mobile_viewport": "390x844",
+    "mobile_document_width": 375,
+    "native_skip": "five to four",
+    "native_undo": "restored five",
+    "keyboard_focus": "labelled source control",
+    "no_external_links_followed": true
+  },
+  "internal_review_score": 92,
+  "paid_api_calls": 0,
+  "real_user_observations": 0,
+  "integration_patch_applied": false,
+  "containment": "Python audit guards, not an OS sandbox; browser traffic outside the guard."
+}
