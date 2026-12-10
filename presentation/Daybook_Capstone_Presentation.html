@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -61,8 +61,87 @@
     .inbox-results-panel th:first-child{text-align:left}
     .inbox-results-panel th[scope=row]{font-weight:500}
     .inbox-results-panel small{font-size:clamp(7px,.9vw,13px)}
+    .life-admin-layout{}
+    .life-admin-layout h1{font:normal clamp(34px,4vw,62px)/1.02 var(--serif);letter-spacing:-.05em;margin:12px 0}
+    .life-admin-layout .lead{font-size:clamp(11px,1.25vw,18px);line-height:1.5}
+    .life-bottleneck{max-width:500px;margin-top:14px;padding:10px 12px;border-left:3px solid #a7774d;background:#fffaf1;color:#5f6a60;font-size:clamp(9px,1vw,14px);line-height:1.45}
+    .life-admin-layout h1{overflow-wrap:anywhere}
+    .life-flow p,.life-findings,.life-takeaway p{overflow-wrap:anywhere}
+    .life-flow{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+    .life-flow div{min-height:120px;padding:12px;border:1px solid #bfcab4;border-radius:16px;background:#fffaf1}
+    .life-flow b{display:block;color:#b17d4d;font-size:10px;letter-spacing:.14em}
+    .life-flow h3{font:normal clamp(18px,2vw,30px) var(--serif);margin:10px 0 5px}
+    .life-flow p{font-size:clamp(8px,1vw,13px);line-height:1.55;color:#68766a}
+    .life-table{width:100%;border-collapse:collapse;font-size:clamp(8px,1vw,15px)}
+    .life-table th,.life-table td{padding:6px;border-bottom:1px solid #d7d1bf;text-align:center}
+    .life-table th:first-child,.life-table td:first-child{text-align:left}
+    .life-table th{color:#5b6659;font-size:.85em}
+    .life-panel{padding:12px;border:1px solid #c9c4b4;border-radius:14px;background:#fffaf1}
+    .life-eval-grid{display:grid;grid-template-columns:1.15fr .85fr;gap:14px;margin-top:12px}
+    .life-metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:6px}
+    .life-metrics div{padding:7px;border-radius:10px;background:#f5efe1;text-align:center}
+    .life-metrics strong{display:block;font:normal clamp(18px,2.2vw,34px) var(--serif);color:#7e5a3c}
+    .life-metrics span{display:block;margin-top:3px;font-size:9px;color:#68746a}
+    .slide[data-title="Life admin time planner evaluation"] .life-metrics{display:none}
+    
+    .life-findings{margin:5px 0;font-size:clamp(9px,1.05vw,14px);line-height:1.45;color:#657267}
+    .life-takeaway{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:14px}
+    .life-takeaway div{padding:13px;border-top:2px solid #a7774d;background:#fffaf1}
+    .life-takeaway b{display:block;font:normal clamp(14px,1.6vw,22px) var(--serif);margin-bottom:5px}
+    .life-takeaway p{font-size:clamp(8px,.9vw,12px);line-height:1.45;color:#68766a;margin:0}
     @media(max-width:600px){.inbox-results{gap:3%}.inbox-example,.inbox-results-panel{border-radius:7px}.inbox-results .eyebrow{letter-spacing:.1em}}
     @media print{.deck > .slide.inbox-results{display:grid!important}}
+    @media(max-width:600px){.life-admin-layout{}.life-admin-layout h1{font-size:20px}.life-admin-layout .lead{font-size:7px}.life-bottleneck{margin-top:4px;padding:4px 5px;font-size:5px;line-height:1.25}.life-flow{gap:3px}.life-flow div{min-height:0;padding:7px;border-radius:7px}.life-flow h3{font-size:10px;margin:5px 0}.life-flow p{font-size:5px}.life-flow b{font-size:5px}.life-panel{padding:6px}.life-table{font-size:5px}.life-table th,.life-table td{padding:3px}.life-metrics{gap:3px}.life-metrics div{padding:4px}.life-metrics strong{font-size:10px}.life-metrics span{font-size:5px}.life-findings{font-size:6px}.life-eval-grid{gap:4px}.life-takeaway{gap:3px}.life-takeaway div{padding:5px}.life-takeaway b{font-size:7px}.life-takeaway p{font-size:5px}}
+    @media(max-width:600px){.slide[data-title="Life admin integrated workflow"] .life-flow{transform:none}}
+
+    /* ===== Section 5 · Life admin refinements ===== */
+    .deck > .slide.active.life-admin-layout,
+    .deck > .slide.active[data-title="Life admin conclusion"]{display:flex!important;flex-direction:column;justify-content:center;gap:clamp(14px,2.4vw,34px);padding:4.25% 5.2% 6.4%}
+    .deck > .slide.active.life-admin-layout>div:first-child{max-width:none}
+    .life-admin-layout .overline{margin-bottom:2px}
+    .life-admin-layout h1,.slide[data-title="Life admin conclusion"] h1{font:normal clamp(34px,4.2vw,66px)/1.03 var(--serif);letter-spacing:-.055em;margin:.28em 0 .3em;color:var(--ink)}
+    .life-admin-layout .lead,.slide[data-title="Life admin conclusion"] .lead{font-size:clamp(12px,1.35vw,20px);line-height:1.55;max-width:min(640px,62%);margin:0;color:#6b7468}
+    .life-bottleneck{max-width:min(640px,62%);margin-top:clamp(10px,1.4vw,20px);padding:11px 16px;border-left:3px solid #a7774d;border-radius:0 10px 10px 0;background:#fffaf1;box-shadow:0 6px 16px #5a3d2a12;font-size:clamp(10px,1.08vw,15px);color:#5a655b}
+    .life-bottleneck strong{color:#8a5f35}
+    .life-flow{gap:clamp(12px,1.6vw,22px)}
+    .life-flow div{position:relative;min-height:clamp(130px,19vw,230px);padding:clamp(14px,1.6vw,24px);border:1px solid #d3bfae;border-radius:18px;background:var(--cream);box-shadow:0 10px 22px #5a3d2a14}
+    .life-flow div:not(:last-child):after{content:'→';position:absolute;right:calc(clamp(12px,1.6vw,22px)/-2 - 9px);top:50%;transform:translateY(-50%);z-index:3;display:grid;place-items:center;width:18px;height:18px;border-radius:50%;background:#a7774d;color:#fff;font-size:11px;line-height:1}
+    .life-flow b{font-size:clamp(9px,.85vw,12px);letter-spacing:.16em}
+    .life-flow h3{font-size:clamp(18px,2.1vw,32px);margin:.55em 0 .3em;letter-spacing:-.02em}
+    .life-flow p{font-size:clamp(10px,1.08vw,15px);line-height:1.55}
+    .life-panel{padding:clamp(14px,1.6vw,24px);border:1px solid #d3bfae;border-radius:18px;background:var(--cream);box-shadow:0 10px 22px #5a3d2a14}
+    .life-table{font-size:clamp(11px,1.25vw,18px)}
+    .life-table th,.life-table td{padding:clamp(7px,.9vw,13px) 8px;border-bottom:1px solid #e2d6c3}
+    .life-table th{font-size:.72em;letter-spacing:.1em;text-transform:uppercase;color:#8a6a48}
+    .life-table tbody tr:last-child td{border-bottom:0}
+    .life-table td.hl{font-weight:750;color:#7a4f27;background:#f4e4cb;border-radius:8px}
+    .life-table tr.is-key td:first-child{font-weight:650}
+    .life-findings{margin:clamp(8px,1vw,14px) 0 0;padding-top:clamp(8px,1vw,14px);border-top:1px dashed #d8c7b0;font-size:clamp(10px,1.1vw,16px);line-height:1.5}
+    .life-eval-grid{margin-top:0;gap:clamp(12px,1.6vw,22px);align-items:stretch}
+    .life-eval-grid .life-panel>b{display:block;margin-bottom:6px}
+    .life-metrics{gap:clamp(6px,.8vw,12px)}
+    .life-metrics div{display:flex;flex-direction:column;justify-content:center;padding:clamp(8px,1vw,14px) 6px;border-radius:12px;background:#f3eadb}
+    .life-metrics strong{font-size:clamp(17px,2vw,32px);white-space:nowrap;letter-spacing:-.02em}
+    .life-metrics span{font-size:clamp(8px,.78vw,11px);line-height:1.35}
+    .life-takeaway{gap:clamp(12px,1.6vw,22px);margin-top:clamp(2px,.6vw,10px)}
+    .life-takeaway div{padding:clamp(14px,1.6vw,22px);border-top:3px solid #a7774d;border-radius:0 0 14px 14px;background:var(--cream);box-shadow:0 10px 22px #5a3d2a14}
+    .life-takeaway b{font-size:clamp(16px,1.9vw,28px);margin-bottom:.4em;color:var(--ink)}
+    .life-takeaway p{font-size:clamp(10px,1.08vw,15px);line-height:1.5}
+    .life-eval-grid .life-panel{display:flex;flex-direction:column}.life-eval-grid .life-panel .life-metrics{flex:1;margin-top:0}
+    /* footer: lower and consistent across the whole section */
+    .slide[data-title^="Life admin"] .footer-line,.slide[data-title="Part 05 divider"] .footer-line{bottom:2.6%!important;padding-top:8px;opacity:.5}
+    @media(max-width:600px){
+      .deck > .slide.active.life-admin-layout,.deck > .slide.active[data-title="Life admin conclusion"]{gap:6px;padding:4% 4% 8%}
+      .life-admin-layout h1,.slide[data-title="Life admin conclusion"] h1{font-size:19px}
+      .life-admin-layout .lead,.slide[data-title="Life admin conclusion"] .lead{font-size:7px;max-width:none}
+      .life-bottleneck{max-width:none;padding:4px 6px;font-size:6px;margin-top:4px}
+      .life-flow div{min-height:0;padding:7px;border-radius:8px}.life-flow div:not(:last-child):after{display:none}
+      .life-flow h3{font-size:10px}.life-flow p,.life-flow b{font-size:5.5px}
+      .life-panel{padding:7px;border-radius:8px}.life-table{font-size:6px}.life-table th,.life-table td{padding:3px}
+      .life-takeaway div{padding:6px}.life-takeaway b{font-size:8px}.life-takeaway p{font-size:5.5px}
+      .life-metrics strong{font-size:10px}.life-metrics span{font-size:5px}
+    }
+    @media print{.deck > .slide.life-admin-layout{display:grid!important}.deck > .slide[data-title="Life admin conclusion"]{display:flex!important}}
 
     .lr-talk{container-type:inline-size;color:#443653}
     .lr-talk h1{font:normal 5.1cqw/1.06 var(--serif);letter-spacing:-.045em;margin:1.5% 0 2.5%}
@@ -220,9 +299,55 @@
         <div class="footer-line"><span>Daybook / Learning radar</span><span>14</span></div>
       </section>
       <section class="slide divider red" data-title="Part 05 divider"><div><span class="eyebrow">Chapter 05</span><div class="divider-line"></div><h1>Life admin</h1></div><div class="outline-symbol" aria-hidden="true">☼</div><span class="chapter-no" aria-hidden="true">05</span><div class="footer-line"><span>Daybook / Life admin</span><span>15</span></div></section>
-      <section class="slide empty-cover red" data-title="Life admin cover"><div class="cover-index"><span>Daybook / 05</span><i aria-hidden="true">☼</i></div><h1 class="big-word">Life admin</h1><span class="ambient" aria-hidden="true">☼</span><div class="footer-line"><span>Section cover</span><span>16</span></div></section>
+      <section class="slide life-admin-layout red" data-title="Life admin integrated workflow">
+        <div><span class="overline eyebrow">Chapter 05 / Integrated workflow</span><h1>From notice<br>to scheduled action.</h1><p class="lead">Life Admin combines mail extraction (Module E) with constraint-based time planning (Module D). One actionable notice becomes one visible plan block.</p><p class="life-bottleneck"><strong>Bottleneck:</strong> Module E extraction accuracy determines whether Module D receives complete and correct work.</p></div>
+        <div class="life-flow">
+          <div><b>01 / EXTRACT</b><h3>Understand the email</h3><p>Identify bills, renewals, appointments and other actions. Resolve dates and distinguish clear, ambiguous or ignored items.</p></div>
+          <div><b>02 / PRIORITIZE</b><h3>Build the task set</h3><p>Convert verified reminders into tasks with deadlines, durations and source references. Preserve human edits and reminder status.</p></div>
+          <div><b>03 / PLAN</b><h3>Reserve feasible time</h3><p>Place blocks around calendar events and sleep, then preserve fixed-time and preparation constraints.</p></div>
+        </div>
+        <div class="footer-line"><span>Life admin / Module E feeds Module D</span><span>16</span></div>
+      </section>
+      <section class="slide life-admin-layout red" data-title="Life admin time planner evaluation">
+        <div><span class="overline eyebrow">Module D / Time planner</span><h1>Planning is constrained,<br>but deadline errors remain.</h1><p class="lead">Standard, large-block and mixed datasets test whether generated plans avoid overload, missed deadlines and skipped work.</p></div>
+        <div class="life-panel">
+          <table class="life-table" aria-label="Time planner evaluation results">
+            <thead><tr><th>Constraint</th><th>Standard</th><th>Large blocks</th><th>Mixed</th></tr></thead>
+            <tbody>
+              <tr><td>Overloaded days</td><td>0 / 0</td><td>0 / 0</td><td>0 / 0</td></tr>
+              <tr class="is-key"><td>Work after deadline</td><td>0 / 0</td><td>2 / 2</td><td class="hl">4 / 3</td></tr>
+              <tr><td>Skipped exercise blocks</td><td>0 / 0</td><td>0 / 0</td><td>0 / 0</td></tr>
+            </tbody>
+          </table>
+          <p class="life-findings">Each cell shows <strong>rule-based / AI-based</strong>. Both approaches were clean on the standard set; the AI-based planner improved the mixed dataset from 4 deadline violations to 3.</p>
+          <div class="life-metrics"><div><strong>0</strong><span>standard violations</span></div><div><strong>2 vs 2</strong><span>large-block deadline errors</span></div><div><strong>4 vs 3</strong><span>mixed deadline errors</span></div></div>
+        </div>
+        <div class="footer-line"><span>Life admin / Module D evaluation</span><span>17</span></div>
+      </section>
+      <section class="slide life-admin-layout red" data-title="Life admin reminder evaluation">
+        <div><span class="overline eyebrow">Module E / Life admin</span><h1>AI improves extraction,<br>not yet perfectly.</h1><p class="lead">A 60-email held-out set measures correct, missed and false reminders. A 333-email real-life set measures practical false positives.</p></div>
+        <div class="life-eval-grid">
+          <div class="life-panel"><b style="font-size:10px;letter-spacing:.12em;color:#9e754c">60-EMAIL TEST SET</b>
+            <table class="life-table" aria-label="Life admin held-out reminder results">
+              <thead><tr><th>Result</th><th>Ground truth</th><th>Rule</th><th>AI</th><th>ChatGPT</th></tr></thead>
+              <tbody><tr><td>Correct</td><td>29</td><td>16</td><td class="hl">25</td><td>29</td></tr><tr><td>Missed</td><td>0</td><td>11</td><td class="hl">2</td><td>0</td></tr><tr><td>Wrong</td><td>0</td><td>2</td><td>2</td><td>0</td></tr></tbody>
+            </table>
+          </div>
+          <div class="life-panel"><b style="font-size:10px;letter-spacing:.12em;color:#9e754c">333 REAL EMAILS</b><div class="life-metrics"><div><strong>3</strong><span>ground truth found by all</span></div><div><strong>38 / 14 / 11</strong><span>rule / AI / ChatGPT false positives</span></div><div><strong>Receipt</strong><span>common false-positive source</span></div></div></div>
+        </div>
+        <div class="footer-line"><span>Life admin / Module E evaluation</span><span>18</span></div>
+      </section>
+      <section class="slide red" data-title="Life admin conclusion" style="display:flex;flex-direction:column;justify-content:center">
+        <div><span class="overline eyebrow">Conclusion / Modules D + E</span><h1 class="title-lg">Extraction accuracy matters,<br>but scheduling must be actionable.</h1><p class="lead">Life Admin works end-to-end only when reminders are grounded, verified and translated into feasible time blocks.</p></div>
+        <div class="life-takeaway">
+          <div><b>1 · Extract</b><p>AI reduced missed reminders from 11 to 2 on the 60-email test set, but paid receipts remain a false-positive risk.</p></div>
+          <div><b>2 · Integrate</b><p>Verified email items become planner tasks with deadlines and source references; human edits retain priority over future checks.</p></div>
+          <div><b>3 · Improve</b><p>Next, enforce work completion, record all constraint violations, and add stronger paid-status and renewal validation.</p></div>
+        </div>
+        <div class="footer-line"><span>Daybook / Life admin conclusion</span><span>19</span></div>
+      </section>
     </main>
-    <nav class="nav-bottom" aria-label="Slide navigation"><div class="nav-left"><b id="slideNumber">01 / 16</b><span id="slideTitle">Cover</span></div><span class="nav-hint">← → to navigate · F fullscreen · Space timer</span><div class="nav-buttons"><button id="previous" type="button" aria-label="Previous slide">←</button><button id="next" type="button" aria-label="Next slide">→</button></div></nav>
+    <nav class="nav-bottom" aria-label="Slide navigation"><div class="nav-left"><b id="slideNumber">01 / 19</b><span id="slideTitle">Cover</span></div><span class="nav-hint">← → to navigate · F fullscreen · Space timer</span><div class="nav-buttons"><button id="previous" type="button" aria-label="Previous slide">←</button><button id="next" type="button" aria-label="Next slide">→</button></div></nav>
   </div>
   <script>
     (() => {

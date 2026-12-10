@@ -7,4 +7,4 @@ This is a standalone HTML and CSS slide deck. No server, package installation, o
 - Press `F` for fullscreen. The top bar has a 15-minute timer with Start, Pause, and Reset.
 - The tarot card flip and pet wave are presentation previews; they do not call the API.
 
-The deck has 15 slides. Zhang Lixiang's Overview and Calendar section contains four content slides. The Inbox section contains a workflow example and evaluation results. Discover, Learning, and Life admin retain their divider and cover slides.
+The deck has 18 slides. Zhang Lixiang's Overview and Calendar section contains four content slides. The Inbox section contains a workflow example and evaluation results. Life admin integrates Module D time-planning results with Module E reminder-extraction results across four section slides. Discover and Learning retain their divider and cover slides.
