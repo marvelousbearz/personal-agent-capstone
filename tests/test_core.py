@@ -19,7 +19,9 @@ from email.message import EmailMessage
 from unittest.mock import patch
 
 import evaluate as evaluation
+import export_life_admin_comparison as life_admin_export
 import personal_agent as agent
+import run_life_admin_ai_comparison as ai_life_admin_export
 
 
 def ai_json(*items):
@@ -27,6 +29,81 @@ def ai_json(*items):
 
 
 class CoreTests(unittest.TestCase):
+    def test_planner_health_counts_generated_reminder_unplanned_tasks(self):
+        unplanned = [
+            {"id": "reminder-1", "title": "Pay rent", "category": "work",
+             "duration_mins": 30, "deadline": "2026-12-12", "status": "open",
+             "scheduled_minutes": 0, "reason": "No valid slot was available."},
+            {"id": "reminder-2", "title": "Submit form", "category": "work",
+             "duration_mins": 45, "deadline": "2026-12-13", "status": "open",
+             "scheduled_minutes": 15, "reason": "Only part of this task fits."},
+        ]
+        health = agent.planner_health(
+            [], [], [], {"max_deep_work_hours_per_day": 4,
+                         "exercise_sessions_per_week": 0,
+                         "deadline_buffer_hours": 12},
+            unplanned)
+        self.assertEqual(health["unscheduled_tasks"], 2)
+
+    def test_planner_health_reports_constraint_statistics(self):
+        tasks = [{
+            "id": "work-1", "title": "Late report", "category": "work",
+            "duration_mins": 300, "deadline": "2026-12-10",
+            "priority": 5, "status": "open", "scheduling_mode": "beforehand",
+            "min_lead_days": 1,
+        }]
+        blocks = [{
+            "id": "block-1", "day": "2026-12-11",
+            "start": "2026-12-11T09:00:00+08:00",
+            "end": "2026-12-11T14:00:00+08:00",
+            "reserved_start": "2026-12-11T09:00:00+08:00",
+            "reserved_end": "2026-12-11T14:00:00+08:00",
+            "category": "work", "title": "Late report",
+            "task_id": "work-1", "block_type": "main", "status": "proposed",
+        }]
+        settings = {
+            "max_deep_work_hours_per_day": 4,
+            "exercise_sessions_per_week": 2,
+            "deadline_buffer_hours": 12,
+        }
+        health = agent.planner_health(blocks, tasks, [], settings)
+        self.assertEqual(health["overloaded_days"], ["2026-12-11"])
+        self.assertEqual(health["work_after_deadline"], 1)
+        self.assertEqual(health["skipped_exercise_blocks"], 2)
+
+    def test_reminder_duration_fallbacks_and_ai_duration_validation(self):
+        self.assertEqual(agent.reminder_duration_mins(0, "bill"), 30)
+        self.assertEqual(agent.reminder_duration_mins(None, "appointment"), 45)
+        self.assertEqual(agent.reminder_duration_mins(120, "appointment"), 120)
+
+    def test_fullwidth_cjk_notice_is_grounded_and_resolved(self):
+        row = {
+            "subject": "账单提醒：金额 １２８．５０ 元，截止日期 ２０２６－１２－１５",
+            "body": "您好！本期账单金额为１２８．５０元，请于２０２６－１２－１５前完成支付。",
+            "received": "Thu, 10 Dec 2026 06:45:00 +0800",
+        }
+        analysis = agent.mail_analysis(row)
+        self.assertIn(dt.date(2026, 12, 15), analysis["possible_dates"])
+
+        extracted = {
+            "email_type": "bill",
+            "classification": "clear",
+            "title": "Utility bill",
+            "due_date": "2026-12-15",
+            "amount": "１２８．５０",
+            "duration_mins": 30,
+            "confidence": 0.95,
+            "evidence_quote": "２０２６－１２－１５",
+            "reason": "",
+        }
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(
+                agent, "openai_text", return_value=json.dumps({"items": [extracted]})):
+            items = agent.extract_admin_with_ai(row, analysis)
+
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["due_date"], dt.date(2026, 12, 15))
+        self.assertEqual(items[0]["amount"], "１２８．５０")
+
     def test_pet_adoption_chat_and_private_context(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -1339,6 +1416,9 @@ class CoreTests(unittest.TestCase):
         self.assertIn("No reminders match these filters.", markup)
         self.assertIn("filters.addEventListener('change', update)", markup)
         self.assertIn("data-reminder-clear", markup)
+        self.assertIn("window.localStorage.getItem(storageKey)", markup)
+        self.assertIn("window.localStorage.setItem(storageKey, JSON.stringify(selected))", markup)
+        self.assertIn("select.value = savedValue", markup)
 
     def test_quick_add_groups_advanced_fields_and_disables_them_until_open(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -2264,6 +2344,10 @@ class CoreTests(unittest.TestCase):
                     markup = agent.render(brief, page="/life-admin")
 
         self.assertIn("4h 15m / 4h 30m", markup)
+        self.assertIn("Constraint health", markup)
+        self.assertIn("Overloaded days", markup)
+        self.assertIn("Work blocks after deadline", markup)
+        self.assertIn("Skipped exercise blocks", markup)
         self.assertIn("1 open task(s) have no active plan block.", markup)
         self.assertIn("aria-describedby='health-warning-tooltip-0'", markup)
         self.assertIn("class='health-tooltip' id='health-warning-tooltip-0' role='tooltip'", markup)
@@ -2408,6 +2492,160 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(plan_metrics["agent"]["slot_violations"], 0)
             self.assertEqual(plan_metrics["baseline"]["slot_violations"], 1)
             self.assertEqual(plan_metrics["agent"]["skipped_exercise_sessions"], 1)
+
+    def test_life_admin_comparison_exports_correct_missed_and_wrong_entries(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            dataset = root / "dataset"
+            dataset.mkdir()
+            message = EmailMessage()
+            message["Message-ID"] = "<comparison-test@example.org>"
+            message["Subject"] = "Three admin reminders"
+            message["From"] = "sender@example.org"
+            body = (
+                "Bill due 2026-12-15; renewal due 2026-12-17; "
+                "appointment on 2026-12-20."
+            )
+            message.set_content(body)
+            (dataset / "message.eml").write_bytes(message.as_bytes())
+            rule_message = EmailMessage()
+            rule_message["Message-ID"] = "<rule-fallback@example.org>"
+            rule_message["Subject"] = "Insurance renewal"
+            rule_message["From"] = "sender@example.org"
+            rule_body = "Insurance renewal due 2026-12-19."
+            rule_message.set_content(rule_body)
+            (dataset / "rule-message.eml").write_bytes(rule_message.as_bytes())
+
+            labels_path = root / "ground_truth_labels.csv"
+            with labels_path.open("w", newline="", encoding="utf-8") as handle:
+                writer = csv.DictWriter(
+                    handle, fieldnames=["filename", "expected_module_e"])
+                writer.writeheader()
+                writer.writerow({
+                    "filename": "message.eml",
+                    "expected_module_e": (
+                        "clear | bill | 2026-12-15; "
+                        "clear | renewal | 2026-12-17; "
+                        "clear | appointment | 2026-12-20 10:30"),
+                })
+                writer.writerow({
+                    "filename": "rule-message.eml",
+                    "expected_module_e": "clear | renewal | 2026-12-19",
+                })
+
+            db_path = root / "agent.sqlite3"
+            con = sqlite3.connect(db_path)
+            con.row_factory = sqlite3.Row
+            con.executescript("""
+                create table mail(id text primary key,subject text,body text);
+                create table reminder_extraction_items(
+                    mail_id text,source_hash text,email_type text,classification text,
+                    due_date text,title text);
+                create table reminder_extractions(
+                    mail_id text,source_hash text,email_type text,category text,
+                    due_date text,title text);
+            """)
+            source_hash = hashlib.sha256(
+                (message["Subject"] + "\0" + body).encode()).hexdigest()
+            con.execute(
+                "insert into mail values(?,?,?)",
+                ("<comparison-test@example.org>", message["Subject"], body))
+            con.execute(
+                "insert into mail values(?,?,?)",
+                ("<rule-fallback@example.org>", rule_message["Subject"], rule_body))
+            con.executemany(
+                "insert into reminder_extraction_items values(?,?,?,?,?,?)",
+                [
+                    ("<comparison-test@example.org>", source_hash, "appointment",
+                     "clear", "2026-12-15", "Misclassified bill reminder"),
+                    ("<comparison-test@example.org>", source_hash, "appointment",
+                     "clear", "2026-12-20", "Appointment"),
+                    ("<comparison-test@example.org>", source_hash, "others",
+                     "clear", "2026-12-18", "Non-target reminder"),
+                    ("<comparison-test@example.org>", source_hash, "renewal",
+                     "clear", "2026-12-22", "Unexpected renewal"),
+                    ("<comparison-test@example.org>", "stale-hash", "renewal",
+                     "clear", "2026-12-17", "Stale extraction"),
+                ],
+            )
+            con.commit()
+            con.close()
+
+            output = root / "export"
+            summary = life_admin_export.export_comparison(
+                dataset, labels_path, db_path, output)
+            self.assertEqual(
+                (summary["correct"], summary["missed"], summary["wrong"]),
+                (3, 1, 1))
+            self.assertEqual(summary["emails_using_ai_extraction"], 1)
+            self.assertEqual(summary["emails_using_rule_fallback"], 1)
+            with (output / "correct.csv").open(newline="", encoding="utf-8") as handle:
+                correct = list(csv.DictReader(handle))
+            with (output / "missed.csv").open(newline="", encoding="utf-8") as handle:
+                missed = list(csv.DictReader(handle))
+            with (output / "wrong.csv").open(newline="", encoding="utf-8") as handle:
+                wrong = list(csv.DictReader(handle))
+            self.assertEqual({
+                (row["ground_truth_entry"], row["extracted_entry"])
+                for row in correct
+            }, {
+                ("bill|2026-12-15", "appointment|2026-12-15"),
+                ("appointment|2026-12-20", "appointment|2026-12-20"),
+                ("renewal|2026-12-19", "renewal|2026-12-19"),
+            })
+            self.assertEqual(
+                [row["ground_truth_entry"] for row in missed], ["renewal|2026-12-17"])
+            self.assertEqual(
+                [row["extracted_entry"] for row in wrong], ["renewal|2026-12-22"])
+            self.assertTrue((output / "summary.json").is_file())
+
+    def test_ai_life_admin_export_uses_api_txt_and_tolerates_target_category_mismatch(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            dataset = root / "dataset"
+            dataset.mkdir()
+            message = EmailMessage()
+            message["Message-ID"] = "<ai-export@example.org>"
+            message["Subject"] = "Utility notice"
+            message["From"] = "sender@example.org"
+            message["Date"] = "Wed, 09 Dec 2026 09:30:00 +0800"
+            body = "Bill payment due 2026-12-15."
+            message.set_content(body)
+            (dataset / "message.eml").write_bytes(message.as_bytes())
+            labels_path = root / "ground_truth_labels.csv"
+            with labels_path.open("w", newline="", encoding="utf-8") as handle:
+                writer = csv.DictWriter(
+                    handle, fieldnames=["filename", "expected_module_e"])
+                writer.writeheader()
+                writer.writerow({
+                    "filename": "message.eml",
+                    "expected_module_e": "clear | renewal | 2026-12-15",
+                })
+            key_file = root / "API.txt"
+            key_file.write_text("sk-test-key", encoding="utf-8")
+            ai_item = {
+                "email_type": "bill", "classification": "clear",
+                "title": "Utility bill", "due_date": "2026-12-15",
+                "amount": "", "confidence": 0.9,
+                "evidence_quote": body.strip(), "reason": "",
+            }
+            output = root / "ai-export"
+            with patch.object(agent, "KEY_FILE", key_file), patch.dict(
+                    os.environ, {"OPENAI_API_KEY": ""}), patch.object(
+                    agent, "openai_text", return_value=ai_json(ai_item)) as api:
+                summary = ai_life_admin_export.run_ai_comparison(
+                    dataset, labels_path, output)
+            self.assertEqual(api.call_count, 1)
+            self.assertEqual(summary["correct"], 1)
+            self.assertEqual(summary["missed"], 0)
+            self.assertEqual(summary["wrong"], 0)
+            source = json.loads(api.call_args.args[0]["input"])["source"]
+            self.assertIn("Date: Wed, 09 Dec 2026 09:30:00 +0800", source)
+            self.assertIn(body.strip(), source)
+            with (output / "correct.csv").open(newline="", encoding="utf-8") as handle:
+                correct = next(csv.DictReader(handle))
+            self.assertEqual(correct["ground_truth_type"], "renewal")
+            self.assertEqual(correct["extracted_type"], "bill")
 
 
 if __name__ == "__main__":

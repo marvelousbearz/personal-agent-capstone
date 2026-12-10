@@ -20,6 +20,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 import urllib.parse
 import urllib.error
 import urllib.request
@@ -131,11 +132,11 @@ def db():
     create table if not exists proposals(id text primary key,kind text,payload text,status text);
     create table if not exists reminder_states(reminder_id text primary key,status text not null check(status in ('open','done','snoozed')),snoozed_until text,updated_at text not null);
     create table if not exists reminder_extractions(mail_id text primary key,source_hash text not null,category text not null,email_type text not null default 'ignored' check(email_type in ('bill','renewal','appointment','others','ignored')),title text not null,due_date text,amount text,confidence real,evidence_quote text,updated_at text not null,reason text not null default '');
-    create table if not exists reminder_extraction_items(item_id text primary key,mail_id text not null,source_hash text not null,item_index integer not null,category text not null,email_type text not null check(email_type in ('bill','renewal','appointment','others','ignored')),classification text not null check(classification in ('clear','ambiguous','ignored')),title text not null,due_date text,amount text not null default '',confidence real,evidence_quote text not null default '',reason text not null default '',updated_at text not null);
+    create table if not exists reminder_extraction_items(item_id text primary key,mail_id text not null,source_hash text not null,item_index integer not null,category text not null,email_type text not null check(email_type in ('bill','renewal','appointment','others','ignored')),classification text not null check(classification in ('clear','ambiguous','ignored')),title text not null,due_date text,amount text not null default '',duration_mins integer not null default 0,confidence real,evidence_quote text not null default '',reason text not null default '',updated_at text not null);
     create index if not exists reminder_extraction_items_mail on reminder_extraction_items(mail_id,source_hash,item_index);
-    create table if not exists reminder_item_manual_edits(item_id text primary key,mail_id text not null,title text not null,email_type text not null check(email_type in ('bill','renewal','appointment','others','ignored')),due_date text,amount text not null default '',notes text not null default '',status text not null default 'open' check(status in ('open','done','snoozed')),snoozed_until text,updated_at text not null);
+    create table if not exists reminder_item_manual_edits(item_id text primary key,mail_id text not null,title text not null,email_type text not null check(email_type in ('bill','renewal','appointment','others','ignored')),due_date text,amount text not null default '',duration_mins integer not null default 0,notes text not null default '',status text not null default 'open' check(status in ('open','done','snoozed')),snoozed_until text,updated_at text not null);
     create table if not exists mail_checks(mail_id text primary key,source_hash text not null,method text not null check(method in ('code','ai')),classification text not null check(classification in ('clear','ambiguous','ignored')),checked_at text not null,reason text not null default '',user_requested integer not null default 0);
-    create table if not exists reminder_manual_edits(mail_id text primary key,title text not null,email_type text not null check(email_type in ('bill','renewal','appointment','others','ignored')),due_date text,amount text not null default '',notes text not null default '',status text not null default 'open' check(status in ('open','done','snoozed')),snoozed_until text,updated_at text not null);
+    create table if not exists reminder_manual_edits(mail_id text primary key,title text not null,email_type text not null check(email_type in ('bill','renewal','appointment','others','ignored')),due_date text,amount text not null default '',duration_mins integer not null default 0,notes text not null default '',status text not null default 'open' check(status in ('open','done','snoozed')),snoozed_until text,updated_at text not null);
     create table if not exists tasks(id text primary key,title text not null,category text not null,duration_mins integer not null,deadline text,priority integer not null default 3,status text not null default 'open',scheduling_mode text not null default 'beforehand',earliest_start text,latest_start text,fixed_start text,min_lead_days integer not null default 2,prep_minutes integer not null default 0,prep_days_before integer not null default 1,buffer_before_minutes integer not null default 0,buffer_after_minutes integer not null default 0,max_chunk_minutes integer,min_chunk_minutes integer,preferred_time_of_day text,allowed_days text not null default '[]',blocked_days text not null default '[]',depends_on text not null default '[]');
     create table if not exists planner_runs(id integer primary key autoincrement,week_start text not null,week_end text not null,requested_mode text not null, effective_mode text not null,warning text not null default '',ai_rationale text not null default '',unplanned_json text not null default '[]',generated_at text not null,active integer not null default 1);
     create table if not exists plan_blocks(id text primary key,day text not null,start text not null,end text not null,category text not null,title text not null,source_ref text,rationale text,status text not null default 'proposed');
@@ -145,6 +146,15 @@ def db():
     create table if not exists pet_messages(id integer primary key autoincrement,role text not null,body text not null,created_at text not null);
     """)
     extraction_columns = {row["name"] for row in con.execute("pragma table_info(reminder_extractions)")}
+    item_columns = {row["name"] for row in con.execute("pragma table_info(reminder_extraction_items)")}
+    if "duration_mins" not in item_columns:
+        con.execute("alter table reminder_extraction_items add column duration_mins integer not null default 0")
+    manual_item_columns = {row["name"] for row in con.execute("pragma table_info(reminder_item_manual_edits)")}
+    if "duration_mins" not in manual_item_columns:
+        con.execute("alter table reminder_item_manual_edits add column duration_mins integer not null default 0")
+    manual_columns = {row["name"] for row in con.execute("pragma table_info(reminder_manual_edits)")}
+    if "duration_mins" not in manual_columns:
+        con.execute("alter table reminder_manual_edits add column duration_mins integer not null default 0")
     if "reason" not in extraction_columns:
         con.execute("alter table reminder_extractions add column reason text not null default ''")
     if "email_type" not in extraction_columns:
@@ -181,12 +191,12 @@ def db():
         con.execute(
             "insert or ignore into reminder_extraction_items "
             "(item_id,mail_id,source_hash,item_index,category,email_type,classification,title,"
-            "due_date,amount,confidence,evidence_quote,reason,updated_at) "
-            "values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "due_date,amount,duration_mins,confidence,evidence_quote,reason,updated_at) "
+            "values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (legacy_id, legacy["mail_id"], legacy["source_hash"], 0,
              legacy["category"], legacy_email_type, legacy_classification,
              legacy_item["title"], legacy_item["due_date"] or None,
-             legacy_item["amount"], legacy["confidence"],
+             legacy_item["amount"], 0, legacy["confidence"],
              legacy_item["evidence_quote"], legacy_item["reason"], legacy["updated_at"]))
     check_columns = {row["name"] for row in con.execute("pragma table_info(mail_checks)")}
     if "user_requested" not in check_columns:
@@ -502,6 +512,7 @@ def import_eml(path):
 
 
 def parse_notice_dates(text):
+    text = unicodedata.normalize("NFKC", text)
     found = {}
 
     def add(year, month, day, raw, ambiguous=False, alternate=None):
@@ -739,6 +750,21 @@ def _resolved_deadline(value):
         return None
 
 
+REMINDER_DEFAULT_DURATION_MINS = 45
+BILL_DEFAULT_DURATION_MINS = 30
+INTER_TASK_BUFFER_MINS = 15
+
+
+def reminder_duration_mins(duration_mins, email_type=""):
+    try:
+        duration = int(duration_mins)
+    except (TypeError, ValueError):
+        duration = 0
+    if 15 <= duration <= 480:
+        return duration
+    return BILL_DEFAULT_DURATION_MINS if email_type == "bill" else REMINDER_DEFAULT_DURATION_MINS
+
+
 def reminder_id(mail_id, due_date, category="", item_id=""):
     raw = f"{mail_id}\0{due_date.isoformat()}"
     if item_id:
@@ -763,12 +789,13 @@ def extract_admin_with_ai(row, analysis):
             "title": {"type": "string"},
             "due_date": {"type": "string"},
             "amount": {"type": "string"},
+            "duration_mins": {"type": "integer", "minimum": 0, "maximum": 480},
             "confidence": {"type": "number"},
             "evidence_quote": {"type": "string"},
             "reason": {"type": "string"},
         },
         "required": [
-            "email_type", "classification", "title", "due_date", "amount",
+            "email_type", "classification", "title", "due_date", "amount", "duration_mins",
             "confidence", "evidence_quote", "reason",
         ],
         "additionalProperties": False,
@@ -806,6 +833,10 @@ def extract_admin_with_ai(row, analysis):
         "- Set amount only to one exact currency amount string visibly present in the email body. "
         "- If the email has multiple amounts, no single total, or the total would require addition, "
         "leave amount empty rather than inventing or calculating it.\n\n"
+        "Duration rules:\n"
+        "- Estimate duration_mins as the active time needed to handle this reminder task. "
+        "- Use a number from 15 to 480. Use 30 for bills if unsure, 45 for other actionable tasks if unsure, "
+        "and use 0 for ambiguous or ignored items.\n\n"
         "Classification rules:\n"
         "- Use classification clear only when this actionable item and its single resolved date are clear.\n"
         "- If an item seems actionable but its date, relative resolution ambiguity, or email_type is uncertain, "
@@ -857,12 +888,16 @@ def extract_admin_with_ai(row, analysis):
         due_date = item.get("due_date")
         evidence = item.get("evidence_quote")
         amount = item.get("amount")
+        duration_mins = item.get("duration_mins")
         confidence = item.get("confidence")
         reason = item.get("reason")
         if email_type not in EMAIL_TYPES or classification not in ("clear", "ambiguous", "ignored"):
             raise ValueError("Invalid life-admin email type or classification")
         if (not isinstance(title, str) or not isinstance(due_date, str)
                 or not isinstance(amount, str) or not isinstance(evidence, str)
+                or (duration_mins is not None and (
+                    isinstance(duration_mins, bool) or not isinstance(duration_mins, int)
+                    or not 0 <= duration_mins <= 480))
                 or isinstance(confidence, bool) or not isinstance(confidence, (int, float))
                 or not 0 <= confidence <= 1
                 or not isinstance(reason, str) or len(reason) > 300):
@@ -881,6 +916,7 @@ def extract_admin_with_ai(row, analysis):
                 "title": "",
                 "due_date": "",
                 "amount": "",
+                "duration_mins": 0,
                 "confidence": float(confidence),
                 "evidence_quote": "",
                 "reason": reason.strip(),
@@ -892,9 +928,12 @@ def extract_admin_with_ai(row, analysis):
                 chosen = dt.date.fromisoformat(due_date)
             except (TypeError, ValueError) as exc:
                 raise ValueError("Invalid extracted reminder date") from exc
-            if chosen not in analysis["possible_dates"] or not evidence or evidence not in source:
+            normalized_source = unicodedata.normalize("NFKC", source)
+            normalized_evidence = unicodedata.normalize("NFKC", evidence)
+            normalized_amount = unicodedata.normalize("NFKC", amount)
+            if chosen not in analysis["possible_dates"] or not evidence or normalized_evidence not in normalized_source:
                 raise ValueError("AI extraction was not grounded in the source")
-            if amount and amount not in source:
+            if amount and normalized_amount not in normalized_source:
                 raise ValueError("Invalid life-admin extraction fields")
             if not title.strip() or len(title) > 160:
                 raise ValueError("Invalid extracted reminder title")
@@ -905,6 +944,7 @@ def extract_admin_with_ai(row, analysis):
                 "title": title.strip(),
                 "due_date": chosen,
                 "amount": amount[:80],
+                "duration_mins": reminder_duration_mins(duration_mins, email_type),
                 "confidence": float(confidence),
                 "evidence_quote": evidence[:500],
                 "date_ambiguous": chosen in analysis["ambiguous_dates"],
@@ -954,6 +994,7 @@ def extraction_item_id(mail_id, source_hash, extraction):
                 else extraction.get("due_date")),
             "evidence_quote": extraction.get("evidence_quote", "").strip().casefold(),
             "amount": extraction.get("amount", "").strip().casefold(),
+            "duration_mins": extraction.get("duration_mins", 0),
         }
     else:
         identity = {
@@ -981,11 +1022,13 @@ def save_admin_extractions(con, mail_id, source_hash, extractions):
         con.execute(
             "insert or replace into reminder_extraction_items "
             "(item_id,mail_id,source_hash,item_index,category,email_type,classification,title,"
-            "due_date,amount,confidence,evidence_quote,reason,updated_at) "
-            "values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "due_date,amount,duration_mins,confidence,evidence_quote,reason,updated_at) "
+            "values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (item_id, mail_id, source_hash, index, extraction.get("category", extraction["email_type"]),
              extraction["email_type"], extraction["classification"], extraction.get("title", ""),
-             due_date or None, extraction.get("amount", ""), extraction.get("confidence"),
+             due_date or None, extraction.get("amount", ""),
+             reminder_duration_mins(extraction.get("duration_mins"), extraction["email_type"]),
+             extraction.get("confidence"),
              extraction.get("evidence_quote", ""), extraction.get("reason", ""), now().isoformat()))
     existing = con.execute(
         "select item_id from reminder_extraction_items where mail_id=?", (mail_id,)).fetchall()
@@ -1011,7 +1054,7 @@ def aggregate_extraction_classification(extractions):
 
 def save_admin_manual_edit(
         mail_id, title, email_type, due_date, amount, notes, status,
-        snoozed_until="", item_id=""):
+        snoozed_until="", item_id="", duration_mins=0):
     mail_id = str(mail_id).strip()
     title = str(title).strip()
     email_type = str(email_type).strip()
@@ -1021,6 +1064,7 @@ def save_admin_manual_edit(
     due_date = str(due_date).strip()
     snoozed_until = str(snoozed_until).strip()
     item_id = str(item_id).strip()
+    duration_mins = reminder_duration_mins(duration_mins, email_type)
     if not mail_id or len(title) > 160 or not title:
         raise ValueError("Reminder title must contain 1–160 characters.")
     if email_type not in EMAIL_TYPES:
@@ -1068,16 +1112,16 @@ def save_admin_manual_edit(
                     raise ValueError("Reminder item was not found.")
                 con.execute(
                     "insert or replace into reminder_item_manual_edits "
-                    "(item_id,mail_id,title,email_type,due_date,amount,notes,status,snoozed_until,updated_at) "
-                    "values(?,?,?,?,?,?,?,?,?,?)",
-                    (item_id, mail_id, title, email_type, due_date or None, amount, notes,
+                    "(item_id,mail_id,title,email_type,due_date,amount,duration_mins,notes,status,snoozed_until,updated_at) "
+                    "values(?,?,?,?,?,?,?,?,?,?,?)",
+                    (item_id, mail_id, title, email_type, due_date or None, amount, duration_mins, notes,
                      status, snoozed_until or None, now().isoformat()))
             else:
                 con.execute(
                     "insert or replace into reminder_manual_edits "
-                    "(mail_id,title,email_type,due_date,amount,notes,status,snoozed_until,updated_at) "
-                    "values(?,?,?,?,?,?,?,?,?)",
-                    (mail_id, title, email_type, due_date or None, amount, notes, status,
+                    "(mail_id,title,email_type,due_date,amount,duration_mins,notes,status,snoozed_until,updated_at) "
+                    "values(?,?,?,?,?,?,?,?,?,?)",
+                    (mail_id, title, email_type, due_date or None, amount, duration_mins, notes, status,
                      snoozed_until or None, now().isoformat()))
     finally:
         con.close()
@@ -2305,7 +2349,7 @@ def build_time_plan(day=None, use_ai=None, mode=None):
             category = life_admin_category(mail)
             analysis = mail_analysis(mail)
             manual = con.execute(
-                "select title,email_type,due_date,status,snoozed_until from reminder_manual_edits "
+                "select title,email_type,due_date,duration_mins,status,snoozed_until from reminder_manual_edits "
                 "where mail_id=?", (mail["id"],)).fetchone()
             if manual:
                 manual_deadline = _resolved_deadline(manual["due_date"])
@@ -2317,6 +2361,7 @@ def build_time_plan(day=None, use_ai=None, mode=None):
                 category = manual["email_type"]
                 dates = [manual_deadline]
                 task_title = manual["title"]
+                reminder_duration = manual["duration_mins"]
             else:
                 dates = analysis["dates"]
                 task_title = mail["subject"] or "Review email notice"
@@ -2387,7 +2432,9 @@ def build_time_plan(day=None, use_ai=None, mode=None):
                         "id": task_id,
                         "title": item_edit["title"] if item_edit else item["title"],
                         "category": "work",
-                        "duration_mins": 30 if item_type == "bill" else 45,
+                        "duration_mins": reminder_duration_mins(
+                            item_edit.get("duration_mins") if item_edit else item.get("duration_mins"),
+                            item_type),
                         "deadline": item_deadline.isoformat(),
                         "priority": 5 if item_deadline <= day + dt.timedelta(days=2) else 3,
                         "source_ref": source_ref, "scheduling_mode": "beforehand",
@@ -2423,7 +2470,11 @@ def build_time_plan(day=None, use_ai=None, mode=None):
                 task_id = "auto-" + hashlib.sha256(source_ref.encode()).hexdigest()[:20]
                 tasks.append({
                     "id": task_id, "title": task_title,
-                    "category": "work", "duration_mins": 30 if category == "bill" else 45,
+                    "category": "work",
+                    "duration_mins": reminder_duration_mins(
+                        manual["duration_mins"] if manual else (
+                            extraction.get("duration_mins") if extraction else 0),
+                        category),
                     "deadline": due_date.isoformat(), "priority": 5 if due_date <= day + dt.timedelta(days=2) else 3,
                     "source_ref": source_ref, "scheduling_mode": "beforehand",
                     "min_lead_days": 1, "prep_minutes": 0, "buffer_before_minutes": 0,
@@ -2697,7 +2748,7 @@ def planner_tasks():
         con.close()
 
 
-def planner_health(blocks, tasks, events, settings):
+def planner_health(blocks, tasks, events, settings, unplanned=None):
     warnings = []
     warning_details = {}
     counted = [block for block in blocks if block["status"] in ("proposed", "accepted", "done")]
@@ -2707,6 +2758,8 @@ def planner_health(blocks, tasks, events, settings):
     planned_main, active_main, planned_prep = {}, {}, {}
     calendar_conflicts = 0
     deadline_violations = 0
+    work_after_deadline = 0
+    work_after_deadline_titles = set()
     for block in counted:
         start, end = iso(block["start"]), iso(block["end"])
         block_type = block.get("block_type") or "main"
@@ -2740,6 +2793,12 @@ def planner_health(blocks, tasks, events, settings):
             if reserved_end > cutoff:
                 deadline_violations += 1
                 warnings.append(f"Deadline buffer violated by {block['title']} on {block['day']}.")
+            actual_deadline_cutoff = deadline_cutoff(
+                task["deadline"], 0, end.tzinfo)
+            if (block["category"] in ("study", "work") and block_type != "prep"
+                    and reserved_end > actual_deadline_cutoff):
+                work_after_deadline += 1
+                work_after_deadline_titles.add(block["title"])
             if (task.get("scheduling_mode") == "beforehand"
                     and reserved_end > cutoff - dt.timedelta(days=int(task.get("min_lead_days", 2)))):
                 warnings.append(
@@ -2751,12 +2810,21 @@ def planner_health(blocks, tasks, events, settings):
                 and block_type == "main" and start != iso(task["fixed_start"])):
             warnings.append(f"Fixed-time violation: {block['title']} was shifted from its requested start.")
     cap = int(float(settings.get("max_deep_work_hours_per_day", 4)) * 60)
+    overloaded_days = []
     for work_day, minutes in deep_work.items():
         if minutes > cap:
+            overloaded_days.append(work_day)
             warnings.append(f"Deep-work limit exceeded on {work_day} ({minutes // 60}h {minutes % 60}m).")
     target = int(settings.get("exercise_sessions_per_week", 3))
-    if len(exercise_days) < target:
-        warnings.append(f"Exercise target shortfall: {len(exercise_days)} of {target} sessions planned.")
+    skipped_exercise_blocks = max(0, target - len(exercise_days))
+    if skipped_exercise_blocks:
+        warnings.append(
+            f"Exercise target shortfall: {len(exercise_days)} of {target} sessions planned.")
+    if work_after_deadline:
+        title_summary = ", ".join(sorted(work_after_deadline_titles)[:3])
+        warnings.append(
+            f"Work scheduled after deadline: {work_after_deadline} block(s)"
+            + (f" ({title_summary})" if title_summary else "") + ".")
     unscheduled = []
     for task in tasks:
         fully_planned = planned_main.get(task["id"], 0) >= int(task["duration_mins"])
@@ -2765,6 +2833,14 @@ def planner_health(blocks, tasks, events, settings):
             or planned_prep.get(task["id"], 0) >= int(task.get("prep_minutes", 0)))
         if not fully_planned or not prep_planned or active_main.get(task["id"], 0) == 0:
             unscheduled.append(task)
+    unscheduled_by_id = {task["id"]: task for task in unscheduled}
+    for item in unplanned or []:
+        if item.get("category") == "exercise":
+            continue
+        identifier = item.get("id")
+        if identifier and identifier not in unscheduled_by_id:
+            unscheduled_by_id[identifier] = dict(item)
+    unscheduled = list(unscheduled_by_id.values())
     if unscheduled:
         no_active = sum(active_main.get(task["id"], 0) == 0 for task in unscheduled)
         message = (
@@ -2776,17 +2852,19 @@ def planner_health(blocks, tasks, events, settings):
             deadline = f", deadline {task['deadline']}" if task.get("deadline") else ", no deadline set"
             mode = task.get("scheduling_mode", "asap")
             planned = planned_main.get(task["id"], 0)
-            reason = (
-                "A fixed appointment or its buffer may conflict with sleep, events, or another block."
-                if mode == "on_the_dot" else
-                "Both advance preparation and the fixed main block need valid free time."
-                if mode == "prep_and_fixed" else
-                "Prerequisite tasks must be planned and completed before this task can start."
-                if task.get("depends_on") else
-                f"The planner targets {task.get('min_lead_days', 2)} day(s) before the deadline, "
-                "then falls back to a later slot only if it still meets the hard deadline buffer."
-                if mode == "beforehand" else
-                "Review its time window, buffers, day restrictions, dependencies, and daily cap.")
+            reason = task.get("reason")
+            if not reason:
+                reason = (
+                    "A fixed appointment or its buffer may conflict with sleep, events, or another block."
+                    if mode == "on_the_dot" else
+                    "Both advance preparation and the fixed main block need valid free time."
+                    if mode == "prep_and_fixed" else
+                    "Prerequisite tasks must be planned and completed before this task can start."
+                    if task.get("depends_on") else
+                    f"The planner targets {task.get('min_lead_days', 2)} day(s) before the deadline, "
+                    "then falls back to a later slot only if it still meets the hard deadline buffer."
+                    if mode == "beforehand" else
+                    "Review its time window, buffers, day restrictions, dependencies, and daily cap.")
             task_details.append(
                 f"{task['title']} ({task['category']}, {task['duration_mins']} min; "
                 f"{planned}/{task['duration_mins']} min planned; mode {mode}{deadline}). {reason}")
@@ -2801,6 +2879,9 @@ def planner_health(blocks, tasks, events, settings):
         "deep_work_cap_minutes": cap,
         "exercise_sessions": len(exercise_days),
         "exercise_target": target,
+        "overloaded_days": overloaded_days,
+        "work_after_deadline": work_after_deadline,
+        "skipped_exercise_blocks": skipped_exercise_blocks,
         "calendar_conflicts": calendar_conflicts,
         "deadline_buffer_violations": deadline_violations,
         "unscheduled_tasks": len(unscheduled),
@@ -3087,6 +3168,7 @@ def build_brief(day=None, use_ai=False, use_ai_extract=False):
                         else "ambiguous"),
                     "title": item_edit["title"], "due_date": item_edit.get("due_date"),
                     "amount": item_edit.get("amount", ""), "confidence": None,
+                    "duration_mins": item_edit.get("duration_mins", 0),
                     "evidence_quote": "", "reason": item_edit.get("notes", ""),
                 })
             if not items_by_id:
@@ -3165,6 +3247,9 @@ def build_brief(day=None, use_ai=False, use_ai_extract=False):
                         "received": row["received"], "mail_id": row["id"],
                         "category": email_type, "email_type": email_type,
                         "amount": item_edit["amount"] if item_edit else item.get("amount", ""),
+                        "duration_mins": reminder_duration_mins(
+                            item_edit.get("duration_mins") if item_edit else item.get("duration_mins"),
+                            email_type),
                         "confidence": item.get("confidence"),
                         "evidence_quote": "" if item_edit else item.get("evidence_quote", ""),
                         "date_ambiguous": bool(item.get("date_ambiguous", False)) and not item_edit,
@@ -4054,9 +4139,30 @@ REMINDER_FILTER_SCRIPT = """<script>
   const placeholder = list.querySelector('.empty');
   const noMatch = document.querySelector('[data-reminder-no-match]');
   const count = filters.querySelector('[data-reminder-count]');
+  const storageKey = 'daybook.reminderFilters';
+  let savedFilters = {};
+  const storedFilters = window.localStorage.getItem(storageKey);
+  if (storedFilters) {
+    try {
+      const parsedFilters = JSON.parse(storedFilters);
+      savedFilters = parsedFilters && typeof parsedFilters === 'object' && !Array.isArray(parsedFilters)
+        ? parsedFilters
+        : {};
+    } catch (error) {
+      console.warn('Ignoring invalid saved reminder filters.', error);
+      window.localStorage.removeItem(storageKey);
+    }
+  }
+  for (const select of selects) {
+    const savedValue = savedFilters[select.dataset.filter];
+    if ([...select.options].some(option => option.value === savedValue)) {
+      select.value = savedValue;
+    }
+  }
 
   function update() {
     const selected = Object.fromEntries(selects.map(select => [select.dataset.filter, select.value]));
+    window.localStorage.setItem(storageKey, JSON.stringify(selected));
     let visible = 0;
     for (const item of items) {
       const matches = Object.entries(selected).every(([key, value]) =>
@@ -4191,6 +4297,12 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
         current_status = status or entry.get("status", "open")
         current_amount = (entry.get("amount") or "") if amount is None else (amount or "")
         current_snooze = snoozed_until or entry.get("snoozed_until") or ""
+        current_duration = int(entry.get("duration_mins") or 0)
+        if current_duration < 15:
+            current_duration = (
+                BILL_DEFAULT_DURATION_MINS
+                if current_type == "bill"
+                else REMINDER_DEFAULT_DURATION_MINS)
         fields = (
             ("bill", "Bill"), ("renewal", "Renewal"), ("appointment", "Appointment"),
             ("others", "Other actionable"), ("ignored", "Ignored"),
@@ -4220,6 +4332,7 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
             f"<label>Type<select name='email_type'>{type_options}</select></label>"
             f"<label>Deadline<input type='date' name='due_date' value='{current_date.isoformat() if current_date else ''}'></label>"
             f"<label>Amount / currency<input name='amount' maxlength='80' value='{esc(current_amount, quote=True)}'></label>"
+            f"<label>Duration (minutes)<input type='number' name='duration_mins' min='15' max='480' required value='{current_duration}'></label>"
             f"<label>Status<select name='status'>{status_options}</select></label>"
             f"<label>Snoozed until<input type='date' name='snoozed_until' value='{esc(current_snooze, quote=True)}'></label>"
             "</div><label>Notes<textarea name='notes' maxlength='1000' rows='3'>"
@@ -4266,6 +4379,7 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
             "mail_id": x.get("mail_id", x["id"]), "title": x["title"],
             "item_id": x.get("item_id", ""),
             "email_type": x["category"], "amount": x.get("amount", ""),
+            "duration_mins": x.get("duration_mins", 0),
             "manual_notes": x.get("manual_notes", ""), "status": state,
         }
         edit_panel = admin_edit_panel(
@@ -4489,7 +4603,9 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
         plan = plan_blocks_for(today)
         planner_run = planner_run_for(today)
         tasks = planner_tasks()
-        health = planner_health(plan, tasks, events_for_period(today), settings)
+        health = planner_health(
+            plan, tasks, events_for_period(today), settings,
+            planner_run["unplanned"] if planner_run else [])
         def block_row(block):
             forms = []
             if block["status"] == "proposed":
@@ -4585,6 +4701,9 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None):
                     f"{esc(details)}</span></li>")
         health_html = (
             f"<div class='mini-stat'><span>Exercise sessions</span><strong>{health['exercise_sessions']} / {health['exercise_target']}</strong></div>"
+            f"<div class='mini-stat'><span>Skipped exercise blocks</span><strong>{health['skipped_exercise_blocks']}</strong></div>"
+            f"<div class='mini-stat'><span>Overloaded days</span><strong>{len(health['overloaded_days'])}</strong></div>"
+            f"<div class='mini-stat'><span>Work blocks after deadline</span><strong>{health['work_after_deadline']}</strong></div>"
             f"<div class='mini-stat'><span>Deadline-buffer violations</span><strong>{health['deadline_buffer_violations']}</strong></div>"
             f"<div class='mini-stat'><span>Calendar conflicts</span><strong>{health['calendar_conflicts']}</strong></div>"
             f"<div class='mini-stat'><span>Open unscheduled tasks</span><strong>{health['unscheduled_tasks']}</strong></div>"
@@ -4855,6 +4974,7 @@ def serve(port):
                         form.get("status", ["open"])[-1],
                         form.get("snoozed_until", [""])[-1],
                         form.get("item_id", [""])[-1],
+                        form.get("duration_mins", ["0"])[-1],
                     )
                     note = "Reminder saved; the human edit now takes precedence over code and AI checks."
                 elif path in ("/recheck-mail-ai", "/extract-life-admin"):
