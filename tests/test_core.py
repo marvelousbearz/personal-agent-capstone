@@ -29,6 +29,38 @@ def ai_json(*items):
 
 
 class CoreTests(unittest.TestCase):
+    def setUp(self):
+        agent.reset_companion_session()
+
+    def test_companion_session_resets_and_removes_legacy_records(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"):
+                con = agent.db()
+                con.executescript("""
+                    create table tarot_readings(day text primary key, card_id text, reading text, created text);
+                    create table pet(id integer primary key, species text, name text, adopted_at text);
+                    create table pet_messages(id integer primary key, role text, body text, created_at text);
+                    insert into tarot_readings values('2026-12-10', '01', '{}', 'now');
+                    insert into pet values(1, 'cat', 'Old pet', 'now');
+                    insert into pet_messages values(1, 'user', 'Old chat', 'now');
+                """)
+                con.close()
+                agent.adopt_pet("fox", "New pet")
+                agent.TAROT_SESSION["2026-12-10"] = {"card": agent.TAROT_CARDS[0], "reading": {}, "day": "2026-12-10"}
+                self.assertIsNotNone(agent.get_pet()[0])
+                self.assertIsNotNone(agent.get_daily_tarot("2026-12-10"))
+
+                agent.reset_companion_session(clear_legacy=True)
+
+                self.assertEqual(agent.get_pet(), (None, []))
+                self.assertIsNone(agent.get_daily_tarot("2026-12-10"))
+                con = agent.db()
+                tables = {row[0] for row in con.execute("select name from sqlite_master where type='table'")}
+                con.close()
+                self.assertFalse({"tarot_readings", "pet", "pet_messages"} & tables)
+                self.assertIn("events", tables)
+
     def test_planner_health_counts_generated_reminder_unplanned_tasks(self):
         unplanned = [
             {"id": "reminder-1", "title": "Pay rent", "category": "work",
