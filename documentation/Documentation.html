@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Daybook · Group 11 · Project Documentation</title>
+<style>
+@page{size:A4;margin:0}
+:root{--forest:#142f29;--forest2:#244a3c;--ink:#22372f;--muted:#617268;--paper:#f7f5ee;--line:#d6dccf;--gold:#b68d55;--lilac:#816696;--pale:#e8eee4}
+*{box-sizing:border-box}html,body{margin:0;padding:0}body{background:#d8ddd7;color:var(--ink);font:10.5pt/1.42 "Avenir Next",Avenir,Arial,sans-serif}a{color:#315f53;text-decoration:none;border-bottom:1px solid #a8bcae;overflow-wrap:anywhere}h1,h2,h3,p{margin-top:0}h1,h2{font-family:Georgia,"Times New Roman",serif;font-weight:400;letter-spacing:-.045em}h1{font-size:29pt;line-height:1.06;margin:0 0 7mm}h2{font-size:16pt;line-height:1.1;margin:0 0 3mm}h3{font-size:10pt;line-height:1.22;margin:0 0 2mm;letter-spacing:.02em}p{margin-bottom:3.1mm}.page{width:210mm;height:297mm;margin:12mm auto;background:var(--paper);overflow:hidden;box-shadow:0 8mm 22mm #15312724;position:relative;break-after:page}.page-inner{height:100%;padding:17mm 18mm 12mm;display:flex;flex-direction:column;position:relative}.page-inner:before{content:"";position:absolute;left:18mm;right:18mm;top:9mm;border-top:1.5pt solid var(--gold)}.folio{margin-top:auto;padding-top:4mm;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;color:#728076;font-size:7pt;letter-spacing:.13em;text-transform:uppercase}.kicker{font-size:7.8pt;font-weight:800;letter-spacing:.19em;color:#a37649;text-transform:uppercase;margin-bottom:5mm}.lead{font-size:12pt;line-height:1.43;color:#51665a;max-width:155mm;margin-bottom:7mm}.small{font-size:9.2pt;line-height:1.4}.micro{font-size:7.8pt;line-height:1.34}.eyebrow{font-size:7.5pt;font-weight:800;letter-spacing:.12em;color:#8b6d42;text-transform:uppercase}.two{display:grid;grid-template-columns:1fr 1fr;gap:5mm}.three{display:grid;grid-template-columns:repeat(3,1fr);gap:4mm}.card{background:#fffdf8;border:1px solid var(--line);border-radius:3mm;padding:5mm}.card.soft{background:#eaf0e8}.card.lilac{background:#f0eaf2;border-color:#d5c6db}.card.dark{background:var(--forest);color:#f5f3e9;border-color:var(--forest)}.card.dark p,.card.dark .small{color:#d3ddd1}.card p:last-child{margin-bottom:0}.num{font:20pt Georgia,serif;color:var(--gold);margin-bottom:2mm}.rule{border-top:1px solid var(--line);padding-top:3mm}.tag{display:inline-block;border:1px solid #b8c6b5;border-radius:99px;padding:1.4mm 2.5mm;margin:0 1.5mm 1.5mm 0;color:#42614e;font-size:7.5pt;font-weight:700}.stack{display:grid;gap:4mm}.bullets{padding-left:5mm;margin:0}.bullets li{margin:0 0 2.8mm}.callout{background:#e8eee4;border-left:3pt solid var(--forest2);padding:3.5mm 4mm;font-size:9.4pt;line-height:1.42}.accent{color:var(--gold)}.muted{color:var(--muted)}.mono{font-family:Menlo,Consolas,monospace;font-size:8.2pt;overflow-wrap:anywhere}
+/* Cover */
+.cover{background:linear-gradient(145deg,#122c27 0%,#17352c 62%,#31503e 100%);color:#f9f5e9}.cover .page-inner{padding:19mm 19mm 12mm}.cover .page-inner:before{top:11mm;left:19mm;right:19mm}.cover .kicker{color:#d5bd91}.cover h1{font-size:54pt;margin:9mm 0 3mm}.cover .subtitle{font:17pt Georgia,serif;color:#d8e5d8;max-width:145mm}.cover .hero-line{margin:3mm 0 10mm;color:#bcd0bf;max-width:142mm}.cover .team-panel{background:#f6f4ed;color:var(--ink);padding:7mm;border-radius:4mm;margin-top:5mm}.cover .team-panel h2{font-size:16pt}.cover .team-table{width:100%;border-collapse:collapse;font-size:8.6pt}.team-table th{text-align:left;color:#5f7668;font-size:7pt;text-transform:uppercase;letter-spacing:.12em;padding:0 1mm 2mm}.team-table td{border-top:1px solid #d5ded1;padding:2.2mm 1mm;vertical-align:top}.team-table td:first-child{width:34%}.team-table td:nth-child(2){width:18%}.team-table td:last-child{width:48%}.cover .links{display:grid;gap:3mm;margin-top:7mm;font-size:8.8pt}.cover a{color:#f1d8a7;border-color:#9b9e7c}.cover .folio{border-color:#536c5e;color:#c2d2c1}
+/* Diagrams */
+.lane{display:grid;grid-template-columns:26mm 1fr;gap:4mm;align-items:stretch;margin-bottom:3mm}.lane-label{background:var(--forest);color:#f5f2e8;border-radius:2.5mm;display:flex;align-items:center;justify-content:center;text-align:center;padding:3mm;font-size:8.2pt;font-weight:800}.lane-body{background:#eef1e8;border:1px solid #d6dfd4;border-radius:2.5mm;padding:3.8mm 4mm;font-size:9pt}.lane-body strong{display:block;margin-bottom:1mm}.arrow-down{text-align:center;color:var(--gold);font-size:17pt;line-height:1;margin:-1mm 0 1mm 26mm}.flow{display:grid;grid-template-columns:repeat(4,1fr);gap:3mm;margin:3mm 0 6mm}.flow-step{background:#fffdf8;border:1px solid #d5dccf;padding:4mm;border-radius:3mm;min-height:31mm}.flow-step b{display:block;color:#9d774a;font-size:8pt;margin-bottom:2mm}.flow-step strong{display:block;font-size:9.4pt;line-height:1.15;margin-bottom:1.8mm}.flow-step span{font-size:8pt;color:#5f6f64}.divider-title{border-top:2pt solid var(--forest2);padding-top:4mm;margin:5mm 0 3mm}
+/* Tables */
+table.matrix,table.tools{width:100%;border-collapse:collapse;table-layout:fixed}.matrix th,.tools th{background:var(--forest);color:#f6f4e9;text-align:left;padding:2.8mm 2.2mm;font-size:7.3pt;line-height:1.2;vertical-align:top}.matrix td,.tools td{border-bottom:1px solid #d6ddd2;padding:3.2mm 2.2mm;vertical-align:top;font-size:9pt;line-height:1.34;overflow-wrap:anywhere}.matrix tr:nth-child(even) td,.tools tr:nth-child(even) td{background:#edf1e9}.matrix td:first-child,.tools td:first-child{font-weight:750;color:#284b3f}.tools th,.tools td{padding:3.2mm 2mm}.tools th{font-size:7.8pt}.tools td{font-size:8.45pt;line-height:1.3}.tools th:nth-child(1){width:18%}.tools th:nth-child(2){width:15%}.tools th:nth-child(3){width:15%}.tools th:nth-child(4){width:15%}.tools th:nth-child(5){width:17%}.tools th:nth-child(6){width:20%}.table-note{margin-top:3mm;font-size:8.2pt;color:#66786c}
+.feature{display:grid;grid-template-columns:37mm 1fr;gap:4mm;padding:5mm 0;border-bottom:1px solid var(--line)}.feature-label{font:14pt Georgia,serif;color:#2a4d40}.feature p{margin:0;font-size:9.8pt}.feature .detail{color:#617268;font-size:8.9pt;margin-top:1.5mm}.refs{display:grid;gap:4.2mm}.ref{display:grid;grid-template-columns:9mm 1fr;gap:3mm;border-bottom:1px solid var(--line);padding-bottom:4mm}.ref b{font:15pt Georgia,serif;color:var(--gold)}.ref strong{display:block;font-size:10pt;margin-bottom:1mm}.ref a{font-size:8.3pt}.ref p{font-size:9pt;margin:1.2mm 0 0;color:#53675b}
+@media print{body{background:white}.page{margin:0;box-shadow:none}.page:last-child{break-after:auto}}
+</style>
+</head>
+<body>
+<section class="page cover"><div class="page-inner">
+  <div class="kicker">SC6117 · Capstone project · Track 1</div>
+  <h1>Daybook<span class="accent">.</span></h1>
+  <p class="subtitle">A personal agent for a clearer start to the day.</p>
+  <p class="hero-line">Project documentation · Group 11 · December 2026<br>Local, source-aware assistance across the daily notebook.</p>
+  <div class="team-panel">
+    <div class="eyebrow">01 / Team information</div><h2>Five contributors, one notebook.</h2>
+    <table class="team-table"><thead><tr><th>Member</th><th>Role</th><th>Contribution</th></tr></thead><tbody>
+      <tr><td>ZHANG LIXIANG</td><td>Group leader</td><td>Project framework; Overview and Calendar; GitHub management; submission file editing.</td></tr>
+      <tr><td>PAI LINGWEI</td><td>Member</td><td>Life admin module.</td></tr>
+      <tr><td>JANG HOON</td><td>Member</td><td>Discover module.</td></tr>
+      <tr><td>SHAN ZECHENG</td><td>Member</td><td>Inbox and deadlines module.</td></tr>
+      <tr><td>QU ZHANRUI</td><td>Member</td><td>Learning Radar module.</td></tr>
+    </tbody></table>
+  </div>
+  <div class="links"><div><span class="eyebrow">Public repository</span><br><a href="https://github.com/marvelousbearz/personal-agent-capstone">github.com/marvelousbearz/personal-agent-capstone</a></div><div><span class="eyebrow">Demo video</span><br><a href="https://drive.google.com/file/d/1JpJVyuT7C5M1jmXIQ2-YW4KzffDKyk3t/view?usp=drive_link">drive.google.com/file/d/1JpJVyuT7C5M1jmXIQ2-YW4KzffDKyk3t/view</a></div></div>
+  <div class="folio"><span>Daybook · Group 11</span><span>01 / 13</span></div>
+</div></section>
+
+<section class="page"><div class="page-inner"><div class="kicker">02 / Problem statement</div><h1>A daily decision problem.</h1>
+  <p class="lead">The target user is a student or early-career professional whose commitments, messages and reading interests live in separate places.</p>
+  <div class="three">
+    <div class="card"><div class="num">01</div><h3>The user</h3><p class="small">Someone who needs to check classes or meetings, notice upcoming deadlines, make progress on learning, and keep routine admin tasks moving.</p></div>
+    <div class="card"><div class="num">02</div><h3>The job</h3><p class="small">Start the day with a short, trustworthy view of what deserves attention, then move to the relevant source or action without hunting through apps.</p></div>
+    <div class="card"><div class="num">03</div><h3>The gap</h3><p class="small">Calendars show appointments, email holds implicit deadlines, feeds show too much, and generic chat has no reliable local state or source identity.</p></div>
+  </div>
+  <h2 class="divider-title">Design response</h2>
+  <div class="two"><div class="card soft"><h3>Short first; details on demand</h3><p class="small">Overview gives a live clock, a source-linked priority and compact counts. Bookmarks open separate pages for the actual records and controls.</p></div><div class="card soft"><h3>Grounded action</h3><p class="small">The agent chooses from supplied event or deadline IDs. Source records stay visible; the app validates model output before showing a recommendation.</p></div></div>
+  <div class="callout" style="margin-top:5mm"><strong>Product boundary.</strong> Daybook is a local, single-user assistant. It reads calendars and mail, proposes actions and asks for user review. It does not send mail, edit Apple Calendar or execute purchases.</div>
+  <div class="folio"><span>Problem · user, job, gap</span><span>02 / 13</span></div>
+</div></section>
+
+<section class="page"><div class="page-inner"><div class="kicker">03 / System architecture</div><h1>One local shell, distinct tools.</h1>
+  <p class="lead">A Python HTTP server on 127.0.0.1 serves the notebook UI. Each page routes explicit actions to a bounded local service or external source.</p>
+  <div class="lane"><div class="lane-label">INTERFACE</div><div class="lane-body"><strong>Browser · HTML / CSS / JavaScript</strong>Six notebook bookmarks; Overview, Calendar, Inbox, Discover, Learning Radar and Life admin. Forms perform actions; page reads display saved state.</div></div>
+  <div class="arrow-down">↓</div><div class="lane"><div class="lane-label">LOCAL APP</div><div class="lane-body"><strong>Python · ThreadingHTTPServer</strong>Request routing, CSRF and form checks, brief generation, calendar/mail imports, model calls, scheduling constraints and page rendering.</div></div>
+  <div class="arrow-down">↓</div><div class="lane"><div class="lane-label">MODULES</div><div class="lane-body"><strong>Shared shell + isolated components</strong>Discover keeps its own ingestion, ranking, feedback and snapshot service; Learning Radar is a focused module. Life admin uses rule checks and validated planning.</div></div>
+  <div class="arrow-down">↓</div><div class="lane"><div class="lane-label">STATE</div><div class="lane-body"><strong>SQLite + short-lived memory</strong>Events, mail, tasks, reminders, reading progress and settings are local. Pet conversations and tarot answers stay in process memory and reset on restart.</div></div>
+  <div class="two" style="margin-top:5mm"><div class="card"><h3>Inputs</h3><p class="small">Apple Calendar via macOS automation; ICS/EML files; QQ IMAP or optional Gmail; public RSS/Atom; arXiv feeds.</p></div><div class="card"><h3>AI boundary</h3><p class="small">Only actions that request model help call OpenAI Responses API. Each prompt carries a task-specific, bounded subset of the available data.</p></div></div>
+  <div class="folio"><span>Architecture · components</span><span>03 / 13</span></div>
+</div></section>
+
+<section class="page"><div class="page-inner"><div class="kicker">04 / Data flow and control</div><h1>From source to next step.</h1>
+  <p class="lead">The user initiates sync and AI actions. Source data is normalized locally before any recommendation is shown.</p>
+  <div class="flow"><div class="flow-step"><b>01 · COLLECT</b><strong>Read source</strong><span>Calendar, email, RSS or a local import.</span></div><div class="flow-step"><b>02 · NORMALIZE</b><strong>Store record</strong><span>Parse dates and provenance; preserve originals.</span></div><div class="flow-step"><b>03 · DECIDE</b><strong>Rule or model</strong><span>Rank evidence or request a bounded AI result.</span></div><div class="flow-step"><b>04 · VERIFY</b><strong>Show or propose</strong><span>Validate IDs and constraints; let the user review.</span></div></div>
+  <table class="matrix"><thead><tr><th style="width:23%">Journey</th><th style="width:43%">Data sent to the model</th><th>Local control after the response</th></tr></thead><tbody>
+    <tr><td>Morning focus</td><td>Candidate event titles, dates and deadline subjects with source IDs.</td><td>Reject an unknown ID; show the original source title.</td></tr>
+    <tr><td>Life admin</td><td>On-demand notice text for verification; task constraints and supplied slots for AI planning.</td><td>Manual edits persist; Python enforces time, priority and conflict rules.</td></tr>
+    <tr><td>Learning</td><td>Selected resource title and description, interests and level.</td><td>Saved guide is attached to that local resource.</td></tr>
+    <tr><td>Pet / tarot</td><td>Pet profile and recent chat, or card/date/themes and the user's question.</td><td>These playful sessions stay in memory only.</td></tr>
+  </tbody></table>
+  <div class="callout" style="margin-top:5mm"><strong>Credentials and provenance.</strong> API.txt and data/ are excluded from Git. QQ authorization and Gmail tokens stay in local files. AI prompts differ by feature; pet and tarot prompts do not include mail or calendar events. Source links and sync status remain visible to the user.</div>
+  <p class="small muted" style="margin-top:4mm">Implementation anchors: personal_agent.py (routes, sync, brief, planning); discover/ (ingestion and digest); learning_radar.py (study resources).</p>
+  <div class="folio"><span>Architecture · data boundaries</span><span>04 / 13</span></div>
+</div></section>
+
+<section class="page"><div class="page-inner"><div class="kicker">05 / Tool specification · Table 1, part A</div><h1>Source and discovery tools.</h1>
+  <p class="lead">Each tool has a narrow job and a visible failure path. The table continues on the next page.</p>
+  <table class="tools"><thead><tr><th>Name</th><th>Input</th><th>Output</th><th>Purpose</th><th>Does not do</th><th>Failure mode</th></tr></thead><tbody>
+    <tr><td>Apple Calendar sync</td><td>Displayed month; macOS Calendar access.</td><td>Normalized events; last-sync marker.</td><td>Show real events in the month grid.</td><td>Write or delete Calendar events.</td><td>Permission/OS error is shown; previous months remain cached.</td></tr>
+    <tr><td>ICS import</td><td>Local .ics file path.</td><td>Imported event rows.</td><td>Allow calendar data without macOS.</td><td>Subscribe to a remote calendar.</td><td>Malformed or unsupported records are rejected or skipped.</td></tr>
+    <tr><td>QQ / Gmail sync</td><td>QQ auth code or Gmail OAuth token.</td><td>Recent bounded Inbox records.</td><td>Find message dates and deadline candidates.</td><td>Send mail or process attachments.</td><td>Auth, quota or network error; user can retry, earlier local mail remains.</td></tr>
+    <tr><td>EML import</td><td>Local EML file or directory.</td><td>Parsed message records.</td><td>Support offline, portable testing.</td><td>Log in to a mailbox or send replies.</td><td>Unreadable files or invalid messages cannot become trusted records.</td></tr>
+    <tr><td>Discover refresh / import</td><td>Approved public feeds or permitted local files.</td><td>Normalized articles and source status.</td><td>Collect Discover evidence.</td><td>Scrape private feeds or infer missing dates.</td><td>Per-source failure is reported; prior good digest is retained.</td></tr>
+    <tr><td>Discover digest / feedback</td><td>Cached articles, time, interests; explicit action.</td><td>Top-five snapshot; preference update.</td><td>Rank short daily reading list.</td><td>Call an LLM or rewrite old snapshots.</td><td>Sparse/stale states are labeled; invalid feedback is rejected.</td></tr>
+    <tr><td>Learning refresh</td><td>arXiv cs.AI and cs.CL RSS.</td><td>Paper metadata in local catalog.</td><td>Refresh the learning bookshelf.</td><td>Read full PDFs or invent summaries.</td><td>Feed outage is counted; saved resources remain.</td></tr>
+  </tbody></table>
+  <p class="table-note">Names describe the user-facing action. Discover tools live in discover/; other implementations are in personal_agent.py and learning_radar.py.</p>
+  <div class="folio"><span>Tool specification · sources</span><span>05 / 13</span></div>
+</div></section>
+
+<section class="page"><div class="page-inner"><div class="kicker">06 / Tool specification · Table 1, part B</div><h1>Decision and interaction tools.</h1>
+  <p class="lead">AI assists with bounded text or preferences; Python and the user retain control of consequential actions.</p>
+  <table class="tools"><thead><tr><th>Name</th><th>Input</th><th>Output</th><th>Purpose</th><th>Does not do</th><th>Failure mode</th></tr></thead><tbody>
+    <tr><td>Morning brief / focus</td><td>Cached events, due items and source IDs.</td><td>Daily brief; selected priority and next step.</td><td>Make the morning screen actionable.</td><td>Invent a new event or send a message.</td><td>Unknown ID rejected; rule brief remains if AI fails.</td></tr>
+    <tr><td>Email reply draft</td><td>Selected email subject/body.</td><td>Draft text for review.</td><td>Help write a response.</td><td>Send mail or make commitments automatically.</td><td>API/key error; no send endpoint exists.</td></tr>
+    <tr><td>AI study guide</td><td>Resource metadata, interests, reading level.</td><td>Three short study steps.</td><td>Turn a reading choice into practice.</td><td>Claim to have read unseen full paper text.</td><td>Empty/API response shows an error; no false guide saved.</td></tr>
+    <tr><td>Admin AI recheck</td><td>Selected email evidence and current checks.</td><td>Verified or ambiguous reminder items.</td><td>Recheck hard-to-parse notices.</td><td>Pay, book or alter source email.</td><td>Failed item retains its prior state; warning remains visible.</td></tr>
+    <tr><td>AI plan + validator</td><td>Tasks, events, constraints, supplied free slots.</td><td>Priority/slot preferences; valid proposals.</td><td>Plan a feasible seven-day week.</td><td>Let the model place unchecked times or edit calendars.</td><td>Deterministic fallback; conflicts become unscheduled warnings.</td></tr>
+    <tr><td>Pet chat</td><td>Pet profile, user text, six recent messages.</td><td>In-character reply.</td><td>Optional companion chat.</td><td>Read calendar or email.</td><td>API failure preserves chat; no new reply is saved.</td></tr>
+    <tr><td>Tarot draw / Ask Card</td><td>Date, card themes; optional question.</td><td>English reading or reflection.</td><td>Playful reflection on Calendar page.</td><td>Predict facts or use private sources.</td><td>Draw retries transient faults up to three times; last good card stays on failed redraw.</td></tr>
+  </tbody></table>
+  <div class="callout" style="margin-top:5mm"><strong>Tool contract.</strong> A result is a proposal or a displayed record. The application never treats a model response alone as permission to change an external account.</div>
+  <div class="folio"><span>Tool specification · decisions</span><span>06 / 13</span></div>
+</div></section>
+
+<section class="page"><div class="page-inner"><div class="kicker">07 / Technical stack</div><h1>Small enough to inspect.</h1>
+  <p class="lead">The stack favors local execution, explicit data movement and a reproducible setup over a hosted account system.</p>
+  <table class="matrix"><thead><tr><th style="width:26%">Technology</th><th style="width:42%">Used for</th><th>Reason for choice</th></tr></thead><tbody>
+    <tr><td>Python 3.11+ standard library</td><td>HTTP server, email parsing, XML, SQLite, scheduling, TLS requests and CLI.</td><td>Few runtime dependencies and code paths that the team can inspect.</td></tr>
+    <tr><td>uv + lockfile</td><td>Creating the environment and running the app.</td><td>Repeatable setup for teammates and demo machines.</td></tr>
+    <tr><td>SQLite</td><td>Local mail/events, reminders, tasks, plans, progress and digest state.</td><td>Transactional persistence without a separate server.</td></tr>
+    <tr><td>HTML / CSS / vanilla JavaScript</td><td>Notebook pages, responsive layout, animations and form interactions.</td><td>Direct control over visual design; no frontend build step.</td></tr>
+    <tr><td>macOS JXA + osascript</td><td>Read events visible in Apple Calendar.</td><td>Uses the installed Calendar app; no Google calendar OAuth requirement.</td></tr>
+    <tr><td>IMAP / Gmail API / ICS / EML</td><td>Mailbox sync and offline imports.</td><td>Read-only paths and a portable input option beyond macOS.</td></tr>
+    <tr><td>RSS / Atom + arXiv feeds</td><td>Discover articles and Learning Radar paper metadata.</td><td>Original links and timestamps can travel with each item.</td></tr>
+    <tr><td>OpenAI Responses API</td><td>Grounded priority, optional admin check/plan, study guide, pet and tarot.</td><td>Natural-language help where rules alone are less expressive.</td></tr>
+  </tbody></table>
+  <div class="two" style="margin-top:5mm"><div class="card soft"><h3>Run locally</h3><p class="mono">uv sync<br>uv run python personal_agent.py serve</p><p class="small">Open 127.0.0.1:8765.</p></div><div class="card soft"><h3>Private configuration</h3><p class="small">The OpenAI key can be read from ignored API.txt at startup. data/ holds private state and is excluded from the public repository.</p></div></div>
+  <div class="folio"><span>Implementation · stack</span><span>07 / 13</span></div>
+</div></section>
+
+<section class="page"><div class="page-inner"><div class="kicker">08 / Features and implementation</div><h1>The morning and the month.</h1>
+  <p class="lead">Overview and Calendar form the first two pages of the notebook. The interface stays useful with real records while preserving a light, personal tone.</p>
+  <div class="feature"><div class="feature-label">Overview</div><div><p>Live local clock, key counts, a source-linked daily focus and a notebook index to the deeper pages.</p><p class="detail">Update reads Apple Calendar, rebuilds the brief and requests a priority only when the API key is available. The model must choose a supplied source ID; an unchanged brief can reuse its recommendation.</p></div></div>
+  <div class="feature"><div class="feature-label">Pet agent</div><div><p>Adopt an animated cat, fox or bunny. A message prompts an English, character-specific response with recent chat context.</p><p class="detail">The pet receives no calendar or mail data. Adoption and chat are held in process memory; a restart returns to a fresh pet screen.</p></div></div>
+  <div class="feature"><div class="feature-label">Calendar</div><div><p>Month navigation, today highlighted in gold, selected-day events and a per-month sync indicator.</p><p class="detail">The macOS bridge reads visible Apple Calendar events. ICS import covers non-Mac environments. Sync for one month does not erase other cached months.</p></div></div>
+  <div class="feature"><div class="feature-label">Daily Tarot</div><div><p>Draw or redraw one of 22 Major Arcana cards. The animated reveal leads to a short English AI reading.</p><p class="detail">Ask the Card adds a follow-up question. A draw retries transient API faults; readings remain in memory and clear on restart. It is explicitly for entertainment and reflection.</p></div></div>
+  <div class="card lilac" style="margin-top:6mm"><h3>Implementation insight</h3><p class="small">The playful features use separate prompts and memory state. This prevents the pet or tarot card from implying knowledge of private calendar or email records.</p></div>
+  <div class="folio"><span>Features · Overview and Calendar</span><span>08 / 13</span></div>
+</div></section>
+
+<section class="page"><div class="page-inner"><div class="kicker">09 / Features and implementation</div><h1>Inbox and Discover.</h1>
+  <div class="two">
+    <div class="card"><div class="eyebrow">Inbox & deadlines</div><h2>From messages to dates.</h2><p class="small">QQ Mail IMAP is the main live inbox path; optional Gmail OAuth and local EML imports provide alternatives. The sync is read-only and bounded to recent messages.</p><p class="small">Local parsing detects date and deadline candidates. The user can inspect the source and ask for an email reply draft, which is never sent by the app.</p><div class="rule small"><strong>Implementation insight</strong><br>Keep message identity and source snippets so a deadline remains checkable. Credentials are stored only in ignored local files.</div></div>
+    <div class="card"><div class="eyebrow">Discover</div><h2>A shorter reading list.</h2><p class="small">Configured public RSS/Atom and permitted local material become normalized articles. Discover checks publication dates, preserves provenance and forms a ranked list of up to five items.</p><p class="small">Useful, Skip, Open and Undo feed local preferences. Saved snapshots preserve what was recommended at generation time.</p><div class="rule small"><strong>Implementation insight</strong><br>Ranking is deterministic and does not call a paid model. The view reports sparse or stale evidence instead of pretending it has five current stories.</div></div>
+  </div>
+  <h2 class="divider-title">A common review pattern</h2>
+  <div class="flow"><div class="flow-step"><b>SHOW</b><strong>What was found</strong><span>Title, date, source.</span></div><div class="flow-step"><b>EXPLAIN</b><strong>Why it matters</strong><span>Deadline reason or ranking cue.</span></div><div class="flow-step"><b>OPEN</b><strong>Check original</strong><span>Mail item or article link.</span></div><div class="flow-step"><b>RESPOND</b><strong>Act explicitly</strong><span>Review, feedback or Undo.</span></div></div>
+  <div class="callout">Source access and reuse rules vary by publisher. Successful feed retrieval is not a claim of blanket permission to republish full articles or transcripts.</div>
+  <div class="folio"><span>Features · Inbox and Discover</span><span>09 / 13</span></div>
+</div></section>
+
+<section class="page"><div class="page-inner"><div class="kicker">10 / Features and implementation</div><h1>Learning and life admin.</h1>
+  <div class="feature"><div class="feature-label">Learning Radar</div><div><p>A bookshelf of curated starters and arXiv paper metadata. Interests and reading level influence ordering; the user can mark resources read.</p><p class="detail">An optional AI guide proposes three study steps from the visible title and description. It does not claim to have read unseen paper text.</p></div></div>
+  <div class="feature"><div class="feature-label">Admin reminders</div><div><p>Email-derived bill, renewal, appointment and other candidate reminders show verification states. Users can edit, complete, reopen or snooze items.</p><p class="detail">Rule checks work without AI. On-demand AI recheck handles ambiguous notices; manual edits override later suggestions and remain local.</p></div></div>
+  <div class="feature"><div class="feature-label">Weekly planner</div><div><p>Study, work and exercise tasks can specify priority, scheduling mode, time windows, buffers, chunk sizes and dependencies.</p><p class="detail">An optional model suggests order or preferences among supplied slots. Python places and validates blocks against calendar events, sleep, deadlines and work limits. The user accepts proposals.</p></div></div>
+  <div class="two" style="margin-top:6mm"><div class="card soft"><h3>Constraint ownership</h3><p class="small">The model cannot invent an unchecked time block. Invalid or infeasible work appears as a warning or remains unscheduled.</p></div><div class="card soft"><h3>Action ownership</h3><p class="small">A plan proposal is not a calendar write. No payment, booking or outbound email follows automatically.</p></div></div>
+  <div class="folio"><span>Features · Learning and Life admin</span><span>10 / 13</span></div>
+</div></section>
+
+<section class="page"><div class="page-inner"><div class="kicker">11 / Challenges and limitations</div><h1>Failure is part of the design.</h1>
+  <table class="matrix"><thead><tr><th style="width:22%">Challenge</th><th style="width:34%">What can go wrong</th><th>Current mitigation and remaining limit</th></tr></thead><tbody>
+    <tr><td>External access</td><td>Apple Calendar permission denied; non-Mac machine.</td><td>Actionable error and ICS import. Native Apple sync remains macOS-only.</td></tr>
+    <tr><td>Mailbox connection</td><td>QQ authorization revoked; Gmail OAuth setup unavailable.</td><td>Read-only, bounded sync; EML import remains available. Live mail still needs credentials and network.</td></tr>
+    <tr><td>Imperfect date extraction</td><td>Relative dates, ambiguous notices or false deadlines.</td><td>Verification labels, source snippets, manual edits and optional AI recheck. Human review remains necessary.</td></tr>
+    <tr><td>Source freshness</td><td>Feed outage, stale article or uncertain publication date.</td><td>Discover preserves prior good data and labels sparse/stale state; unknown dates are excluded from current picks.</td></tr>
+    <tr><td>LLM variability</td><td>Invented IDs, invalid JSON or unsafe time proposals.</td><td>ID/shape checks, bounded prompts, deterministic planner validation. A model response is never the final authority.</td></tr>
+    <tr><td>API availability</td><td>Slow or transient failure; invalid key or quota.</td><td>Tarot auto-retries transient failures; other actions show errors or rule fallback. An outage cannot guarantee an AI answer.</td></tr>
+    <tr><td>Background work</td><td>Daily runner stops with its process.</td><td>Explicit local command; unattended delivery needs an OS startup service. No push notification is implemented.</td></tr>
+    <tr><td>Evidence quality</td><td>Tests prove code paths, not user benefit.</td><td>Evaluation templates exist, but held-out mail labels and multi-day participant ratings must be completed before claiming overall accuracy.</td></tr>
+  </tbody></table>
+  <div class="callout" style="margin-top:5mm"><strong>Known scope limits.</strong> Daybook is designed for one local user. It has no hosted sync, multi-user access, automatic mail sending, confirmed calendar write flow or complete social/video transcript integration.</div>
+  <div class="folio"><span>Challenges · risks and limits</span><span>11 / 13</span></div>
+</div></section>
+
+<section class="page"><div class="page-inner"><div class="kicker">12 / References</div><h1>What informed the build.</h1>
+  <p class="lead">The implementation uses these primary documents and project examples. Each source had a specific role.</p>
+  <div class="refs">
+    <div class="ref"><b>01</b><div><strong>OpenAI, Responses API reference</strong><a href="https://developers.openai.com/api/reference/responses/overview">developers.openai.com/api/reference/responses/overview</a><p>Request/response contract for the project’s on-demand model calls.</p></div></div>
+    <div class="ref"><b>02</b><div><strong>Apple, macOS access to protected resources</strong><a href="https://developer.apple.com/documentation/xcode/resetting-access-to-protected-resources-in-macos">developer.apple.com/documentation/xcode/resetting-access-to-protected-resources-in-macos</a><p>Permission and Apple Events behavior behind the local Calendar bridge.</p></div></div>
+    <div class="ref"><b>03</b><div><strong>QQ Mail, third-party client authorization</strong><a href="https://help.mail.qq.com/detail/106/985">help.mail.qq.com/detail/106/985</a><p>Explains the authorization code used by Daybook’s read-only IMAP client.</p></div></div>
+    <div class="ref"><b>04</b><div><strong>arXiv, RSS news feeds</strong><a href="https://github.com/arXiv/arxiv-docs/blob/develop/source/help/rss.md">github.com/arXiv/arxiv-docs/blob/develop/source/help/rss.md</a><p>Category feed format used to refresh Learning Radar paper metadata.</p></div></div>
+    <div class="ref"><b>05</b><div><strong>Python documentation, sqlite3</strong><a href="https://docs.python.org/3/library/sqlite3.html">docs.python.org/3/library/sqlite3.html</a><p>Reference for local transactional storage without a database server.</p></div></div>
+    <div class="ref"><b>06</b><div><strong>Guanmo AI, UI Moments</strong><a href="https://github.com/guanmo-ai/ui-moments">github.com/guanmo-ai/ui-moments</a><p>Visual and motion inspiration; the Daybook UI is implemented in its own HTML/CSS.</p></div></div>
+    <div class="ref"><b>07</b><div><strong>Anthropic, Building effective agents</strong><a href="https://www.anthropic.com/research/building-effective-agents">anthropic.com/research/building-effective-agents</a><p>A curated Learning Radar starter on the distinction between workflows and agents.</p></div></div>
+    <div class="ref"><b>08</b><div><strong>Hugging Face, LightEval documentation</strong><a href="https://huggingface.co/docs/lighteval/index">huggingface.co/docs/lighteval/index</a><p>A curated Learning Radar starter for model-evaluation literacy.</p></div></div>
+  </div>
+  <div class="folio"><span>References · sources and roles</span><span>12 / 13</span></div>
+</div></section>
+
+<section class="page"><div class="page-inner"><div class="kicker">13 / Conclusion</div><h1>A useful notebook, with clear limits.</h1>
+  <p class="lead">Daybook combines a daily brief with dedicated pages for calendar, inbox, reading, learning and life admin. Its agent features add interpretation while source records and local constraints remain visible.</p>
+  <div class="three">
+    <div class="card"><div class="num">01</div><h3>What we built</h3><p class="small">A working local app that connects real or imported data, surfaces a morning priority, supports personal workflows and keeps playful interactions separate from private records.</p></div>
+    <div class="card"><div class="num">02</div><h3>What we learned</h3><p class="small">Reliable assistance needs narrow tools, traceable inputs, honest empty states and local checks after model output. UI feedback matters when external services are slow.</p></div>
+    <div class="card"><div class="num">03</div><h3>What comes next</h3><p class="small">Finish held-out user evaluation, improve cross-platform calendar access, make the daily runner persistent and expand permitted source coverage.</p></div>
+  </div>
+  <div class="card dark" style="margin-top:13mm;padding:9mm"><div class="eyebrow" style="color:#d8bc85">Project takeaway</div><h2 style="font-size:25pt;color:#fbf7e9;max-width:145mm">The agent should help the user decide, then make the evidence easy to check.</h2><p class="small">Our design leaves external changes, uncertain dates and consequential commitments under user control.</p></div>
+  <div style="margin-top:11mm"><span class="tag">Local-first</span><span class="tag">Source-aware</span><span class="tag">Human-reviewed</span></div>
+  <div class="folio"><span>Daybook · Group 11</span><span>13 / 13</span></div>
+</div></section>
+</body></html>
