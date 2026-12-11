@@ -9,11 +9,13 @@ import email
 import email.utils
 import hashlib
 import html
+import http.client
 import imaplib
 import json
 import os
 import re
 import secrets
+import socket
 import ssl
 import sqlite3
 import subprocess
@@ -3512,12 +3514,40 @@ def build_brief(day=None, use_ai=False, use_ai_extract=False):
     con.commit(); con.close(); return brief
 
 
-def openai_text(payload):
+def _openai_connect(address, timeout, source_address=None):
+    """Try IPv4 before the system resolver's order; fall back for IPv6-only networks."""
+    host, port = address
+    try:
+        ipv4_addresses = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)
+    except socket.gaierror:
+        ipv4_addresses = ()
+    for _, _, _, _, target in ipv4_addresses:
+        try:
+            connect_timeout = min(timeout, 5) if isinstance(timeout, (int, float)) else 5
+            return socket.create_connection(target, timeout=connect_timeout, source_address=source_address)
+        except OSError:
+            continue
+    return socket.create_connection(address, timeout=timeout, source_address=source_address)
+
+
+class _OpenAIHTTPSConnection(http.client.HTTPSConnection):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._create_connection = _openai_connect
+
+
+class _OpenAIHTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, request):
+        return self.do_open(_OpenAIHTTPSConnection, request, context=self._context)
+
+
+def openai_text(payload, *, timeout=25):
     key = os.environ.get("OPENAI_API_KEY")
     if not key: raise ValueError("OPENAI_API_KEY is not configured")
     req = urllib.request.Request("https://api.openai.com/v1/responses", data=json.dumps(payload).encode(),
                                  headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=25) as resp: result = json.load(resp)
+    opener = urllib.request.build_opener(_OpenAIHTTPSHandler(context=ssl.create_default_context()))
+    with opener.open(req, timeout=timeout) as resp: result = json.load(resp)
     return "\n".join(c.get("text", "") for o in result.get("output", [])
                      for c in o.get("content", []) if c.get("type") == "output_text")
 
@@ -3540,6 +3570,19 @@ def openai_error_message(error):
     if error.code == 404:
         return "所选 OPENAI_MODEL 不可用，请检查模型名称或项目权限。"
     return f"OpenAI API 请求失败（HTTP {error.code}），请稍后重试。"
+
+
+def tarot_openai_error_message(error):
+    """Give tarot errors in English without exposing API response details."""
+    if error.code == 401:
+        return "Your OpenAI API key is invalid. Check API.txt and restart the app."
+    if error.code == 429:
+        return "The OpenAI API is busy or out of quota. Check your usage and try again."
+    if error.code == 403:
+        return "This API key cannot access the selected model. Check your project permissions or OPENAI_MODEL."
+    if error.code == 404:
+        return "The selected OpenAI model is unavailable. Check OPENAI_MODEL."
+    return f"The OpenAI API returned HTTP {error.code}. Please try again later."
 
 
 def reset_companion_session(clear_legacy=False):
@@ -3645,7 +3688,9 @@ def get_daily_tarot(day=None):
     day = day.isoformat() if isinstance(day, dt.date) else day
     with TAROT_LOCK:
         saved = TAROT_SESSION.get(day)
-        return {"card": saved["card"], "reading": saved["reading"].copy(), "day": day} if saved else None
+        return ({"card": saved["card"], "reading": saved["reading"].copy(), "day": day,
+                 "question": saved.get("question"), "answer": saved.get("answer")}
+                if saved else None)
 
 
 def draw_daily_tarot(day=None):
@@ -3660,29 +3705,81 @@ def draw_daily_tarot(day=None):
         card = secrets.choice(choices)
         payload = {
             "model": os.environ.get("OPENAI_MODEL", "gpt-6.2-sol"),
-            "instructions": ("You write a playful Chinese daily tarot reading for entertainment and reflection. "
+            "instructions": ("You write a playful English daily tarot reading for entertainment and reflection. "
                              "Use only the supplied card symbolism and date. Never claim certainty or predict concrete events, "
                              "health outcomes, finances, or another person's actions. Never imply you know the user's calendar. "
                              "If the card is Death, explain transition rather than literal death. "
-                             "Return only a JSON object with exactly four Chinese string fields: energy, study, connection, reflection. "
+                             "Return only a JSON object with exactly four string fields: energy, study, connection, reflection. "
+                             "Write every value in natural, warm English. "
                              "Energy is a short overall outlook; study and connection are gentle possibilities; reflection is one question. "
-                             "Each field must be 10 to 110 Chinese characters, with no Markdown."),
-            "input": json.dumps({"day": day.isoformat(), "card": card[1], "card_zh": card[2], "themes": card[3]}, ensure_ascii=False),
+                             "Each field must be 10 to 180 characters, with no Markdown."),
+            "input": json.dumps({"day": day.isoformat(), "card": card[1], "themes": card[3]}),
         }
-        try:
-            answer = json.loads(openai_text(payload))
-            fields = ("energy", "study", "connection", "reflection")
-            if not isinstance(answer, dict) or set(answer) != set(fields): raise ValueError("Invalid tarot response")
-            reading = {field: answer[field].strip() for field in fields}
-            if any(not isinstance(answer[field], str) or not 10 <= len(reading[field]) <= 180 for field in fields):
-                raise ValueError("Invalid tarot response")
-        except urllib.error.HTTPError as exc:
-            raise RuntimeError(openai_error_message(exc)) from exc
-        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
-            raise RuntimeError("AI interpretation is unavailable. Check your API key and network, then try again.") from exc
-        result = {"card": card, "reading": reading, "day": day.isoformat()}
+        for attempt in range(3):
+            try:
+                answer = json.loads(openai_text(payload, timeout=40))
+                fields = ("energy", "study", "connection", "reflection")
+                if not isinstance(answer, dict) or set(answer) != set(fields):
+                    raise ValueError("Invalid tarot response")
+                if any(not isinstance(answer[field], str) for field in fields):
+                    raise ValueError("Invalid tarot response")
+                reading = {field: answer[field].strip() for field in fields}
+                if any(not 10 <= len(reading[field]) <= 180 for field in fields):
+                    raise ValueError("Invalid tarot response")
+                break
+            except urllib.error.HTTPError as exc:
+                if exc.code not in (408, 409, 425, 429, 500, 502, 503, 504):
+                    raise RuntimeError(tarot_openai_error_message(exc)) from exc
+                last_error = exc
+            except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                last_error = exc
+            if attempt == 2:
+                if isinstance(last_error, urllib.error.HTTPError):
+                    raise RuntimeError(tarot_openai_error_message(last_error)) from last_error
+                raise RuntimeError("AI interpretation is unavailable after automatic retries. Check your network and try again.") from last_error
+            time.sleep(0.5 * (2 ** attempt))
+        result = {"card": card, "reading": reading, "day": day.isoformat(),
+                  "question": None, "answer": None}
         TAROT_SESSION[day.isoformat()] = result
         return result
+
+
+def ask_current_card(question, day=None):
+    """Answer one question about the current card without saving it to disk."""
+    day = day or now().date()
+    day = day.isoformat() if isinstance(day, dt.date) else day
+    question = question.strip()
+    if not 3 <= len(question) <= 220 or any(ord(char) < 32 and char not in "\n\t" for char in question):
+        raise ValueError("Write a question of 3–220 characters.")
+    with TAROT_LOCK:
+        saved = TAROT_SESSION.get(day)
+        if not saved:
+            raise ValueError("Draw a tarot card first.")
+        if not os.environ.get("OPENAI_API_KEY"):
+            raise RuntimeError("Add your OpenAI key to API.txt and restart the app.")
+        card = saved["card"]
+        payload = {
+            "model": os.environ.get("OPENAI_MODEL", "gpt-6.2-sol"),
+            "instructions": ("You are the voice of a tarot card in a thoughtful personal notebook. "
+                             "Answer the user's question in warm, natural English using only the supplied card name "
+                             "and symbolism as a metaphor. Write 2 or 3 concise sentences, no more than 80 words. "
+                             "Offer one gentle, practical next step. Do not claim certainty, predict real events, "
+                             "or imply you know the user's calendar, email, private life, or other people. "
+                             "If the card is Death, discuss transition, never literal death. "
+                             "Do not give medical, legal, or financial advice. Return only the answer text."),
+            "input": json.dumps({"card": card[1], "themes": card[3], "question": question}, ensure_ascii=False),
+        }
+        try:
+            answer = openai_text(payload).strip()
+            if not 20 <= len(answer) <= 1200:
+                raise ValueError("Invalid card answer")
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(tarot_openai_error_message(exc)) from exc
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise RuntimeError("The card could not answer right now. Check your connection and try again.") from exc
+        saved["question"] = question
+        saved["answer"] = answer
+        return answer
 
 
 def agent_recommendation(brief):
@@ -3830,6 +3927,16 @@ body{background:radial-gradient(circle at 50% -12%,#f7f0e2 0,#e7dac3 52%,#d8c8ad
 .pet-card.is-thinking .pet-illustration{animation:pet-thinking .8s ease-in-out infinite alternate}.pet-card.is-thinking .pet-scene:before,.pet-card.is-thinking .pet-scene:after{animation:pet-sparkle .8s ease-in-out infinite alternate}@keyframes pet-thinking{to{transform:translateY(-11px) rotate(-4deg)}}@keyframes pet-sparkle{to{opacity:.2;transform:scale(1.5)}}@media(prefers-reduced-motion:reduce){.pet-card.is-thinking .pet-illustration,.pet-card.is-thinking .pet-scene:before,.pet-card.is-thinking .pet-scene:after{animation:none}}
 .pet-scene{min-height:360px;background:radial-gradient(circle at 50% 44%,#fff8d9 0 12%,transparent 55%),linear-gradient(155deg,#d8e8df,#edf1dd 70%,#e2e8d6)}.pet-scene:before,.pet-scene:after{display:none}.pet-play-button{position:relative;z-index:2;display:flex;flex-direction:column;align-items:center;border:0;background:transparent;padding:0;cursor:pointer;-webkit-tap-highlight-color:transparent}.pet-play-button:focus-visible{outline:3px solid #b58b53;outline-offset:4px;border-radius:20px}.pet-illustration{width:190px;height:237px;transform-origin:50% 88%;animation:pet-idle 3.2s ease-in-out infinite;filter:drop-shadow(0 15px 9px #4b6c5532)}.pet-ear{top:12px;width:62px;height:86px;left:auto}.pet-ear.left{left:16px}.pet-ear.right{right:16px}.pet-face{inset:45px 13px 57px;border-width:7px;z-index:3}.pet-body{position:absolute;z-index:1;left:43px;top:139px;width:104px;height:94px;border:6px solid #a97954;border-radius:48% 48% 38% 38%;background:#dfb087;animation:pet-body-bob 3.2s ease-in-out infinite}.pet-belly{position:absolute;left:26px;top:26px;width:43px;height:50px;border-radius:50%;background:#f6debf99}.pet-paw{position:absolute;z-index:4;top:183px;width:37px;height:44px;border:5px solid #a97954;border-radius:48%;background:#e9be94;transform-origin:50% 90%}.pet-paw.left{left:38px;transform:rotate(16deg)}.pet-paw.right{right:38px;transform:rotate(-16deg)}.pet-tail{position:absolute;z-index:0;top:148px;right:1px;width:64px;height:65px;border:12px solid #a97954;border-left:0;border-bottom:0;border-radius:0 80% 0 0;transform-origin:10% 80%;animation:pet-tail-wag 2.1s ease-in-out infinite alternate}.pet-shadow{width:160px;height:19px;margin:0;border-radius:50%;background:#506f5b38;filter:blur(6px);animation:pet-shadow-pulse 3.2s ease-in-out infinite}.pet-eye{animation:pet-blink 5.4s infinite;transform-origin:center}.pet-cheek{animation:pet-cheek-glow 3.2s ease-in-out infinite}.pet-illustration.fox .pet-body{border-color:#9c6044;background:#cf8056}.pet-illustration.fox .pet-paw{border-color:#9c6044;background:#df9b6b}.pet-illustration.fox .pet-tail{width:80px;height:78px;right:-10px;top:150px;border:18px solid #c87c50;border-left:0;border-bottom:0}.pet-illustration.bunny .pet-body{border-color:#ad9588;background:#eee2d8}.pet-illustration.bunny .pet-paw{border-color:#ad9588;background:#f1e4d8}.pet-illustration.bunny .pet-tail{width:33px;height:33px;top:172px;right:14px;border:5px solid #ad9588;border-radius:50%;background:#f5e5da}.pet-illustration.bunny .pet-ear{top:-31px;height:126px;width:47px}.pet-illustration.bunny .pet-ear.left{left:32px}.pet-illustration.bunny .pet-ear.right{right:32px}.pet-sparkle{position:absolute;color:#b99862;pointer-events:none;animation:pet-float 3.6s ease-in-out infinite}.pet-sparkle.one{left:18%;top:17%;font-size:20px}.pet-sparkle.two{right:16%;top:27%;font-size:28px;animation-delay:-1.4s}.pet-sparkle.three{right:22%;bottom:22%;font-size:13px;animation-delay:-2.3s}.pet-scene-label{margin-top:9px}.pet-tap-hint{z-index:1;margin-top:8px;color:#64806e;font-size:10px}.pet-thought{display:none;position:absolute;z-index:5;top:17px;left:53%;padding:8px 13px;border:1px solid #d4c8ae;border-radius:16px 16px 16px 3px;background:#fffdf2;color:#657560;font:italic 13px Georgia,serif;box-shadow:0 7px 16px #465b3b20}.pet-thought span{font-size:22px;line-height:0;animation:pet-dots .8s ease-in-out infinite alternate}.pet-thought span:nth-child(2){animation-delay:.2s}.pet-thought span:nth-child(3){animation-delay:.4s}.pet-card.is-thinking .pet-thought{display:block}.pet-card.is-petted .pet-illustration,.pet-card.is-waving .pet-illustration{animation:pet-happy .48s ease-in-out 3}.pet-card.is-petted .pet-paw.left,.pet-card.is-waving .pet-paw.left{animation:pet-wave .28s ease-in-out 5 alternate}.pet-card.is-petted .pet-sparkle,.pet-card.is-waving .pet-sparkle{color:#d1848d;animation:pet-heart-burst .8s ease-out 2}.pet-card.is-thinking .pet-illustration{animation:pet-think-rock 1.1s ease-in-out infinite alternate}.pet-card.is-thinking .pet-paw.right{animation:pet-wave .7s ease-in-out infinite alternate}.pet-card.is-thinking .pet-scene-label{color:#846b55}.pet-bubble.pet:last-child{animation:pet-reply-pop .48s ease-out both}@keyframes pet-idle{50%{transform:translateY(-9px) rotate(1.5deg)}}@keyframes pet-body-bob{50%{transform:scaleY(.95)}}@keyframes pet-tail-wag{to{transform:rotate(22deg)}}@keyframes pet-shadow-pulse{50%{transform:scale(.84);opacity:.55}}@keyframes pet-blink{0%,43%,46%,75%,78%,100%{transform:scaleY(1)}44%,76%{transform:scaleY(.12)}}@keyframes pet-cheek-glow{50%{opacity:.55}}@keyframes pet-float{50%{transform:translateY(-13px) rotate(12deg);opacity:.35}}@keyframes pet-dots{to{opacity:.2;transform:translateY(-3px)}}@keyframes pet-happy{50%{transform:translateY(-20px) rotate(-5deg)}}@keyframes pet-wave{to{transform:rotate(-40deg) translateY(-17px)}}@keyframes pet-heart-burst{50%{transform:translateY(-19px) scale(1.6)}}@keyframes pet-think-rock{to{transform:rotate(6deg) translateY(-4px)}}@keyframes pet-reply-pop{from{opacity:0;transform:translateY(12px) scale(.95)}to{opacity:1;transform:translateY(0) scale(1)}}@media(max-width:760px){.pet-scene{min-height:300px}.pet-illustration{margin:0;transform:scale(.9)}.pet-shadow{margin:0}}@media(prefers-reduced-motion:reduce){.pet-illustration,.pet-body,.pet-tail,.pet-shadow,.pet-eye,.pet-cheek,.pet-sparkle,.pet-thought span,.pet-card.is-thinking .pet-illustration,.pet-card.is-thinking .pet-paw.right,.pet-card.is-petted .pet-illustration,.pet-card.is-petted .pet-paw.left,.pet-card.is-petted .pet-sparkle,.pet-card.is-waving .pet-illustration,.pet-card.is-waving .pet-paw.left,.pet-card.is-waving .pet-sparkle,.pet-bubble.pet:last-child{animation:none!important}}
 
+/* Tarot typography uses local display faces, so the reading works offline. */
+.tarot-section{--tarot-display:"Didot","Bodoni MT","Baskerville","Palatino Linotype",Georgia,serif}
+.tarot-heading h2{font-family:var(--tarot-display);font-size:30px;font-weight:500;letter-spacing:-.025em}
+.tarot-copy h3{font-family:var(--tarot-display);font-size:clamp(30px,3.2vw,42px);font-weight:500;letter-spacing:-.02em}
+.tarot-reading h3{font-family:var(--tarot-display);font-size:31px;font-weight:500;letter-spacing:-.02em}
+.tarot-front .tarot-card-name{font-family:var(--tarot-display);font-size:18px;line-height:1.1;letter-spacing:.015em;max-width:132px}
+.tarot-front .tarot-card-subtitle{position:absolute;bottom:16px;font:700 8px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;letter-spacing:.2em;color:#d6bd91}
+.tarot-form-caption{font-family:"Baskerville","Palatino Linotype",Georgia,serif;font-size:16px;font-weight:500}
+.tarot-reading .tarot-overview{font-size:14px;line-height:1.65}
+
 """
 
 STYLE += """
@@ -3881,6 +3988,48 @@ STYLE += """
 STYLE += """
 .stat-preview{display:inline-block;margin-top:4px;padding:2px 6px;border-radius:5px;background:#edf0ff;color:#5968b8;font-size:9px;font-weight:800;letter-spacing:.08em}
 """
+STYLE += """
+/* Ask the Card: an editorial paper panel beside a small celestial observatory. */
+.ask-card-section{margin:31px 0 14px;--ask-ink:#28372d;--ask-gold:#a47d45;--ask-display:"Didot","Bodoni MT","Baskerville","Palatino Linotype",Georgia,serif}
+.ask-card-rule{display:flex;align-items:center;gap:11px;margin:0 2px 13px;color:#8c7392;font-size:9px;font-weight:800;letter-spacing:.2em;white-space:nowrap}
+.ask-card-rule>span:first-child{font-size:18px;color:#b79461;line-height:1}
+.ask-card-rule-line{height:1px;flex:1;background:linear-gradient(90deg,#ceb993,#e6dfd3)}
+.ask-card-rule>span:last-child{color:#a898a7;font-size:9px;letter-spacing:.14em}
+.ask-card-shell{position:relative;display:grid;grid-template-columns:minmax(0,1.12fr) minmax(300px,.88fr);min-height:410px;overflow:hidden;border:1px solid #d9c7a9;border-radius:24px;background:radial-gradient(circle at 7% 0,#fffaf0 0,transparent 42%),linear-gradient(140deg,#f6efe3,#eee3d1);box-shadow:0 18px 48px #38263b19,0 2px 8px #63443d0d}
+.ask-card-shell:before{content:'';position:absolute;inset:10px;border:1px solid #c9b18a70;border-radius:17px;pointer-events:none;z-index:3}
+.ask-card-content{position:relative;z-index:4;min-width:0;padding:35px clamp(25px,3.5vw,48px) 36px;color:var(--ask-ink)}
+.ask-card-eyebrow{display:block;color:#927454;font-size:10px;font-weight:800;letter-spacing:.23em}
+.ask-card-content h2{max-width:600px;margin:10px 0 8px;color:#2d3b32;font:500 clamp(31px,3.5vw,46px)/1.04 var(--ask-display);letter-spacing:-.025em}
+.ask-card-intro{max-width:510px;margin:0 0 20px;color:#68736b;font-size:12px;line-height:1.65}
+.ask-card-current{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:15px;padding:7px 11px;border:1px solid #d9c7a8;border-radius:100px;background:#fff9edb8;color:#886e4e;font-size:9px;font-weight:800;letter-spacing:.1em}
+.ask-card-current span{color:#aa8656;font-size:15px;line-height:.6}.ask-card-current strong{color:#57463e;font-size:10px;letter-spacing:.02em}
+.ask-card-chips{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:12px}
+.ask-card-chip{padding:7px 11px;border:1px solid #d4c5aa;border-radius:100px;background:#f8f2e8;color:#68594e;font-size:10px;font-weight:650;line-height:1.25;transition:background .2s,border-color .2s,transform .2s,box-shadow .2s}
+.ask-card-chip:hover{transform:translateY(-2px);border-color:#b38c5a;background:#fffaf0;box-shadow:0 5px 12px #7c644019}.ask-card-chip:focus-visible,.ask-card-submit:focus-visible,.ask-card-unlock:focus-visible,.ask-card-form textarea:focus-visible{outline:3px solid #b99d6d;outline-offset:3px}
+.ask-card-form{display:grid;gap:7px;max-width:590px}.ask-card-form label{color:#786c5c;font-size:9px;font-weight:800;letter-spacing:.17em}
+.ask-card-form textarea{display:block;width:100%;min-height:83px;max-height:170px;resize:vertical;padding:13px 15px;border:1px solid #cdbd9e;border-radius:12px;background:#fffcf6;color:#2d3b32;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;box-shadow:inset 0 1px 3px #6a53300a;transition:border-color .2s,box-shadow .2s}
+.ask-card-form textarea::placeholder{color:#a69b8d}.ask-card-form textarea:focus{outline:none;border-color:#9d784a;box-shadow:0 0 0 3px #b79b6b2a}
+.ask-card-form-bottom{display:flex;align-items:center;justify-content:space-between;gap:12px}.ask-card-count{color:#948b80;font-size:10px;font-variant-numeric:tabular-nums}
+.ask-card-submit,.ask-card-unlock{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:42px;padding:9px 17px;border:1px solid #263f35;border-radius:100px;background:#263f35;color:#f8efd7;font-size:11px;font-weight:750;letter-spacing:.01em;text-decoration:none;box-shadow:0 8px 18px #172f2740;transition:transform .2s,background .2s,box-shadow .2s}
+.ask-card-submit:hover,.ask-card-unlock:hover{transform:translateY(-2px);background:#345347;box-shadow:0 12px 22px #172f2742;text-decoration:none}.ask-card-submit:disabled{cursor:wait;opacity:.8;transform:none}.ask-card-submit-star{color:#d9bc80;font-size:17px;line-height:.7}
+.ask-card-status{min-height:16px;margin:0;color:#786a72;font-size:10px;font-style:italic}.ask-card-status.is-error{color:#9a4e51;font-style:normal}
+.ask-card-locked{display:flex;align-items:center;gap:11px;max-width:420px;margin:24px 0 17px;padding:13px 15px;border:1px solid #dccba9;border-radius:12px;background:#fff9edd9;color:#74685a;font-size:11px;line-height:1.5}.ask-card-lock-icon{display:grid;place-items:center;flex:none;width:29px;height:29px;border-radius:50%;background:#eee0c4;color:#99784f;font-size:17px}
+.ask-card-visual{position:relative;isolation:isolate;display:grid;place-items:center;min-width:0;overflow:hidden;background:radial-gradient(circle at 50% 45%,#594967 0,#342a45 47%,#221d34 90%);color:#f9edd5}
+.ask-card-visual:before{content:'';position:absolute;inset:0;background:radial-gradient(circle at 88% 17%,#fff8cf82 0 1px,transparent 2px),radial-gradient(circle at 16% 33%,#fff8cf80 0 1px,transparent 2px),radial-gradient(circle at 78% 79%,#fff8cf83 0 1px,transparent 2px),radial-gradient(circle at 26% 81%,#fff8cf80 0 1px,transparent 2px);opacity:.8;pointer-events:none}
+.ask-card-visual:after{content:'';position:absolute;inset:22px;border:1px solid #d5bb8c45;border-radius:11px;pointer-events:none}
+.ask-card-awaiting{position:relative;display:grid;place-items:center;width:min(90%,350px);height:310px}.ask-card-orbit{position:absolute;border:1px solid #c5ac8080;border-radius:50%}.ask-card-orbit.orbit-one{width:238px;height:238px;box-shadow:0 0 0 28px #d5bd8a0a,0 0 0 56px #d5bd8a08}.ask-card-orbit.orbit-two{width:178px;height:178px;border-style:dashed;border-color:#d8c29b76;transform:rotate(24deg)}
+.ask-card-constellation{position:relative;z-index:1;color:#f6dba4;font-size:88px;line-height:1;text-shadow:0 0 24px #dfc1838c;animation:ask-star-breathe 4s ease-in-out infinite}.ask-card-spark{position:absolute;color:#ead6ab;font-size:19px;animation:ask-spark-drift 5s ease-in-out infinite alternate}.ask-card-spark.spark-one{top:18px;right:49px}.ask-card-spark.spark-two{left:42px;bottom:82px;animation-delay:-2s}.ask-card-spark.spark-three{right:37px;bottom:68px;animation-delay:-3s}
+.ask-card-awaiting-label{position:absolute;bottom:10px;color:#d8c5a5;font-size:9px;font-weight:750;letter-spacing:.24em;white-space:nowrap}
+.ask-card-reply{position:relative;z-index:1;width:min(100% - 68px,440px);margin:36px 0;animation:ask-answer-arrive .5s ease-out both}.ask-card-reply-top{display:flex;align-items:center;gap:10px;color:#d9bf8e;font-size:10px;font-weight:800;letter-spacing:.18em}.ask-card-reply-mark{display:grid;place-items:center;width:30px;height:30px;border:1px solid #d7bd8b70;border-radius:50%;font-size:18px;letter-spacing:0}
+.ask-card-asked{margin:23px 0 14px;color:#d8c6d8;font:italic 17px/1.35 "Baskerville","Palatino Linotype",Georgia,serif;white-space:pre-wrap}.ask-card-reply blockquote{margin:0;color:#fff6e8;font:400 clamp(20px,2vw,27px)/1.36 var(--ask-display);letter-spacing:.005em;overflow-wrap:anywhere}.ask-card-reply-footer{display:flex;align-items:center;gap:10px;margin-top:23px;padding-top:14px;border-top:1px solid #d6c09b4d;color:#cfb98e;font-size:9px;font-weight:750;letter-spacing:.17em}.ask-card-reply-footer span{font-size:16px;line-height:.5}
+.ask-card-privacy{margin:10px 4px 0;color:#8b8890;font-size:10px;line-height:1.5}
+.ask-card-section.is-listening .ask-card-submit-star{animation:ask-star-breathe 1.1s ease-in-out infinite}.ask-card-section.is-listening .ask-card-visual{background:radial-gradient(circle at 50% 45%,#6a526e 0,#382b48 48%,#221d34 90%)}.ask-card-section.is-listening .ask-card-constellation{animation-duration:1.6s}
+@keyframes ask-star-breathe{50%{transform:scale(1.14) rotate(12deg);opacity:.72;text-shadow:0 0 35px #f0d399}}@keyframes ask-spark-drift{to{transform:translateY(-12px) rotate(20deg);opacity:.45}}@keyframes ask-answer-arrive{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
+@media(max-width:800px){.ask-card-shell{grid-template-columns:minmax(0,1fr) minmax(250px,.85fr)}.ask-card-content{padding:31px 27px}.ask-card-reply{width:min(100% - 46px,440px)}}
+@media(max-width:650px){.ask-card-shell{grid-template-columns:1fr}.ask-card-content{padding:28px 25px 29px}.ask-card-content h2{font-size:clamp(31px,8vw,39px)}.ask-card-visual{min-height:255px}.ask-card-awaiting{height:220px}.ask-card-orbit.orbit-one{width:174px;height:174px}.ask-card-orbit.orbit-two{width:130px;height:130px}.ask-card-constellation{font-size:65px}.ask-card-awaiting-label{bottom:18px}.ask-card-reply{margin:31px 0}.ask-card-privacy{font-size:9px}}
+@media(max-width:390px){.ask-card-rule{font-size:8px;letter-spacing:.13em}.ask-card-rule>span:last-child{display:none}.ask-card-content{padding:25px 22px}.ask-card-chip{font-size:9px}.ask-card-reply blockquote{font-size:21px}}
+@media(prefers-reduced-motion:reduce){.ask-card-constellation,.ask-card-spark,.ask-card-reply,.ask-card-section.is-listening .ask-card-submit-star{animation:none!important}.ask-card-chip,.ask-card-submit,.ask-card-unlock{transition:none}}
+"""
 
 PAGES = {"/": ("Overview", "▦"), "/calendar": ("Calendar", "◫"), "/inbox": ("Inbox & deadlines", "✉"),
          "/discover": ("Discover", "◇"), "/learning": ("Learning radar", "✦"),
@@ -3890,37 +4039,91 @@ PAGES = {"/": ("Overview", "▦"), "/calendar": ("Calendar", "◫"), "/inbox": (
 def tarot_panel(day):
     esc = html.escape
     saved = get_daily_tarot(day)
-    heading = "<div class='tarot-heading'><div><span class='eyebrow'>JUST FOR FUN</span><h2>Daily Tarot · 今日塔罗</h2></div><small>Draw again whenever you like</small></div>"
+    heading = "<div class='tarot-heading'><div><span class='eyebrow'>A MOMENT OF WONDER</span><h2>Daily Tarot</h2></div><small>Draw again whenever you like</small></div>"
     if saved:
-        number, english, chinese, _, symbol = saved["card"]
+        number, english, _, _, symbol = saved["card"]
         reading = saved["reading"]
         body = ("<div class='tarot-stage tarot-reading-card'><form class='tarot-form tarot-redraw-form' method='post' action='/draw-tarot'>"
                 f"<input type='hidden' name='csrf' value='{CSRF}'><input type='hidden' name='page' value='/calendar'>"
                 "<span class='tarot-ghost tarot-ghost-one' aria-hidden='true'></span><span class='tarot-ghost tarot-ghost-two' aria-hidden='true'></span>"
-                f"<button class='tarot-card tarot-front' type='submit' aria-label='重新抽取今日塔罗牌；当前是{esc(chinese, quote=True)}'>"
+                f"<button class='tarot-card tarot-front' type='submit' aria-label='Draw another tarot card; current card: {esc(english, quote=True)}'>"
                 f"<span class='tarot-number'>{number}</span><span class='tarot-symbol' aria-hidden='true'>{esc(symbol)}</span>"
-                f"<span class='tarot-card-name'>{esc(english)}</span><span class='tarot-card-zh'>{esc(chinese)}</span></button>"
+                f"<span class='tarot-card-name'>{esc(english)}</span><span class='tarot-card-subtitle'>MAJOR ARCANA</span></button>"
                 "<span class='tarot-card tarot-back tarot-redraw-back' aria-hidden='true'><span class='tarot-seal'>✦</span>"
-                "<small>DAYBOOK</small></span><span class='tarot-form-caption'>✧ &nbsp; 点击牌面再抽一张</span>"
+                "<small>DAYBOOK</small></span><span class='tarot-form-caption'>✧ &nbsp; Tap the card to draw again</span>"
                 "<span class='tarot-loading-label' role='status' aria-live='polite'></span></form>"
                 f"<div class='tarot-reading'><span class='tarot-kicker'>TODAY'S CARD · {esc(day.isoformat())}</span>"
-                f"<h3>{esc(chinese)} · 今日运势</h3><p class='tarot-overview'>{esc(reading['energy'])}</p>"
-                f"<div class='tarot-reading-grid'><div><strong>学业与工作</strong><p>{esc(reading['study'])}</p></div>"
-                f"<div><strong>人际与连结</strong><p>{esc(reading['connection'])}</p></div>"
-                f"<div><strong>今日提问</strong><p>{esc(reading['reflection'])}</p></div>"
-                f"<div><strong>牌面关键词</strong><p>{esc(saved['card'][3])}</p></div></div></div></div>")
+                f"<h3>{esc(english)}</h3><p class='tarot-overview'>{esc(reading['energy'])}</p>"
+                f"<div class='tarot-reading-grid'><div><strong>STUDY &amp; WORK</strong><p>{esc(reading['study'])}</p></div>"
+                f"<div><strong>CONNECTIONS</strong><p>{esc(reading['connection'])}</p></div>"
+                f"<div><strong>A QUESTION FOR TODAY</strong><p>{esc(reading['reflection'])}</p></div>"
+                f"<div><strong>CARD THEMES</strong><p>{esc(saved['card'][3])}</p></div></div></div></div>")
     else:
-        setup = "<div class='tarot-setup'>请把完整密钥放在项目目录的 API.txt 中，再重启服务。</div>" if not os.environ.get("OPENAI_API_KEY") else ""
+        setup = "<div class='tarot-setup'>Add your complete key to API.txt beside personal_agent.py, then restart the app.</div>" if not os.environ.get("OPENAI_API_KEY") else ""
         body = ("<div class='tarot-stage'><div class='tarot-copy'><span class='tarot-kicker'>THE CARD AWAITS</span>"
-                "<h3>抽一张今日塔罗牌。</h3><p>轻点牌背。AI 会根据牌义写一段简短解读，也可以再抽一张。</p>"
-                "<span class='tarot-meta'>可重复抽取 · 每次调用 AI · 仅保留最新结果</span>" + setup + "</div>"
+                "<h3>Draw a card for today.</h3><p>Tap the card to reveal a short AI reading inspired by its symbolism.</p>"
+                "<span class='tarot-meta'>Redraw anytime · Each draw asks the AI · Latest reading only</span>" + setup + "</div>"
                 "<form class='tarot-form' method='post' action='/draw-tarot'>"
                 f"<input type='hidden' name='csrf' value='{CSRF}'><input type='hidden' name='page' value='/calendar'>"
                 "<span class='tarot-ghost tarot-ghost-one' aria-hidden='true'></span><span class='tarot-ghost tarot-ghost-two' aria-hidden='true'></span>"
-                "<button class='tarot-card tarot-back' type='submit' aria-label='抽取今日塔罗牌'><span class='tarot-seal' aria-hidden='true'>✦</span>"
-                "<small>DAYBOOK</small></button><span class='tarot-form-caption'>✧ &nbsp; 点击牌面抽取</span>"
+                "<button class='tarot-card tarot-back' type='submit' aria-label='Draw a tarot card for today'><span class='tarot-seal' aria-hidden='true'>✦</span>"
+                "<small>DAYBOOK</small></button><span class='tarot-form-caption'>✧ &nbsp; Tap to draw</span>"
                 "<span class='tarot-loading-label' role='status' aria-live='polite'></span></form></div>")
-    return f"<section class='tarot-section' aria-label='Daily Tarot'>{heading}{body}<p class='tarot-disclaimer'>塔罗解读仅供娱乐与自我反思，不是对未来事实的预测，也不构成专业建议。解读只向 AI 发送日期和牌面关键词。</p></section>"
+    return f"<section class='tarot-section' id='daily-tarot' aria-label='Daily Tarot'>{heading}{body}<p class='tarot-disclaimer'>For entertainment and reflection only. This reading does not predict real events or replace professional advice. Only the date and card themes are sent to the AI.</p></section>"
+
+
+def ask_card_panel(day):
+    """A companion panel for one private, in-memory follow-up to the drawn card."""
+    esc = html.escape
+    saved = get_daily_tarot(day)
+    examples = ("What should I focus on?", "What can I let go of?", "What small step comes next?")
+    if saved:
+        card_name = esc(saved["card"][1])
+        chips = "".join(
+            f"<button class='ask-card-chip' type='button' data-card-question='{esc(item, quote=True)}'>{esc(item)}</button>"
+            for item in examples)
+        controls = (
+            f"<div class='ask-card-current'><span aria-hidden='true'>✧</span> IN CONVERSATION WITH <strong>{card_name}</strong></div>"
+            f"<div class='ask-card-chips' aria-label='Suggested questions'>{chips}</div>"
+            "<form class='ask-card-form' method='post' action='/ask-card'>"
+            f"<input type='hidden' name='csrf' value='{CSRF}'><input type='hidden' name='page' value='/calendar'>"
+            "<label for='card-question'>YOUR QUESTION</label>"
+            "<textarea id='card-question' name='question' rows='3' minlength='3' maxlength='220' required "
+            "placeholder='What is on your mind?'></textarea>"
+            "<div class='ask-card-form-bottom'><span class='ask-card-count'><span data-card-count>0</span> / 220</span>"
+            "<button class='ask-card-submit' type='submit'><span class='ask-card-submit-star' aria-hidden='true'>✦</span>"
+            "<span>Ask the card</span><span aria-hidden='true'>↗</span></button></div>"
+            "<p class='ask-card-status' role='status' aria-live='polite'></p></form>")
+        title = "A question for your card."
+        description = "Follow the thread that caught your attention. Your card offers a fresh way to see it."
+    else:
+        controls = ("<div class='ask-card-locked'><span class='ask-card-lock-icon' aria-hidden='true'>✦</span>"
+                    "<span>Draw today's card above to begin the conversation.</span></div>"
+                    "<a class='ask-card-unlock' href='#daily-tarot'>Draw a card <span aria-hidden='true'>↗</span></a>")
+        title = "Every card has another story."
+        description = "Draw a card, then bring it the question that is on your mind."
+    if saved and saved.get("answer"):
+        reply = ("<div class='ask-card-reply' aria-live='polite'>"
+                 "<div class='ask-card-reply-top'><span class='ask-card-reply-mark' aria-hidden='true'>✦</span>"
+                 "<span>A NOTE FROM YOUR CARD</span></div>"
+                 f"<p class='ask-card-asked'>“{esc(saved['question'])}”</p>"
+                 f"<blockquote>{esc(saved['answer'])}</blockquote>"
+                 f"<div class='ask-card-reply-footer'><span>✧</span> {card_name.upper()} <span>✧</span></div></div>")
+    else:
+        reply = ("<div class='ask-card-awaiting' aria-hidden='true'>"
+                 "<span class='ask-card-orbit orbit-one'></span><span class='ask-card-orbit orbit-two'></span>"
+                 "<span class='ask-card-constellation'>✦</span><span class='ask-card-spark spark-one'>✧</span>"
+                 "<span class='ask-card-spark spark-two'>✦</span><span class='ask-card-spark spark-three'>✧</span>"
+                 "<span class='ask-card-awaiting-label'>A SPACE FOR POSSIBILITY</span></div>")
+    return ("<section class='ask-card-section' id='ask-card' aria-labelledby='ask-card-heading'>"
+            "<div class='ask-card-rule'><span aria-hidden='true'>✧</span><span>BEYOND THE FIRST READING</span>"
+            "<span class='ask-card-rule-line'></span><span>02 / 02</span></div>"
+            "<div class='ask-card-shell'><div class='ask-card-content'>"
+            "<span class='ask-card-eyebrow'>THE CONVERSATION CONTINUES</span>"
+            f"<h2 id='ask-card-heading'>{title}</h2><p class='ask-card-intro'>{description}</p>{controls}"
+            "</div><div class='ask-card-visual'>" + reply + "</div></div>"
+            "<p class='ask-card-privacy'>Only your question and this card's name and themes are sent to OpenAI. "
+            "The latest answer lives in memory until you draw again or restart the app.</p></section>")
 
 
 CLOCK_SCRIPT = """<script>
@@ -3981,7 +4184,11 @@ TAROT_SCRIPT = """<script>
     form.dataset.busy = 'true';
     button.disabled = true;
     section.classList.add('tarot-shuffling');
-    status.textContent = '正在洗牌，聆听今天的讯息…';
+    status.textContent = 'Shuffling the cards…';
+    const progress = [
+      window.setTimeout(() => { status.textContent = 'Reading the card’s story…'; }, 8000),
+      window.setTimeout(() => { status.textContent = 'Still working with your card…'; }, 25000),
+    ];
     const started = Date.now();
     try {
       const response = await fetch(form.action, {method: 'POST', body: new URLSearchParams(new FormData(form)), credentials: 'same-origin'});
@@ -4004,13 +4211,16 @@ TAROT_SCRIPT = """<script>
       }
       const success = Boolean(next.querySelector('.tarot-front'));
       if (success) {
-        status.textContent = '正在翻开你的今日牌…';
+        status.textContent = 'Revealing your card…';
         if (!reduced) await pause(Math.max(0, 950 - (Date.now() - started)));
         section.classList.remove('tarot-shuffling');
         section.classList.add('tarot-revealing');
         if (!reduced) await pause(420);
       }
       section.replaceWith(document.importNode(next, true));
+      const nextAsk = documentNext.querySelector('.ask-card-section');
+      const currentAsk = document.querySelector('.ask-card-section');
+      if (nextAsk && currentAsk) currentAsk.replaceWith(document.importNode(nextAsk, true));
       if (success) {
         const heading = document.querySelector('.tarot-reading h3');
         heading.tabIndex = -1;
@@ -4025,8 +4235,64 @@ TAROT_SCRIPT = """<script>
       const notice = document.querySelector('.notice');
       if (notice) {
         notice.className = 'notice error';
-        notice.textContent = '抽牌暂时不可用，请稍后再试。';
+        notice.textContent = 'The card could not be drawn. Please try again.';
       }
+    } finally {
+      progress.forEach(window.clearTimeout);
+    }
+  });
+  document.addEventListener('click', event => {
+    const chip = event.target.closest('[data-card-question]');
+    if (!chip) return;
+    const area = chip.closest('.ask-card-section')?.querySelector('.ask-card-form textarea');
+    if (!area) return;
+    area.value = chip.dataset.cardQuestion;
+    area.dispatchEvent(new Event('input', {bubbles: true}));
+    area.focus();
+  });
+  document.addEventListener('input', event => {
+    if (!event.target.matches('.ask-card-form textarea')) return;
+    const count = event.target.closest('.ask-card-form').querySelector('[data-card-count]');
+    count.textContent = event.target.value.length;
+  });
+  document.addEventListener('submit', async event => {
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement) || !form.matches('.ask-card-form')) return;
+    event.preventDefault();
+    if (form.dataset.busy === 'true') return;
+    const section = form.closest('.ask-card-section');
+    const button = form.querySelector('.ask-card-submit');
+    const status = form.querySelector('.ask-card-status');
+    form.dataset.busy = 'true';
+    button.disabled = true;
+    section.classList.add('is-listening');
+    section.setAttribute('aria-busy', 'true');
+    status.classList.remove('is-error');
+    status.textContent = 'Listening to the card…';
+    const slowTimer = window.setTimeout(() => { status.textContent = 'Finding the right words…'; }, 6500);
+    try {
+      const response = await fetch(form.action, {method: 'POST', body: new URLSearchParams(new FormData(form)), credentials: 'same-origin'});
+      if (!response.ok) throw new Error('Request failed');
+      const documentNext = new DOMParser().parseFromString(await response.text(), 'text/html');
+      const next = documentNext.querySelector('.ask-card-section');
+      if (!next) throw new Error('Answer missing');
+      const noticeNext = documentNext.querySelector('.notice');
+      if (noticeNext?.classList.contains('error')) throw new Error(noticeNext.textContent.trim());
+      if (!next.querySelector('.ask-card-reply')) throw new Error('The card did not answer. Please try again.');
+      section.replaceWith(document.importNode(next, true));
+      const reply = document.querySelector('.ask-card-reply');
+      reply.tabIndex = -1;
+      reply.focus({preventScroll: true});
+    } catch (error) {
+      section.classList.remove('is-listening');
+      section.setAttribute('aria-busy', 'false');
+      form.dataset.busy = 'false';
+      button.disabled = false;
+      status.classList.add('is-error');
+      status.textContent = error.message === 'Request failed'
+        ? 'The connection was interrupted. Please try again.' : error.message;
+    } finally {
+      window.clearTimeout(slowTimer);
     }
   });
 })();
@@ -4538,21 +4804,6 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None, s
     def note(title, text, link=None, link_text=None):
         return (f"<div class='page-note'><strong>{title}</strong><br>{text}"
                 + (f"<br><a class='side-action' href='{link}'>{link_text} →</a>" if link else "") + "</div>")
-    today_plan = rows(brief.get("plan_today", []), lambda item:
-        f"<div class='simple-row'><span class='row-badge green'>◷</span><div class='row-body'>"
-        f"<div class='row-title'>{esc(iso(item['start']).strftime('%H:%M'))} · {esc(item['title'])}</div>"
-        f"<small>{esc(item['category'])} · {esc(item['status'])}</small></div></div>")
-    urgent_reminders = rows(
-        [item for item in brief.get("reminders", [])
-         if item["status"] == "open" and item["priority"] in ("overdue", "due_soon")],
-        lambda item: f"<div class='simple-row'><span class='row-badge amber'>!</span><div class='row-body'>"
-        f"<div class='row-title'>{esc(item['title'])}</div><small>{esc(item['date'])} · {esc(item['priority'].replace('_', ' '))}</small></div></div>")
-    overview_admin = section(
-        "Life admin & plan", "Today's local reminders and proposed / accepted blocks.",
-        f"{len(brief.get('plan_today', []))} blocks · {len([item for item in brief.get('reminders', []) if item['status'] == 'open' and item['priority'] in ('overdue', 'due_soon')])} urgent reminders",
-        f"<div class='page-layout'><div><h3 class='admin-subheading'>Today's plan</h3><ul class='list'>{today_plan}</ul></div>"
-        f"<div><h3 class='admin-subheading'>Urgent reminders</h3><ul class='list'>{urgent_reminders}</ul>"
-        "<a class='side-action' href='/life-admin'>Review life admin →</a></div></div>")
     links = (("/calendar", "◫", "Calendar", "See today's events"), ("/inbox", "✉", "Inbox & deadlines", "Review what is due"),
              ("/discover", "◇", "Discover", "Read your digest"), ("/learning", "✦", "Learning radar", "Explore papers"),
              ("/life-admin", "☼", "Life admin", "Check reminders"))
@@ -4564,7 +4815,7 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None, s
         today = dt.date.fromisoformat(day)
         title, subtitle, eyebrow = f"{today:%A}, {today.day} {today:%B}", "Calendar, deadlines, and reading for today.", "TODAY"
         actions = action_form("/update", "Update", True)
-        content = hero + stats + overview_admin + link_grid + pet_panel(notice if notice.startswith(("Pet failed:", "Pet:")) else "")
+        content = hero + stats + link_grid + pet_panel(notice if notice.startswith(("Pet failed:", "Pet:")) else "")
     elif page == "/calendar":
         title, subtitle, eyebrow = "Calendar", "Events from your Apple Calendar.", "CALENDAR"
         month_html, selected_events, selected_date, month_key, month_count, synced = calendar_month_view(
@@ -4584,7 +4835,7 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None, s
             f"<div class='mini-stat'><span>Calendar status</span><strong>{'Updated' if synced else 'Update needed'}</strong></div>"
             "<a class='side-action' href='/inbox'>Review deadlines →</a>")
         content += note("Read-only", "Events come from calendars visible in the macOS Calendar app. Daybook does not change them.") + "</div></div>"
-        content += tarot_panel(dt.date.fromisoformat(day))
+        content += tarot_panel(dt.date.fromisoformat(day)) + ask_card_panel(dt.date.fromisoformat(day))
     elif page == "/inbox":
         title, subtitle, eyebrow = "Inbox & deadlines", "Dates found in your email.", "INBOX"
         actions = mail_sync_button
@@ -4873,7 +5124,7 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None, s
 
     if page == "/" and notice.startswith(("Pet failed:", "Pet:")):
         notice = ""
-    notice_class = "notice error" if notice.startswith(("Action failed:", "抽牌失败：")) else "notice"
+    notice_class = "notice error" if notice.startswith(("Action failed:", "Tarot draw failed:", "Card question failed:")) else "notice"
     top_date = "" if page == "/" else f"<span class='date-chip'>{esc(display_date)}</span>"
     page_script = CLOCK_SCRIPT + PET_SCRIPT if page == "/" else TAROT_SCRIPT if page == "/calendar" else ""
     heading_html = esc(title)
@@ -5088,7 +5339,11 @@ def serve(port):
                 elif path == "/draw-tarot":
                     if page != "/calendar": return self.respond(400, "Tarot draw belongs to Calendar")
                     draw_daily_tarot()
-                    note = "今日塔罗已揭晓。"
+                    note = "Your tarot card is ready."
+                elif path == "/ask-card":
+                    if page != "/calendar": return self.respond(400, "Card questions belong to Calendar")
+                    ask_current_card(form.get("question", [""])[0])
+                    note = "The card has answered."
                 elif self.path == "/adopt-pet":
                     if page != "/": return self.respond(400, "Invalid pet page")
                     note = "Pet: " + adopt_pet(form.get("species", [""])[0], form.get("name", [""])[0])
@@ -5101,7 +5356,8 @@ def serve(port):
                     con.execute("insert or replace into feedback values(?,?,?)",(sid,choice,now().isoformat())); con.commit(); con.close(); note="Feedback saved"
                 else: return self.respond(404,"Not found")
             except Exception as exc:
-                note = (f"抽牌失败：{exc}" if self.path == "/draw-tarot" else
+                note = (f"Tarot draw failed: {exc}" if self.path == "/draw-tarot" else
+                        f"Card question failed: {exc}" if self.path == "/ask-card" else
                         f"Pet failed: {exc}" if self.path in ("/adopt-pet", "/pet-chat") else f"Action failed: {exc}")
             updated_brief = build_brief(
                 use_ai=path in ("/update", "/sync-calendar"),

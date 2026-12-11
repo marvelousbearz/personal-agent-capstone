@@ -7,6 +7,7 @@ import http.client
 import io
 import json
 import os
+import socket
 import sqlite3
 import subprocess
 import threading
@@ -31,6 +32,25 @@ def ai_json(*items):
 class CoreTests(unittest.TestCase):
     def setUp(self):
         agent.reset_companion_session()
+
+    def test_openai_connection_prefers_ipv4_and_keeps_fallback(self):
+        host = ("api.openai.com", 443)
+        ipv4 = ("203.0.113.7", 443)
+        resolved = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ipv4)]
+        with patch.object(agent.socket, "getaddrinfo", return_value=resolved), patch.object(
+                agent.socket, "create_connection", return_value=object()) as connect:
+            agent._openai_connect(host, 25)
+            self.assertEqual(connect.call_args.args[0], ipv4)
+
+        def failing_ipv4(address, *args, **kwargs):
+            if address == ipv4:
+                raise OSError("IPv4 unavailable")
+            return object()
+
+        with patch.object(agent.socket, "getaddrinfo", return_value=resolved), patch.object(
+                agent.socket, "create_connection", side_effect=failing_ipv4) as connect:
+            agent._openai_connect(host, 25)
+            self.assertEqual(connect.call_args.args[0], host)
 
     def test_companion_session_resets_and_removes_legacy_records(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -1637,10 +1657,10 @@ class CoreTests(unittest.TestCase):
 
     def test_daily_tarot_redraws_and_keeps_calendar_private(self):
         day = dt.date(2026, 12, 7)
-        reading = {"energy": "<script>alert(1)</script> 今天适合慢下来观察。",
-                   "study": "学习时可先整理已有的线索，再迈出一小步。",
-                   "connection": "交流中可以留一点空间，听听对方的想法。",
-                   "reflection": "今天有哪些事情值得你重新看一眼？"}
+        reading = {"energy": "<script>alert(1)</script> A quiet moment may help you see the day anew.",
+                   "study": "Start with what you already know, then take one small step.",
+                   "connection": "Leave room to listen before deciding what to say next.",
+                   "reflection": "What deserves a second look today?"}
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"):
@@ -1654,15 +1674,77 @@ class CoreTests(unittest.TestCase):
                 self.assertNotEqual(first["card"], second["card"])
                 self.assertEqual(agent.get_daily_tarot(day), second)
                 self.assertNotIn("PRIVATE CALENDAR EVENT", model.call_args.args[0]["input"])
+                self.assertNotIn("card_zh", model.call_args.args[0]["input"])
+                self.assertIn("natural, warm English", model.call_args.args[0]["instructions"])
                 markup = agent.render(agent.build_brief(day), page="/calendar")
-                self.assertIn("今日运势", markup)
-                self.assertIn("重新抽取今日塔罗牌", markup)
+                self.assertIn("Daily Tarot", markup)
+                self.assertIn("Draw another tarot card", markup)
+                self.assertIn("A QUESTION FOR TODAY", markup)
                 self.assertIn("&lt;script&gt;", markup)
                 self.assertNotIn("<script>alert(1)</script>", markup)
                 with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(agent, "openai_text", side_effect=OSError("offline")):
                     with self.assertRaisesRegex(RuntimeError, "AI interpretation"):
                         agent.draw_daily_tarot(day)
                 self.assertEqual(agent.get_daily_tarot(day), second)
+
+    def test_daily_tarot_retries_transient_failures_within_one_draw(self):
+        day = dt.date(2026, 12, 7)
+        reading = {"energy": "A quiet moment may bring a clearer perspective.",
+                   "study": "Take one small step with what you already know.",
+                   "connection": "Listen first and leave room for another view.",
+                   "reflection": "What deserves your attention today?"}
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(
+                agent, "openai_text", side_effect=[OSError("temporary timeout"), "not JSON", json.dumps(reading)]) as model, patch.object(
+                agent.time, "sleep") as delay:
+            result = agent.draw_daily_tarot(day)
+        self.assertEqual(result["reading"], reading)
+        self.assertEqual(model.call_count, 3)
+        self.assertTrue(all(call.kwargs["timeout"] == 40 for call in model.call_args_list))
+        self.assertEqual(delay.call_count, 2)
+
+    def test_ask_card_uses_current_card_without_calendar_data_or_disk_history(self):
+        day = dt.date(2026, 12, 7)
+        reading = {"energy": "A quiet beginning can bring a new perspective.",
+                   "study": "Try one small step with what you already know.",
+                   "connection": "Listen carefully and leave room for another view.",
+                   "reflection": "What would you like to notice today?"}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"):
+                with self.assertRaisesRegex(ValueError, "Draw a tarot card first"):
+                    agent.ask_current_card("What matters today?", day)
+                self.assertIn("Draw today's card above", agent.ask_card_panel(day))
+                con = agent.db()
+                con.execute("insert into events values(?,?,?,?,?)", (
+                    "secret", "PRIVATE CALENDAR EVENT", "2026-12-07T10:00:00+08:00",
+                    "2026-12-07T11:00:00+08:00", "Apple Calendar"))
+                con.commit(); con.close()
+                with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(
+                        agent, "openai_text", return_value=json.dumps(reading)), patch.object(
+                        agent.secrets, "choice", side_effect=lambda cards: cards[0]):
+                    first = agent.draw_daily_tarot(day)
+                answer = "<script>alert(1)</script> Take one gentle step and notice what changes."
+                with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(
+                        agent, "openai_text", return_value=answer) as model:
+                    agent.ask_current_card("What should I focus on?", day)
+                sent = json.loads(model.call_args.args[0]["input"])
+                self.assertEqual(sent, {"card": first["card"][1], "themes": first["card"][3],
+                                        "question": "What should I focus on?"})
+                self.assertNotIn("PRIVATE CALENDAR EVENT", model.call_args.args[0]["input"])
+                panel = agent.ask_card_panel(day)
+                self.assertIn("What should I focus on?", panel)
+                self.assertIn("&lt;script&gt;", panel)
+                self.assertNotIn("<script>alert(1)</script>", panel)
+                with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(
+                        agent, "openai_text", return_value=json.dumps(reading)), patch.object(
+                        agent.secrets, "choice", side_effect=lambda cards: cards[0]):
+                    agent.draw_daily_tarot(day)
+                self.assertIsNone(agent.get_daily_tarot(day)["answer"])
+                agent.reset_companion_session()
+                self.assertIsNone(agent.get_daily_tarot(day))
+                con = agent.db()
+                self.assertFalse(con.execute("select name from sqlite_master where name='card_questions'").fetchone())
+                con.close()
 
     def test_daily_tarot_requires_key_before_saving_card(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -1681,7 +1763,7 @@ class CoreTests(unittest.TestCase):
             root = Path(temp)
             with patch.object(agent, "DATA", root), patch.object(agent, "DB", root / "test.sqlite3"):
                 with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch.object(agent, "openai_text", side_effect=error):
-                    with self.assertRaisesRegex(RuntimeError, "API key 无效") as caught:
+                    with self.assertRaisesRegex(RuntimeError, "API key is invalid") as caught:
                         agent.draw_daily_tarot(dt.date(2026, 12, 8))
                 self.assertNotIn("sk-secret-value", str(caught.exception))
                 self.assertIsNone(agent.get_daily_tarot(dt.date(2026, 12, 8)))
