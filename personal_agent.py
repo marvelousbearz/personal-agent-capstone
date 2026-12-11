@@ -43,8 +43,10 @@ KEY_FILE = ROOT / "API.txt"
 CSRF = secrets.token_urlsafe(32)
 FLASH = {}
 FLASH_LOCK = threading.Lock()
-TAROT_LOCK = threading.Lock()
-PET_LOCK = threading.Lock()
+TAROT_LOCK = threading.RLock()
+PET_LOCK = threading.RLock()
+TAROT_SESSION = {}
+PET_SESSION = {"pet": None, "messages": []}
 PET_TYPES = {"cat": ("Cat", "curious and cozy"), "fox": ("Fox", "playful and clever"), "bunny": ("Bunny", "gentle and bright")}
 SCOPES = "https://www.googleapis.com/auth/gmail.readonly"
 DATE_RE = re.compile(r"\b(20\d{2}[-/](?:0?[1-9]|1[0-2])[-/](?:[0-2]?\d|3[01]))\b")
@@ -142,9 +144,6 @@ def db():
     create table if not exists planner_runs(id integer primary key autoincrement,week_start text not null,week_end text not null,requested_mode text not null, effective_mode text not null,warning text not null default '',ai_rationale text not null default '',unplanned_json text not null default '[]',generated_at text not null,active integer not null default 1);
     create table if not exists plan_blocks(id text primary key,day text not null,start text not null,end text not null,category text not null,title text not null,source_ref text,rationale text,status text not null default 'proposed');
     create table if not exists plan_block_details(block_id text primary key,task_id text,block_type text not null default 'main',scheduling_mode text not null default 'asap',reserved_start text,reserved_end text,buffer_before_minutes integer not null default 0,buffer_after_minutes integer not null default 0,planner_mode text not null default 'legacy',run_id integer);
-    create table if not exists tarot_readings(day text primary key,card_id text not null,reading text not null,created text not null);
-    create table if not exists pet(id integer primary key check(id=1),species text not null,name text not null,adopted_at text not null);
-    create table if not exists pet_messages(id integer primary key autoincrement,role text not null,body text not null,created_at text not null);
     """)
     extraction_columns = {row["name"] for row in con.execute("pragma table_info(reminder_extractions)")}
     item_columns = {row["name"] for row in con.execute("pragma table_info(reminder_extraction_items)")}
@@ -3543,12 +3542,26 @@ def openai_error_message(error):
     return f"OpenAI API 请求失败（HTTP {error.code}），请稍后重试。"
 
 
+def reset_companion_session(clear_legacy=False):
+    """Start fresh; optionally remove records written by older app versions."""
+    with PET_LOCK, TAROT_LOCK:
+        PET_SESSION["pet"] = None
+        PET_SESSION["messages"].clear()
+        TAROT_SESSION.clear()
+        if clear_legacy and DB.exists():
+            con = sqlite3.connect(DB)
+            try:
+                with con:
+                    for table in ("tarot_readings", "pet_messages", "pet"):
+                        con.execute(f"drop table if exists {table}")
+            finally:
+                con.close()
+
+
 def get_pet():
-    con = db()
-    row = con.execute("select species,name,adopted_at from pet where id=1").fetchone()
-    messages = [dict(item) for item in con.execute("select role,body,created_at from pet_messages order by id desc limit 8")]
-    con.close()
-    return (dict(row) if row else None), list(reversed(messages))
+    with PET_LOCK:
+        pet = PET_SESSION["pet"]
+        return (pet.copy() if pet else None), [item.copy() for item in PET_SESSION["messages"][-8:]]
 
 
 def adopt_pet(species, name):
@@ -3556,14 +3569,9 @@ def adopt_pet(species, name):
     if species not in PET_TYPES or not 1 <= len(name) <= 24 or any(ord(char) < 32 for char in name):
         raise ValueError("Choose a pet and a name of 1–24 characters.")
     with PET_LOCK:
-        con = db()
-        try:
-            with con:
-                if con.execute("select 1 from pet where id=1").fetchone():
-                    raise ValueError("You already have a pet.")
-                con.execute("insert into pet values(1,?,?,?)", (species, name, now().isoformat()))
-        finally:
-            con.close()
+        if PET_SESSION["pet"]:
+            raise ValueError("You already have a pet.")
+        PET_SESSION["pet"] = {"species": species, "name": name, "adopted_at": now().isoformat()}
     return f"{name} is home. Say hello below."
 
 
@@ -3603,12 +3611,12 @@ def talk_to_pet(message):
             raise RuntimeError(pet_openai_error_message(exc)) from exc
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             raise RuntimeError("Pet reply is unavailable. Check your API key and network, then try again.") from exc
-        con = db()
-        with con:
-            con.execute("insert into pet_messages(role,body,created_at) values(?,?,?)", ("user", message, now().isoformat()))
-            con.execute("insert into pet_messages(role,body,created_at) values(?,?,?)", ("pet", answer, now().isoformat()))
-            con.execute("delete from pet_messages where id not in (select id from pet_messages order by id desc limit 40)")
-        con.close()
+        stamp = now().isoformat()
+        PET_SESSION["messages"].extend((
+            {"role": "user", "body": message, "created_at": stamp},
+            {"role": "pet", "body": answer, "created_at": stamp},
+        ))
+        del PET_SESSION["messages"][:-40]
     return f"{pet['name']} replied."
 
 
@@ -3632,20 +3640,16 @@ def pet_openai_error_message(error):
 
 
 def get_daily_tarot(day=None):
-    """Return the locally saved card and reading for a day, if one exists."""
+    """Return this run's latest card and reading for a day, if any."""
     day = day or now().date()
     day = day.isoformat() if isinstance(day, dt.date) else day
-    con = db()
-    row = con.execute("select card_id,reading from tarot_readings where day=?", (day,)).fetchone()
-    con.close()
-    if not row: return None
-    card = next((item for item in TAROT_CARDS if item[0] == row["card_id"]), None)
-    if not card: return None
-    return {"card": card, "reading": json.loads(row["reading"]), "day": day}
+    with TAROT_LOCK:
+        saved = TAROT_SESSION.get(day)
+        return {"card": saved["card"], "reading": saved["reading"].copy(), "day": day} if saved else None
 
 
 def draw_daily_tarot(day=None):
-    """Draw a new card and keep the latest local reading for the day."""
+    """Draw a new card and keep the latest reading for this run."""
     day = day or now().date()
     if isinstance(day, str): day = dt.date.fromisoformat(day)
     with TAROT_LOCK:
@@ -3676,10 +3680,9 @@ def draw_daily_tarot(day=None):
             raise RuntimeError(openai_error_message(exc)) from exc
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             raise RuntimeError("AI interpretation is unavailable. Check your API key and network, then try again.") from exc
-        con = db()
-        con.execute("insert or replace into tarot_readings values(?,?,?,?)", (day.isoformat(), card[0], json.dumps(reading, ensure_ascii=False), now().isoformat()))
-        con.commit(); con.close()
-        return {"card": card, "reading": reading, "day": day.isoformat()}
+        result = {"card": card, "reading": reading, "day": day.isoformat()}
+        TAROT_SESSION[day.isoformat()] = result
+        return result
 
 
 def agent_recommendation(brief):
@@ -3875,7 +3878,9 @@ STYLE += """
 @media(max-width:600px){.quick-add-form .field-row{grid-template-columns:minmax(0,1fr)}}
 .button-compact{min-height:34px;padding:6px 10px;font-size:10px}.planner-generate-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.planner-generate-actions .button{min-height:42px;padding:10px 14px;font-size:12px}.planner-generate-actions .button-compact{min-height:34px;padding:6px 10px;font-size:10px}.planner-generate-actions .button-primary{background:var(--blue);border-color:var(--blue);color:#fff}.planner-generate-actions .button-primary:hover{background:var(--blue-dark)}.planner-run-summary{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:12px 0 8px;padding:9px 11px;border:1px solid #e6ebf4;border-radius:9px;background:#f8faff;color:#40516c;font-size:11px}.planner-run-summary small{color:#8a97aa;font-size:9px}.planner-warning{margin:8px 0;padding:10px 12px;border:1px solid #efc98f;border-radius:9px;background:#fff7e8;color:#82551d;font-size:11px}.planner-unscheduled{margin-top:14px;padding-top:10px;border-top:1px solid #eef1f6}.planner-unscheduled h3{margin:0 0 4px;font-size:12px;color:#53627a}.planner-mode{background:#e8f4f2;color:#27766c}
 """
-
+STYLE += """
+.stat-preview{display:inline-block;margin-top:4px;padding:2px 6px;border-radius:5px;background:#edf0ff;color:#5968b8;font-size:9px;font-weight:800;letter-spacing:.08em}
+"""
 
 PAGES = {"/": ("Overview", "▦"), "/calendar": ("Calendar", "◫"), "/inbox": ("Inbox & deadlines", "✉"),
          "/discover": ("Discover", "◇"), "/learning": ("Learning radar", "✦"),
@@ -4082,7 +4087,7 @@ def pet_panel(notice="", page="/"):
                  "<label for='pet-name'>Give them a name</label><div class='pet-input-row'>"
                  "<input id='pet-name' name='name' maxlength='24' required autocomplete='off' placeholder='A name you like'>"
                  "<button class='pet-submit' type='submit'>Adopt pet ↗</button></div></form>"
-                 + local_notice + "<p class='pet-privacy'>Adoption stays on this device. Talking uses your saved API key.</p>")
+                 + local_notice + "<p class='pet-privacy'>Your companion resets when the app restarts. Talking uses your saved API key.</p>")
         scene_label = "PICK YOUR NEW FRIEND"
     last_role = history[-1]["role"] if history else ""
     return ("<section class='pet-section' id='pet' aria-label='Pet companion'>"
@@ -4268,9 +4273,10 @@ def calendar_month_view(today, month=None, day=None):
     return month_html, by_day.get(selected, []), selected, month_key, len(unique_ids), bool(synced)
 
 
-def render(brief, notice="", page="/", calendar_month=None, calendar_day=None, shelf="1"):
+def render(brief, notice="", page="/", calendar_month=None, calendar_day=None, shelf="1", preview=False):
     esc = html.escape
     day = brief["day"]
+    demo_preview = page == "/" and preview and not any(brief[key] for key in ("events", "due", "news"))
     agent = brief.get("agent", {})
     if agent.get("status") == "ready":
         agent_html = (f"<h2>Today's focus: {esc(agent['priority_title'])}</h2>"
@@ -4513,14 +4519,18 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None, s
 
     mail_sync_button = "<button class='button button-primary' type='button' onclick=\"document.getElementById('mail-dialog').showModal()\">Sync QQ Mail</button>"
 
+    event_count, due_count, story_count = (2, 3, 4) if demo_preview else (
+        len(brief["events"]), len(brief["due"]), len(brief["news"]))
+    sample_label = " sample" if demo_preview else ""
+    preview_tag = "<small class='stat-preview'>SAMPLE</small>" if demo_preview else ""
     hero = (f"<section class='hero hero-clock-layout' aria-labelledby='agent-heading'><div class='hero-content'><div class='hero-head'>"
             f"<span class='eyebrow' id='agent-heading'>TODAY'S NOTE</span>"
-            f"</div>{agent_html}<div class='hero-bottom'><span class='hero-pill'>◫ &nbsp; {len(brief['events'])} calendar events</span>"
-            f"<span class='hero-pill'>↗ &nbsp; {len(brief['due'])} deadlines</span></div></div>"
+            f"</div>{agent_html}<div class='hero-bottom'><span class='hero-pill'>◫ &nbsp; {event_count}{sample_label} calendar events</span>"
+            f"<span class='hero-pill'>↗ &nbsp; {due_count}{sample_label} deadlines</span></div></div>"
             f"{overview_clock(day)}</section>")
-    stats = (f"<div class='stats' aria-label='Today at a glance'><div class='stat'><span class='stat-icon blue' aria-hidden='true'>◫</span><div><strong>{len(brief['events'])}</strong><span>Events today</span></div></div>"
-             f"<div class='stat'><span class='stat-icon amber' aria-hidden='true'>↗</span><div><strong>{len(brief['due'])}</strong><span>Upcoming deadlines</span></div></div>"
-             f"<div class='stat'><span class='stat-icon green' aria-hidden='true'>◇</span><div><strong>{len(brief['news'])}</strong><span>Stories for you</span></div></div></div>")
+    stats = (f"<div class='stats' aria-label='Today at a glance'><div class='stat'><span class='stat-icon blue' aria-hidden='true'>◫</span><div><strong>{event_count}</strong><span>Events today</span>{preview_tag}</div></div>"
+             f"<div class='stat'><span class='stat-icon amber' aria-hidden='true'>↗</span><div><strong>{due_count}</strong><span>Upcoming deadlines</span>{preview_tag}</div></div>"
+             f"<div class='stat'><span class='stat-icon green' aria-hidden='true'>◇</span><div><strong>{story_count}</strong><span>Stories for you</span>{preview_tag}</div></div></div>")
     def section(title, subtitle, count, content):
         return f"<section class='card'>{card_head(title, subtitle, count)}{content}</section>"
     def banner(title, description, symbol):
@@ -4593,7 +4603,7 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None, s
         import learning_radar
         title, subtitle, eyebrow = "Learning radar", "Resources for your interests and reading level.", "LEARNING"
         actions = action_form("/learning/refresh", "Refresh arXiv papers", True)
-        content = learning_radar.render(db, config(), action_form, shelf) + pet_panel(notice if notice.startswith(("Pet:", "Pet failed:")) else "", page)
+        content = learning_radar.render(db, config(), action_form, shelf)
     else:
         title, subtitle, eyebrow = "Life admin", "Reminders and a realistic weekly plan, grounded in your sources.", "LIFE ADMIN · MODULES D & E"
         actions = mail_sync_button
@@ -4861,11 +4871,11 @@ def render(brief, notice="", page="/", calendar_month=None, calendar_day=None, s
         content += note("Human review", "Daybook only suggests reminders and schedule blocks. It does not pay bills, book appointments, send mail, or modify calendars.")
         content += "</div></div>" + qq_dialog()
 
-    if page in ("/", "/learning") and notice.startswith(("Pet failed:", "Pet:")):
+    if page == "/" and notice.startswith(("Pet failed:", "Pet:")):
         notice = ""
     notice_class = "notice error" if notice.startswith(("Action failed:", "抽牌失败：")) else "notice"
     top_date = "" if page == "/" else f"<span class='date-chip'>{esc(display_date)}</span>"
-    page_script = CLOCK_SCRIPT + PET_SCRIPT if page == "/" else PET_SCRIPT if page == "/learning" else TAROT_SCRIPT if page == "/calendar" else ""
+    page_script = CLOCK_SCRIPT + PET_SCRIPT if page == "/" else TAROT_SCRIPT if page == "/calendar" else ""
     heading_html = esc(title)
     folio = f"{list(PAGES).index(page) + 1:02d} / {len(PAGES):02d}"
     return f"""<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><meta name='theme-color' content='#315d57'><title>{esc(page_name)} · Daybook</title><style>{STYLE}</style></head><body>
@@ -4901,18 +4911,19 @@ def serve(port):
     class Handler(BaseHTTPRequestHandler):
         def respond(self, code, body):
             raw=body.encode(); self.send_response(code); self.send_header("Content-Type","text/html; charset=utf-8"); self.send_header("Content-Length",str(len(raw))); self.send_header("Cache-Control","no-store"); self.end_headers(); self.wfile.write(raw)
-        def redirect_with_notice(self, page, note, month=None, day=None, shelf=None):
+        def redirect_with_notice(self, page, note, month=None, day=None, shelf=None, preview=False):
             token = secrets.token_urlsafe(12)
             with FLASH_LOCK:
                 if len(FLASH) >= 64: FLASH.clear()
                 FLASH[token] = (page, note)
             self.send_response(303)
             query = {"notice": token}
+            if preview and page == "/": query["preview"] = "1"
             if page == "/learning" and shelf: query["shelf"] = shelf
             if page == "/calendar" and month:
                 query["month"] = month
                 if day: query["day"] = day
-            fragment = "#pet" if page in ("/", "/learning") and note.startswith(("Pet failed:", "Pet:")) else ""
+            fragment = "#pet" if page == "/" and note.startswith(("Pet failed:", "Pet:")) else ""
             self.send_header("Location", page + "?" + urllib.parse.urlencode(query) + fragment)
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
@@ -4927,7 +4938,8 @@ def serve(port):
             notice = saved[1] if saved and saved[0] == page else ""
             query = urllib.parse.parse_qs(url.query)
             self.respond(200,render(build_brief(), notice, page,
-                                    query.get("month", [None])[0], query.get("day", [None])[0], query.get("shelf", ["1"])[0]))
+                                    query.get("month", [None])[0], query.get("day", [None])[0],
+                                    query.get("shelf", ["1"])[0], query.get("preview", [""])[0] == "1"))
         def do_POST(self):
             if handle_host_post(self, ROOT, CSRF):
                 return
@@ -4937,6 +4949,7 @@ def serve(port):
             if form.get("csrf", [""])[0] != CSRF: return self.respond(403,"Invalid request token")
             page = form.get("page", ["/"])[0]
             if page not in PAGES: page = "/"
+            path = urllib.parse.urlsplit(self.path).path
             try:
                 if self.path == "/sync-qq-mail":
                     note = sync_qq_mail(form.get("email", [""])[0], form.get("authorization_code", [""])[0])
@@ -5077,10 +5090,10 @@ def serve(port):
                     draw_daily_tarot()
                     note = "今日塔罗已揭晓。"
                 elif self.path == "/adopt-pet":
-                    if page not in ("/", "/learning"): return self.respond(400, "Invalid pet page")
+                    if page != "/": return self.respond(400, "Invalid pet page")
                     note = "Pet: " + adopt_pet(form.get("species", [""])[0], form.get("name", [""])[0])
                 elif self.path == "/pet-chat":
-                    if page not in ("/", "/learning"): return self.respond(400, "Invalid pet page")
+                    if page != "/": return self.respond(400, "Invalid pet page")
                     note = "Pet: " + talk_to_pet(form.get("message", [""])[0])
                 elif self.path == "/feedback":
                     con=db(); sid=form.get("id",[""])[0]; choice=form.get("choice",[""])[0]
@@ -5090,16 +5103,23 @@ def serve(port):
             except Exception as exc:
                 note = (f"抽牌失败：{exc}" if self.path == "/draw-tarot" else
                         f"Pet failed: {exc}" if self.path in ("/adopt-pet", "/pet-chat") else f"Action failed: {exc}")
-            path = urllib.parse.urlsplit(self.path).path
-            build_brief(
+            updated_brief = build_brief(
                 use_ai=path in ("/update", "/sync-calendar"),
                 use_ai_extract=path in ("/sync-qq-mail", "/sync-gmail")
             )
             self.redirect_with_notice(page, note,
                                       form.get("month", [None])[0] if page == "/calendar" else None,
-                                      form.get("day", [None])[0] if page == "/calendar" else None, form.get("shelf", [None])[0])
+                                      form.get("day", [None])[0] if page == "/calendar" else None,
+                                      form.get("shelf", [None])[0],
+                                      path == "/update" and page == "/" and
+                                      not any(updated_brief[key] for key in ("events", "due", "news")))
         def log_message(self, fmt,*args): print(fmt%args)
     server=ThreadingHTTPServer(("127.0.0.1",port),Handler)
+    try:
+        reset_companion_session(clear_legacy=True)
+    except Exception:
+        server.server_close()
+        raise
     print(f"Open http://127.0.0.1:{port}")
     try: server.serve_forever()
     except KeyboardInterrupt: pass
